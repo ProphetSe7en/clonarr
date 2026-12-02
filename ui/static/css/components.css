@@ -122,6 +122,10 @@
        overlay's 16px padding at any scale. */
     max-height: calc(100vh / var(--ui-scale, 1) - 32px);
     display: flex; flex-direction: column;
+    /* Fallback for dialogs without a scrolling .modal-body: a form taller
+       than the window scrolls instead of running off screen with its
+       buttons out of reach. */
+    overflow-y: auto;
   }
   .modal:has(.modal-header), .modal:has(> [style*="overflow-y:auto"]) { padding: 0; }
   .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--bg-muted); flex-shrink: 0; }
