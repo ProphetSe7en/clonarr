@@ -396,6 +396,12 @@ export function clonarr() {
       // factor. Divide every actual-pixel measurement by zoom so the values
       // round-trip back to the same physical position. Defaults to 1 when
       // no zoom is applied.
+      //
+      // Related but separate from applyUIScale() in features/profiles.js,
+      // which compensates the same zoom for viewport units through the
+      // --ui-scale custom property. That one is about how large a vh is,
+      // this one is about where a fixed-position element lands. Neither
+      // replaces the other, so do not drop one as a duplicate of the other.
       const zoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
       // Collapsed-sidebar triggers (60px wide, anchored at the left edge)
       // would land their centered-above tooltip ~130px to the right of
@@ -477,9 +483,9 @@ export function clonarr() {
 
     async init() {
       // Apply saved UI scale. `zoom` is a Chromium-original property that
-      // Firefox only added in v126 (May 2024); the CSS.supports guard avoids
-      // a no-op assignment on older Firefox. Modern browsers all support it.
-      if (this.uiScale !== '1' && CSS.supports('zoom', '1')) document.documentElement.style.zoom = this.uiScale;
+      // Firefox only added in v126 (May 2024); applyUIScale's CSS.supports
+      // guard skips it on older Firefox. Modern browsers all support it.
+      if (this.uiScale !== '1') this.applyUIScale(this.uiScale);
       // Apply theme. The inline pre-paint script in index.html already set
       // data-theme to avoid FOUC; this re-applies it once Alpine state exists
       // and registers a matchMedia listener so "system" tracks OS changes live.
@@ -1004,6 +1010,7 @@ export function clonarr() {
         const r = await fetch('/api/config');
         if (!r.ok) return;
         this.config = await r.json();
+        this.savedUrlBase = this.config.urlBase || '';
         this.config.pullSchedule = Object.assign({ mode: 'daily', time: '03:00', dayOfWeek: 0, dayOfMonth: 1 }, this.config.pullSchedule || {});
         // Profile Sync - defaults match the backend migration so a fresh
         // install with no profileSync block in the API response renders
@@ -1245,6 +1252,7 @@ export function clonarr() {
         if (fields && fields.includes('trashSchemaFields')) body.trashSchemaFields = this.config.trashSchemaFields;
         if (fields && fields.includes('debugLogging')) body.debugLogging = this.config.debugLogging;
         if (fields && fields.includes('prowlarr')) body.prowlarr = this.config.prowlarr;
+        if (fields && fields.includes('urlBase')) body.urlBase = this.config.urlBase || '';
         // 401 handled centrally by the fetch wrapper.
         const r = await fetch('/api/config', {
           method: 'PUT',
@@ -1257,12 +1265,31 @@ export function clonarr() {
           let msg = 'Could not save settings';
           try { const data = await r.json(); if (data && data.error) msg = data.error; } catch {}
           this.showToast(msg, 'error', 6000);
-          return;
+          return false;
         }
         if (pullScheduleChanged) await this.loadTrashStatus();
+        return true;
       } catch (e) {
         console.error('saveConfig:', e);
         this.showToast('Could not save settings (network error)', 'error', 6000);
+        return false;
+      }
+    },
+
+    // URL Base is applied at startup, so saving only stages it.
+    async saveUrlBase() {
+      if (await this.saveConfig(['urlBase'])) {
+        // Mirror the server's normalization for accepted values (trailing
+        // slashes and whitespace are trimmed; "/" and "//" mean root) so the
+        // field and badge match what's stored.
+        const v = (this.config.urlBase || '').trim().replace(/[\/\s]+$/, '');
+        this.config.urlBase = v;
+        this.savedUrlBase = v;
+        this.showToast(v === this.authStatus.urlBase ? 'URL Base saved.' : 'URL Base saved. Restart Clonarr to apply it.', 'info', 8000);
+      } else {
+        // Rejected: nothing was stored. Revert to the last saved value
+        // (which keeps a saved-but-not-yet-applied base) without a refetch.
+        this.config.urlBase = this.savedUrlBase;
       }
     },
 

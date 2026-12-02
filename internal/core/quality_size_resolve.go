@@ -110,19 +110,7 @@ func ResolveQualitySizes(in QualitySizeResolveInput) map[string]QualitySizeTripl
 			addSizeEntries(set.Qualities, out)
 		}
 	case src == QSSourceGuide:
-		// The profile's own reference, and the app's default when it carries
-		// none. A reference that resolves to nothing falls back to the
-		// default rather than to silence: a profile pointing at a set the
-		// guide has since removed is a guide-side problem, and leaving the
-		// user with no sizes at all would be a worse answer than the default.
-		var set *TrashQualitySize
-		if in.ProfileRef != "" {
-			set = findGuideSetByTrashID(in.GuideSets, in.ProfileRef)
-		}
-		if set == nil {
-			set = findGuideSetByType(in.GuideSets, DefaultQualitySizeSetType(in.AppType))
-		}
-		if set != nil {
+		if set, _ := GuideQualitySizeSet(in.GuideSets, in.AppType, in.ProfileRef); set != nil {
 			addSizeEntries(set.Qualities, out)
 		}
 	default:
@@ -141,6 +129,33 @@ func ResolveQualitySizes(in QualitySizeResolveInput) map[string]QualitySizeTripl
 		return nil
 	}
 	return out
+}
+
+// GuideQualitySizeSet is the set the guide source resolves to: the one the
+// profile names, and the app's default when it names none. fromProfile
+// reports which of the two it was, so a label can say whether the profile
+// chose it.
+//
+// A reference that resolves to nothing falls back to the default rather than
+// to silence: a profile pointing at a set the guide has since removed is a
+// guide-side problem, and leaving the user with no sizes at all would be a
+// worse answer than the default.
+func GuideQualitySizeSet(guideSets []*TrashQualitySize, appType, profileRef string) (set *TrashQualitySize, fromProfile bool) {
+	if set = findGuideSetByTrashID(guideSets, profileRef); set != nil {
+		return set, true
+	}
+	return findGuideSetByType(guideSets, DefaultQualitySizeSetType(appType)), false
+}
+
+// ProfileQualitySizeRef is the size set reference for the profile a sync
+// request targets, or "" when there is none. An imported or Builder profile
+// is not a guide profile even when the request also carries a trash id, so it
+// gets no reference and follows the app default.
+func ProfileQualitySizeRef(ad *AppData, req SyncRequest) string {
+	if ad == nil || req.ImportedProfileID != "" || req.ProfileTrashID == "" {
+		return ""
+	}
+	return findProfile(ad, req.ProfileTrashID).QualitySizeRef()
 }
 
 func addSizeEntries(entries []QualitySizeEntry, out map[string]QualitySizeTriple) {
@@ -167,7 +182,7 @@ func findGuideSetByType(sets []*TrashQualitySize, qsType string) *TrashQualitySi
 		return nil
 	}
 	for _, s := range sets {
-		if s != nil && s.Type == qsType {
+		if s != nil && strings.EqualFold(s.Type, qsType) {
 			return s
 		}
 	}
@@ -189,6 +204,78 @@ func findGuideSetByType(sets []*TrashQualitySize, qsType string) *TrashQualitySi
 // omitted them, so each of those syncs wrote no sizes while the rule said it
 // should. Reconciling the two in one place means a new entry point cannot
 // silently stop writing sizes.
+// QualitySizeSetTitle gives a guide set type a display name. "series" and
+// "movie" read better with a capital; the sqp sets are known by their own
+// spelling.
+func QualitySizeSetTitle(setType string) string {
+	switch setType {
+	case "sqp-streaming":
+		return "SQP Streaming"
+	case "sqp-uhd":
+		return "SQP UHD"
+	case "":
+		return ""
+	}
+	return strings.ToUpper(setType[:1]) + setType[1:]
+}
+
+// QualitySizeSourceResolves reports whether a stored source still names a set
+// that exists. A source that does not resolve writes nothing, which is the
+// quiet failure a rerun from history has to avoid.
+func QualitySizeSourceResolves(source string, guideSets []*TrashQualitySize, userSets []QualitySizeSet) bool {
+	switch {
+	case source == "" || source == QSSourceOff:
+		return true // nothing to resolve, and nothing claimed
+	case strings.HasPrefix(source, QSSourceCustomPfx):
+		id := strings.TrimPrefix(source, QSSourceCustomPfx)
+		for _, set := range userSets {
+			if set.ID == id {
+				return true
+			}
+		}
+		return false
+	case strings.HasPrefix(source, QSSourceSetPfx):
+		return findGuideSetByTrashID(guideSets, strings.TrimPrefix(source, QSSourceSetPfx)) != nil
+	case source == QSSourceGuide:
+		return true
+	}
+	return false
+}
+
+// QualitySizeSourceLabel names a stored source for display. Resolved when the
+// sync runs rather than when someone reads the history, because the set it
+// names can be deleted in between and a raw id tells a reader nothing.
+//
+// profileRef is the profile's own size set reference, used only to name what
+// the guide source resolved to.
+func QualitySizeSourceLabel(source, appType, profileRef string, guideSets []*TrashQualitySize, userSets []QualitySizeSet) string {
+	switch {
+	case source == "" || source == QSSourceOff:
+		return ""
+	case source == QSSourceGuide:
+		set, fromProfile := GuideQualitySizeSet(guideSets, appType, profileRef)
+		if set == nil {
+			return "Follow the guide"
+		}
+		if fromProfile {
+			return "Follow the guide (" + QualitySizeSetTitle(set.Type) + ")"
+		}
+		return "Follow the guide (" + QualitySizeSetTitle(set.Type) + ", the guide's default)"
+	case strings.HasPrefix(source, QSSourceCustomPfx):
+		id := strings.TrimPrefix(source, QSSourceCustomPfx)
+		for _, set := range userSets {
+			if set.ID == id {
+				return set.Name
+			}
+		}
+	case strings.HasPrefix(source, QSSourceSetPfx):
+		if set := findGuideSetByTrashID(guideSets, strings.TrimPrefix(source, QSSourceSetPfx)); set != nil {
+			return QualitySizeSetTitle(set.Type)
+		}
+	}
+	return "a set that no longer exists"
+}
+
 func FillQualitySizeIntent(req *SyncRequest, rule *AutoSyncRule, sets []QualitySizeSet) {
 	req.UserQualitySizeSets = sets
 	if req.QualitySizeSource != "" || rule == nil {
