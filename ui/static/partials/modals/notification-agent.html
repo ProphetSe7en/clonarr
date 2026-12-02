@@ -10,7 +10,10 @@
       - kind="priority"  → 3 priority levels with checkbox + number input
   -->
   <div class="modal-overlay" x-show="agentModal.show" @keydown.escape.window="agentModal.show = false" x-cloak>
-    <div class="modal" style="min-width:480px;max-width:560px" role="dialog" aria-modal="true" aria-labelledby="modal-title-notification-agent" x-trap.noscroll.inert="agentModal.show">
+    <div class="modal" style="min-width:480px;max-width:560px;padding:0" role="dialog" aria-modal="true" aria-labelledby="modal-title-notification-agent" x-trap.noscroll.inert="agentModal.show">
+      <!-- The form scrolls inside modal-body; the test result and the buttons
+           below stay pinned, so Test and Add are reachable on short windows. -->
+      <div class="modal-body" style="padding:24px 24px 12px">
       <h2 id="modal-title-notification-agent" class="modal-title" x-text="agentModal.editId ? 'Edit Notification Agent' : 'Add Notification Agent'"></h2>
 
       <!-- Name -->
@@ -174,21 +177,23 @@
         </div>
       </div>
 
+      </div><!-- /modal-body -->
+
       <!-- Test results -->
-      <div x-show="agentModal.testResults.length > 0" style="margin-bottom:12px">
+      <div x-show="agentModal.testResults.length > 0" style="padding:12px 24px 0;flex-shrink:0">
         <template x-for="r in agentModal.testResults" :key="r.label">
           <div class="test-result" :class="r.status === 'ok' ? 'ok' : 'fail'"
             x-text="(agentModal.testResults.length > 1 ? r.label + ': ' : '') + (r.status === 'ok' ? 'Sent!' : (r.error || 'Failed'))">
           </div>
         </template>
       </div>
-      <div x-show="agentModal.testing" style="margin-bottom:12px">
+      <div x-show="agentModal.testing" style="padding:12px 24px 0;flex-shrink:0">
         <div class="test-result" style="color:var(--accent-orange)">
           <span class="spinner" style="width:12px;height:12px;border-width:1.5px"></span> Testing...
         </div>
       </div>
 
-      <div class="modal-actions">
+      <div class="modal-footer">
         <button class="btn"
           :disabled="agentModal.testing || !agentModalCanTest()"
           @click="testAgentInModal()">Test</button>
