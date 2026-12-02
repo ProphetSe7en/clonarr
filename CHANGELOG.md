@@ -1,5 +1,33 @@
 # Changelog
 
+## v3.6.0
+
+Quality sizes on Sonarr v5 can now follow the guide: a profile uses the size set TRaSH-Guides names for it, so anime profiles get anime sizes without you picking them. URL Base can be set from Settings, and the notification dialog fits on shorter screens.
+
+### New: Follow the guide for quality sizes (Sonarr v5)
+
+TRaSH-Guides now says which size set each Sonarr profile should use, for example the anime sizes for the anime profiles and the series sizes for the rest. The Quality size tab has a new choice at the top of the list, **Follow the guide**, which uses the set the guide names for that profile. The tab shows which set that is, such as "Follow the guide (Anime)".
+
+- **The sizes follow the guide when it changes.** If TRaSH-Guides moves a profile to a different set, the next sync writes the new set's numbers. If you want fixed numbers, pick the series or anime set by name.
+- **Profiles that are not from the guide use the series sizes.** A profile you imported or built yourself has no set named for it, so Follow the guide uses the series sizes, and the tab says so.
+- **Nothing changes until you choose it.** Off is still the default, and Custom values for a single quality still beat the guide.
+
+This is the guide option the v3.5.0 notes said was still to come.
+
+### New: URL Base in Settings
+
+URL Base can now be set under Settings, not only with the `URL_BASE` environment variable. This helps on platforms whose app template fixes `URL_BASE` and does not let you change it. The new value takes effect after a restart. If `URL_BASE` is set to anything other than `/`, it still wins, and the field in Settings is locked. Thanks @joeyjonko (#100, #101).
+
+**Note:** URL Base now accepts only letters, digits and `- _ . ~`. A base containing other characters, such as `+` or `@`, is now rejected. If that value comes from the `URL_BASE` variable, the container stops at startup with a message that says why.
+
+### Improved
+
+- **See the JSON of your own custom formats.** Your own formats now have a JSON button next to their description, in the Custom Formats tab and in the profile editor, that shows the format in the TRaSH-Guides layout, ready to copy. The TRaSH JSON export now writes the description as `trash_description`, the key the guide files use. Thanks @MaKTaiL (#93).
+
+### Fixed
+
+- **The notification agent dialog fits on shorter screens.** With Apprise or ntfy selected, the form was taller than the window and the Test and Add buttons could not be reached. The form now scrolls inside the dialog, and the buttons stay at the bottom. Dialogs elsewhere in Clonarr also scroll if they outgrow the window. Thanks @alsparks (#103).
+
 ## v3.5.1
 
 A small fix-only release following v3.5.0.

@@ -36,7 +36,7 @@ Navigation is grouped into **Library**, **Tools**, and **App** (shown as a left 
 - Use any custom format, guide or your own, in a profile via **Customize this profile > Additional CF**.
 
 **Media Management**
-- **Quality Definitions** - sync the guide's recommended quality sizes (min/preferred/max per quality) to your instance, or set your own per-quality values.
+- **Quality Definitions** - sync the guide's recommended quality sizes (min/preferred/max per quality) to your instance, or set your own per-quality values. On Sonarr v5, where sizes live on each quality profile, the profile editor has a **Quality size** tab instead: follow the size set the guide names for the profile, pick a set, or use your own values.
 - **File Naming** - browse and apply the guide's recommended folder and file naming schemes, including Plex, Emby, and Jellyfin variants.
 
 ### Tools
