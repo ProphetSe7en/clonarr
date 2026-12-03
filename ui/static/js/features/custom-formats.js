@@ -984,6 +984,9 @@ export default {
         if (guideUrl) links.push(`<a href="${esc(guideUrl)}" target="_blank" rel="noopener">TRaSH guide</a>`);
         if (jsonUrl) links.push(`<a href="${esc(jsonUrl)}" target="_blank" rel="noopener">JSON</a>`);
       } else {
+        // Your own format: a JSON button instead of the guide links. It is
+        // appended after sanitizeHTML ran on the description, which would
+        // strip a <button>, so keep it out of the sanitized string.
         const tid = cf?.trashId || cf?.id || '';
         if (tid) {
           links.push(`<button type="button" class="cf-desc-json-btn" data-cf-id="${esc(tid)}">JSON</button>`);
@@ -2259,10 +2262,10 @@ export default {
       };
 
       if (f.description) {
-        trashJSON.description = f.description;
+        trashJSON.trash_description = f.description;
       }
 
-      this.cfExportTitle = f.name ? `${f.name} — TRaSH JSON` : 'Export TRaSH JSON';
+      this.cfExportTitle = f.name ? `${f.name}: TRaSH JSON` : 'Export TRaSH JSON';
       this.cfExportContent = JSON.stringify(trashJSON, null, 2);
       this.cfExportCopied = false;
     },
@@ -2281,13 +2284,12 @@ export default {
       }
       if (!customCF) {
         try {
-          const res = await fetch(`/api/custom-cfs?appType=${appType}`);
+          const res = await fetch(`/api/custom-cfs/${appType}`);
           if (res.ok) {
+            // Used here only. Writing a customCFs-only entry into
+            // cfBrowseData would look like a finished loadCFBrowse to callers
+            // that check for the key, and they would miss the guide formats.
             const list = await res.json();
-            this.cfBrowseData = {
-              ...this.cfBrowseData,
-              [appType]: { ...(this.cfBrowseData?.[appType] || {}), customCFs: list }
-            };
             customCF = list.find(c => c.id === trashId || c.trashId === trashId);
           }
         } catch (e) {
@@ -2323,10 +2325,10 @@ export default {
       };
 
       if (customCF.description) {
-        trashJSON.description = customCF.description;
+        trashJSON.trash_description = customCF.description;
       }
 
-      this.cfExportTitle = customCF.name ? `${customCF.name} — Custom Format JSON` : 'Custom Format JSON';
+      this.cfExportTitle = customCF.name ? `${customCF.name}: Custom Format JSON` : 'Custom Format JSON';
       this.cfExportContent = JSON.stringify(trashJSON, null, 2);
       this.cfExportCopied = false;
     },

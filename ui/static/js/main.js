@@ -342,14 +342,12 @@ function registerCFJSONHandler() {
     if (!jsonBtn) return;
     event.preventDefault();
     const id = jsonBtn.getAttribute('data-cf-id');
-    if (id && window.Alpine) {
-      const root = document.querySelector('[x-data]');
-      if (root && root._x_dataStack) {
-        const comp = root._x_dataStack[0];
-        if (comp && typeof comp.viewCustomCFJSON === 'function') {
-          comp.viewCustomCFJSON(id);
-        }
-      }
+    if (!id || !window.Alpine) return;
+    const root = document.querySelector('[x-data="clonarr"]');
+    if (!root) return;
+    const comp = window.Alpine.$data(root);
+    if (typeof comp?.viewCustomCFJSON === 'function') {
+      comp.viewCustomCFJSON(id);
     }
   });
 }
