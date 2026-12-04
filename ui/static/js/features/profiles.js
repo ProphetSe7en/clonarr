@@ -2078,7 +2078,7 @@ export default {
         const newName = this.syncForm.newProfileName.trim().toLowerCase();
         const existing = this.arrProfiles.find(p => p.name.toLowerCase() === newName);
         if (existing) {
-          this.showToast(`Profile "${this.syncForm.newProfileName.trim()}" already exists in ${this.syncForm.instanceName}. Choose a different name or use Update mode.`, 'error', 10000);
+          this.showToast(`Profile "${this.syncForm.newProfileName.trim()}" already exists in ${this.syncForm.instanceName}. Choose a different name.`, 'error', 10000);
           return;
         }
       }
@@ -2255,7 +2255,7 @@ export default {
         const newName = this.syncForm.newProfileName.trim().toLowerCase();
         const existing = this.arrProfiles.find(p => p.name.toLowerCase() === newName);
         if (existing) {
-          this.showToast(`Profile "${this.syncForm.newProfileName.trim()}" already exists in ${this.syncForm.instanceName}. Choose a different name or use Update mode.`, 'error', 10000);
+          this.showToast(`Profile "${this.syncForm.newProfileName.trim()}" already exists in ${this.syncForm.instanceName}. Choose a different name.`, 'error', 10000);
           return;
         }
       }
@@ -2755,9 +2755,12 @@ export default {
     },
 
     cloneProfile(inst, sh) {
-      // Open the clone-profile modal. Target instance defaults to the source
-      // but can be changed to any other instance of the same app-type, so a
-      // configured profile can be replicated to e.g. Radarr 4K in one step.
+      // Clone copies a synced profile, either to the same instance under a
+      // new name or to another instance of the same app type. On another
+      // instance the original name is the natural default; on the same
+      // instance it has to differ, hence "(Copy)". If the name is already
+      // taken on the target, the user picks between updating that profile
+      // and choosing a different name (see cloneCollision).
       this.cloneProfileModal = {
         open: true,
         sh,
@@ -2765,31 +2768,133 @@ export default {
         appType: inst.type,
         sourceName: sh.arrProfileName,
         name: sh.arrProfileName + ' (Copy)',
+        nameEdited: false,
         targetInstanceId: inst.id,
+        targetProfiles: [],
+        profilesLoading: false,
+        mode: '',          // '' | 'update' | 'new', only meaningful on a name collision
+        preview: null,
+        previewLoading: false,
         saving: false,
         error: ''
       };
+      this._cloneLoadTargetProfiles();
     },
 
-    cancelCloneProfile() {
-      this.cloneProfileModal.open = false;
-    },
-
-    async confirmCloneProfile() {
+    async _cloneLoadTargetProfiles() {
       const m = this.cloneProfileModal;
-      const name = (m.name || '').trim();
-      if (!name) { m.error = 'Name is required'; return; }
-      // Read the live <select> value as the source of truth. Alpine-binding the
-      // selected value on a <select> with x-for-generated <option>s is
-      // unreliable: the initial value can mismatch the displayed option, so a
-      // user who keeps the default selection would otherwise submit a stale
-      // value. Reading the chosen option directly at submit is WYSIWYG.
-      const sel = document.getElementById('clone-profile-instance');
-      const targetInstanceId = (sel && sel.value) || m.targetInstanceId;
-      if (!targetInstanceId) { m.error = 'Pick a target instance'; return; }
-      const sh = m.sh;
-      m.saving = true;
+      const target = m.targetInstanceId;
+      m.profilesLoading = true;
+      try {
+        const r = await fetch(`/api/instances/${target}/profiles`);
+        const list = r.ok ? await r.json() : [];
+        // Ignore a late answer for an instance the user has already left.
+        if (m.targetInstanceId === target) m.targetProfiles = Array.isArray(list) ? list : [];
+      } catch (e) {
+        if (m.targetInstanceId === target) m.targetProfiles = [];
+      } finally {
+        if (m.targetInstanceId === target) m.profilesLoading = false;
+      }
+    },
+
+    cloneSetTarget(instId) {
+      const m = this.cloneProfileModal;
+      if (!instId || instId === m.targetInstanceId) return;
+      m.targetInstanceId = instId;
+      if (!m.nameEdited) {
+        m.name = instId === m.sourceInstanceId ? m.sourceName + ' (Copy)' : m.sourceName;
+      }
+      m.targetProfiles = [];
+      m.mode = '';
+      m.preview = null;
       m.error = '';
+      this._cloneLoadTargetProfiles();
+    },
+
+    cloneNameInput() {
+      const m = this.cloneProfileModal;
+      m.nameEdited = true;
+      m.mode = '';
+      m.preview = null;
+      m.error = '';
+    },
+
+    // The Arr profile on the target instance that already has the typed
+    // name (Arr compares names case-insensitively), or null.
+    cloneCollision() {
+      const m = this.cloneProfileModal;
+      const name = (m?.name || '').trim().toLowerCase();
+      if (!name) return null;
+      return (m.targetProfiles || []).find(p => (p.name || '').toLowerCase() === name) || null;
+    },
+
+    // True when the collision is the very profile being cloned: "updating"
+    // it with its own settings would do nothing, so only a new name works.
+    cloneCollisionIsSource() {
+      const m = this.cloneProfileModal;
+      const c = this.cloneCollision();
+      return !!c && m.targetInstanceId === m.sourceInstanceId && c.id === m.sh?.arrProfileId;
+    },
+
+    // The sync rule Clonarr already keeps for the colliding profile, if any.
+    // Updating that profile through Clone replaces this rule's settings.
+    cloneCollisionRule() {
+      const m = this.cloneProfileModal;
+      const c = this.cloneCollision();
+      if (!c) return null;
+      return this.autoSyncRules.find(r => r.instanceId === m.targetInstanceId && r.arrProfileId === c.id) || null;
+    },
+
+    cloneCanSubmit() {
+      const m = this.cloneProfileModal;
+      if (!m || m.saving || m.profilesLoading || !m.name.trim() || !m.targetInstanceId) return false;
+      if (!this.cloneCollision()) return true;
+      if (this.cloneCollisionIsSource()) return false;
+      return m.mode === 'update' && !m.previewLoading && !m.preview?.error;
+    },
+
+    async cloneChooseUpdate() {
+      const m = this.cloneProfileModal;
+      const c = this.cloneCollision();
+      if (!c) return;
+      m.mode = 'update';
+      m.error = '';
+      m.preview = null;
+      m.previewLoading = true;
+      try {
+        const r = await fetch('/api/sync/dry-run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this._cloneBuildBody(c.id, c.name))
+        });
+        const data = await r.json();
+        // Drop the answer if the user changed name, target or choice meanwhile.
+        if (m.mode !== 'update' || this.cloneCollision()?.id !== c.id) return;
+        m.preview = r.ok ? data : { error: data.error || 'Preview failed' };
+      } catch (e) {
+        if (m.mode === 'update') m.preview = { error: e.message };
+      } finally {
+        m.previewLoading = false;
+      }
+    },
+
+    cloneChooseNew() {
+      const m = this.cloneProfileModal;
+      m.mode = 'new';
+      m.preview = null;
+      m.error = '';
+      this.$nextTick(() => {
+        const el = document.getElementById('clone-profile-name-input');
+        if (el) { el.focus(); el.select(); }
+      });
+    },
+
+    // arrProfileId 0 creates a new Arr profile named `name`; a real id
+    // updates that profile in place (and creates or updates the target
+    // instance's sync rule for it, as any Apply & Sync does).
+    _cloneBuildBody(arrProfileId, name) {
+      const m = this.cloneProfileModal;
+      const sh = m.sh;
       // Resolve importedProfileId from the SOURCE rule if the history entry
       // doesn't carry it. importedProfileId is app-type scoped, so it stays
       // valid on a same-app-type target.
@@ -2798,11 +2903,11 @@ export default {
         const rule = this.autoSyncRules.find(r => r.instanceId === m.sourceInstanceId && r.arrProfileId === sh.arrProfileId);
         if (rule?.importedProfileId) importedProfileId = rule.importedProfileId;
       }
-      const body = {
-        instanceId: targetInstanceId,
+      return {
+        instanceId: m.targetInstanceId,
         profileTrashId: sh.profileTrashId,
         importedProfileId,
-        arrProfileId: 0, // create mode
+        arrProfileId,
         profileName: name,
         selectedCFs: Object.keys(sh.selectedCFs || {}).filter(k => sh.selectedCFs[k]),
         // Clone preserves the historical state including user opt-outs so the
@@ -2818,11 +2923,40 @@ export default {
         overrides: sh.overrides || null,
         behavior: sh.behavior || null
       };
+    },
+
+    // From the edit flow's "Use Clone instead": hand over to Clone for the
+    // rule being edited. Clone works from the rule as last saved, which the
+    // hint in the sync dialog says.
+    cloneFromSyncModal() {
+      const inst = this.instances.find(i => i.id === this.syncForm.instanceId);
+      const arrId = parseInt(this.syncForm.arrProfileId) || 0;
+      const sh = (this.syncHistory[this.syncForm.instanceId] || []).find(h => h.arrProfileId === arrId);
+      if (!inst || !sh) {
+        this.showToast('This profile has not been synced yet, so there is nothing to clone.', 'warning', 6000);
+        return;
+      }
+      this.showSyncModal = false;
+      this.cloneProfile(inst, sh);
+    },
+
+    cancelCloneProfile() {
+      this.cloneProfileModal.open = false;
+    },
+
+    async confirmCloneProfile() {
+      const m = this.cloneProfileModal;
+      if (!this.cloneCanSubmit()) return;
+      const collision = this.cloneCollision();
+      const updating = !!collision && m.mode === 'update';
+      const name = updating ? collision.name : m.name.trim();
+      m.saving = true;
+      m.error = '';
       try {
         const r = await fetch('/api/sync/apply', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
+          body: JSON.stringify(this._cloneBuildBody(updating ? collision.id : 0, name))
         });
         const result = await r.json();
         if (result.error || result.errors?.length) {
@@ -2830,12 +2964,14 @@ export default {
           m.saving = false;
           return;
         }
-        const targetInst = this.instances.find(i => i.id === targetInstanceId);
+        const targetInst = this.instances.find(i => i.id === m.targetInstanceId);
         const targetLabel = targetInst ? targetInst.name : 'instance';
         m.open = false;
         m.saving = false;
-        this.showToast(`Cloned "${sh.arrProfileName}" → "${name}" on ${targetLabel}`, 'info', 5000);
-        await this.loadSyncHistory(targetInstanceId);
+        this.showToast(updating
+          ? `Updated "${name}" on ${targetLabel} with the settings from "${m.sourceName}"`
+          : `Cloned "${m.sourceName}" → "${name}" on ${targetLabel}`, 'info', 5000);
+        await this.loadSyncHistory(m.targetInstanceId);
         await this.loadAutoSyncRules();
       } catch (e) {
         m.error = `Clone error: ${e.message}`;

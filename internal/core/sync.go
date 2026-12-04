@@ -943,7 +943,7 @@ func BuildSyncPlan(ad *AppData, instance Instance, req SyncRequest, imported *Im
 		}
 		for _, ep := range existingProfiles {
 			if strings.EqualFold(ep.Name, plan.NewProfileName) {
-				return nil, fmt.Errorf("profile %q already exists (ID %d) — use Update mode or choose a different name", ep.Name, ep.ID)
+				return nil, fmt.Errorf("profile %q already exists (ID %d), choose a different name", ep.Name, ep.ID)
 			}
 		}
 

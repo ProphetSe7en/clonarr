@@ -437,7 +437,7 @@ export default function baseState() {
     // same modal becomes a progress view with a single Cancel.
     genModal: { show: false, phase: 'confirm', appType: 'radarr', total: 0 },
     inputModal: { show: false, title: '', message: '', value: '', placeholder: '', confirmLabel: '', onConfirm: null, onCancel: null },
-    cloneProfileModal: { open: false, sh: null, sourceInstanceId: '', appType: '', sourceName: '', name: '', targetInstanceId: '', saving: false, error: '' },
+    cloneProfileModal: { open: false, sh: null, sourceInstanceId: '', appType: '', sourceName: '', name: '', nameEdited: false, targetInstanceId: '', targetProfiles: [], profilesLoading: false, mode: '', preview: null, previewLoading: false, saving: false, error: '' },
     sandboxCopyModal: { show: false, title: '', text: '', copied: false },
     // Sandbox export modal - exports the currently-visible-and-sorted
     // result list as plain text, diff-tool friendly (line-per-release).

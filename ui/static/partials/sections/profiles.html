@@ -216,7 +216,7 @@
                                 x-tt="(localMode() ? 'Sync ' : 'Update ') + (sh.arrProfileName || 'profile') + ' (#' + sh.arrProfileId + ')' + (localMode() ? ' from your local files' : ' with latest TRaSH-Guides data')">&#8635;</button>
                       </template>
                       <template x-if="!sh.orphanedAt">
-                        <button class="v3-action-icon clone" @click.stop="cloneProfile(inst, sh)" x-tt="'Clone to new profile'">&#10697;</button>
+                        <button class="v3-action-icon clone" @click.stop="cloneProfile(inst, sh)" x-tt="'Clone: copy this profile to the same instance under a new name, or to another instance'">&#10697;</button>
                       </template>
                       <template x-if="!sh.orphanedAt">
                         <button class="v3-action-icon export" @click.stop="exportRule(autoSyncRules.find(rl => rl.instanceId === inst.id && rl.arrProfileId === sh.arrProfileId))" x-tt="'Export this sync rule to a file you can import into another Clonarr'">&#8682;</button>

@@ -14,14 +14,25 @@
       </div>
 
       <!-- Instance selector, hidden when there is only one instance of this
-           app type (nothing to choose, the target is already implied). -->
-      <div class="form-group" style="margin-bottom:16px" x-show="instancesOfType(syncForm.appType).length > 1">
+           app type (nothing to choose, the target is already implied), and
+           in the edit flow: editing a rule saves to that rule's profile and
+           nowhere else. Copying it to another instance is Clone's job, so
+           the edit flow points there instead. -->
+      <div class="form-group" style="margin-bottom:16px" x-show="!syncForm._editFlow && instancesOfType(syncForm.appType).length > 1">
         <label>Target Instance</label>
         <select class="input" :value="syncForm.instanceId" @change="switchSyncInstance($event.target.value)">
           <template x-for="inst in instancesOfType(syncForm.appType)" :key="inst.id">
             <option :value="inst.id" x-text="inst.name" :selected="inst.id === syncForm.instanceId"></option>
           </template>
         </select>
+      </div>
+
+      <div x-show="syncForm._editFlow && instancesOfType(syncForm.appType).length > 1" x-cloak
+           style="margin-bottom:16px;padding:10px 12px;background:var(--bg-card);border:1px solid var(--border-subtle);border-radius:6px;font-size:12px;line-height:1.5;color:var(--text-secondary)">
+        This saves to the profile you are editing on <strong x-text="syncForm.instanceName" style="color:var(--text-primary)"></strong>.
+        To put it on another instance, or copy it under a new name, use Clone. Clone copies the profile as last saved,
+        so apply any changes here first.
+        <div style="margin-top:8px"><button type="button" class="btn btn-sm" @click="cloneFromSyncModal()">Use Clone instead</button></div>
       </div>
 
       <!-- Mode (create vs update) is preset by the action button that opened
@@ -36,7 +47,7 @@
         <div style="font-size:13px;color:var(--text-muted);margin-top:4px">A new quality profile will be created with CFs, scores, quality items, and cutoff</div>
         <div x-show="syncForm.newProfileName && arrProfiles.some(p => p.name.toLowerCase() === syncForm.newProfileName.trim().toLowerCase())"
              style="margin-top:8px;padding:8px 12px;background:var(--fill-orange-soft);border:1px solid var(--accent-orange);border-radius:4px;font-size:12px;color:var(--accent-orange)">
-          &#9888; Profile "<span x-text="syncForm.newProfileName.trim()"></span>" already exists in <span x-text="syncForm.instanceName"></span>. Choose a different name to create a separate profile, or close and use <strong>Apply &amp; Sync</strong> to update the existing one.
+          &#9888; Profile "<span x-text="syncForm.newProfileName.trim()"></span>" already exists in <span x-text="syncForm.instanceName"></span>. Choose a different name. If Clonarr already syncs that profile, edit it from Sync Rules instead.
         </div>
       </div>
 

@@ -1,53 +1,119 @@
 {{define "modals/clone-profile"}}
-  <!-- Clone Profile Modal. Opened from the clone action on a Sync Rules row.
-       Pick a name and a target instance, then Clone (POST /api/sync/apply in
-       create mode) or Cancel. Only instances of the source app-type are
-       offered, since CFs, quality definitions and the TRaSH profile are
-       app-type specific. -->
+  <!-- Clone Profile Modal. Opened from the clone action on a Sync Rules row,
+       or from "Use Clone instead" in the sync dialog's edit flow.
+       Clone is the one place a synced profile is copied: to the same
+       instance under a new name, or to another instance of the same app
+       type with the same or a new name. When the name is already taken on
+       the target, the user chooses between updating that profile (with a
+       dry-run preview first) and picking a different name. Edit never
+       changes instance; it only edits the rule it opened. -->
   <template x-if="cloneProfileModal && cloneProfileModal.open">
   <div class="modal-overlay" @keydown.escape.window="cancelCloneProfile()">
-    <div class="modal" style="max-width:480px" role="dialog" aria-modal="true" aria-labelledby="modal-title-clone-profile" x-trap.noscroll.inert="cloneProfileModal.open">
+    <div class="modal" style="max-width:520px;padding:0" role="dialog" aria-modal="true" aria-labelledby="modal-title-clone-profile" x-trap.noscroll.inert="cloneProfileModal.open">
+      <div class="modal-body" style="padding:24px 24px 12px">
       <h2 id="modal-title-clone-profile" class="modal-title">Clone Profile</h2>
 
       <p style="font-size:13px;color:var(--text-secondary);margin:0 0 14px;line-height:1.5">
-        Create a copy of
-        <strong x-text="cloneProfileModal.sourceName"></strong>
-        with all its overrides, CF selections and scores. Pick a new name and which instance it goes to.
+        Copy <strong x-text="cloneProfileModal.sourceName"></strong>
+        with all its custom formats, scores and quality settings. Clone it to the same instance
+        under a new name, or to another instance with the same name or a new one.
       </p>
 
       <div class="form-group">
-        <label for="clone-profile-name-input">New profile name</label>
-        <input id="clone-profile-name-input" class="input" type="text"
-               x-model="cloneProfileModal.name"
-               @keydown.enter.prevent="confirmCloneProfile()"
-               placeholder="New profile name">
-      </div>
-
-      <div class="form-group" style="margin-bottom:0">
         <label for="clone-profile-instance">Target instance</label>
         <select id="clone-profile-instance" class="input"
                 x-init="$nextTick(() => { $el.value = cloneProfileModal.targetInstanceId })"
-                @change="cloneProfileModal.targetInstanceId = $event.target.value">
+                @change="cloneSetTarget($event.target.value)">
           <template x-for="inst in instancesOfType(cloneProfileModal.appType)" :key="inst.id">
-            <option :value="inst.id" x-text="inst.name + (inst.id === cloneProfileModal.sourceInstanceId ? ' (source)' : '')"></option>
+            <option :value="inst.id" :selected="inst.id === cloneProfileModal.targetInstanceId"
+                    x-text="inst.name + (inst.id === cloneProfileModal.sourceInstanceId ? ' (source)' : '')"></option>
           </template>
         </select>
         <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;line-height:1.4">
-          Only same-type instances are shown. The copy carries the same TRaSH profile, CF selections and scores into the chosen instance.
+          Only instances of the same type are shown.
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-bottom:0">
+        <label for="clone-profile-name-input">Profile name</label>
+        <input id="clone-profile-name-input" class="input" type="text"
+               x-model="cloneProfileModal.name"
+               @input="cloneNameInput()"
+               @keydown.enter.prevent="confirmCloneProfile()"
+               placeholder="Profile name">
+        <div x-show="cloneProfileModal.profilesLoading" x-cloak style="font-size:12px;color:var(--text-muted);margin-top:4px">Checking existing profiles…</div>
+      </div>
+
+      <!-- Name is the profile being cloned (same instance): only a new name works. -->
+      <div x-show="!cloneProfileModal.profilesLoading && cloneCollisionIsSource()" x-cloak
+           style="margin-top:12px;padding:8px 12px;background:var(--fill-orange-soft);border:1px solid var(--accent-orange);border-radius:4px;font-size:12px;color:var(--accent-orange);line-height:1.5">
+        This is the profile you are cloning. Choose a new name, or pick another instance.
+      </div>
+
+      <!-- Name is taken on the target by another profile: update it or rename. -->
+      <div x-show="!cloneProfileModal.profilesLoading && cloneCollision() && !cloneCollisionIsSource()" x-cloak
+           style="margin-top:12px;padding:10px 12px;background:var(--fill-orange-soft);border:1px solid var(--accent-orange);border-radius:4px;font-size:12px;line-height:1.5">
+        <div style="color:var(--accent-orange)">
+          A profile named "<span x-text="cloneCollision()?.name"></span>" already exists in
+          <span x-text="instances.find(i => i.id === cloneProfileModal.targetInstanceId)?.name"></span>.
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;color:var(--text-primary)">
+          <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">
+            <input type="radio" name="clone-collision" :checked="cloneProfileModal.mode === 'update'" @change="cloneChooseUpdate()" style="margin-top:2px;accent-color:var(--accent-blue)">
+            <span><strong>Update the existing profile</strong><br>
+              <span style="color:var(--text-secondary)">Its custom formats, scores and quality settings are replaced with these. Series or movies using it keep using it.</span></span>
+          </label>
+          <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">
+            <input type="radio" name="clone-collision" :checked="cloneProfileModal.mode === 'new'" @change="cloneChooseNew()" style="margin-top:2px;accent-color:var(--accent-blue)">
+            <span><strong>Create a new profile with a different name</strong><br>
+              <span style="color:var(--text-secondary)">Change the name above. The existing profile is left alone.</span></span>
+          </label>
+        </div>
+
+        <div x-show="cloneProfileModal.mode === 'update' && cloneCollisionRule()" x-cloak
+             style="margin-top:8px;color:var(--text-secondary)">
+          Clonarr already has a sync rule for this profile. Its settings are replaced by the ones you clone.
+        </div>
+
+        <div x-show="cloneProfileModal.mode === 'update'" x-cloak style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border-subtle)">
+          <div x-show="cloneProfileModal.previewLoading" style="color:var(--text-muted)">Loading preview…</div>
+          <template x-if="cloneProfileModal.preview && !cloneProfileModal.previewLoading">
+            <div style="line-height:1.6">
+              <div x-show="cloneProfileModal.preview.error" style="color:var(--accent-red-soft)" x-text="cloneProfileModal.preview.error"></div>
+              <div x-show="cloneProfileModal.preview.summary?.cfsToCreate > 0" style="color:var(--accent-green)"><span x-text="cloneProfileModal.preview.summary?.cfsToCreate"></span> CFs to create</div>
+              <div x-show="cloneProfileModal.preview.summary?.cfsToUpdate > 0" style="color:var(--accent-blue)"><span x-text="cloneProfileModal.preview.summary?.cfsToUpdate"></span> CFs to update</div>
+              <div x-show="cloneProfileModal.preview.summary?.scoresToSet > 0" style="color:var(--accent-orange)"><span x-text="cloneProfileModal.preview.summary?.scoresToSet"></span> scores to set/update</div>
+              <div x-show="cloneProfileModal.preview.summary?.scoresToZero > 0" style="color:var(--accent-red-soft)"><span x-text="cloneProfileModal.preview.summary?.scoresToZero"></span> extra scores will be zeroed</div>
+              <div x-show="cloneProfileModal.preview.summary?.qualitySizesToSet > 0" style="color:var(--accent-orange)"><span x-text="cloneProfileModal.preview.summary?.qualitySizesToSet"></span> quality sizes to set</div>
+              <div x-show="cloneProfileModal.preview.summary?.scoresUnchanged > 0" style="color:var(--text-muted)"><span x-text="cloneProfileModal.preview.summary?.scoresUnchanged"></span> scores already correct</div>
+              <div x-show="(cloneProfileModal.preview.settingsPreview || []).length > 0 || (cloneProfileModal.preview.qualityPreview || []).length > 0"
+                   style="margin-top:6px;max-height:160px;overflow-y:auto;border:1px solid var(--border-subtle);border-radius:6px;padding:6px 10px;background:var(--bg-page)">
+                <template x-for="s in (cloneProfileModal.preview.settingsPreview || [])" :key="s">
+                  <div style="color:var(--accent-blue)" x-text="s"></div>
+                </template>
+                <template x-for="q in (cloneProfileModal.preview.qualityPreview || [])" :key="q">
+                  <div style="color:var(--accent-orange)" x-text="q"></div>
+                </template>
+              </div>
+            </div>
+          </template>
         </div>
       </div>
 
       <div x-show="cloneProfileModal.error" x-cloak
            style="margin-top:12px;padding:8px 12px;background:color-mix(in srgb, var(--accent-red) 12%, transparent);border:1px solid color-mix(in srgb, var(--accent-red) 40%, transparent);border-radius:4px;color:var(--accent-red);font-size:12px"
            x-text="cloneProfileModal.error"></div>
+      </div><!-- /modal-body -->
 
-      <div class="modal-actions" style="margin-top:18px;display:flex;gap:8px;justify-content:flex-end">
+      <div class="modal-footer">
         <button type="button" class="btn btn-sm" @click="cancelCloneProfile()" :disabled="cloneProfileModal.saving">Cancel</button>
         <button type="button" class="btn btn-sm"
                 style="background:var(--accent-blue-strong);color:var(--text-on-accent)"
                 @click="confirmCloneProfile()"
-                :disabled="cloneProfileModal.saving || !cloneProfileModal.name.trim() || !cloneProfileModal.targetInstanceId"
-                x-text="cloneProfileModal.saving ? 'Cloning…' : 'Clone'"></button>
+                :disabled="!cloneCanSubmit()"
+                x-text="cloneProfileModal.saving
+                  ? (cloneProfileModal.mode === 'update' && cloneCollision() ? 'Updating…' : 'Cloning…')
+                  : (cloneProfileModal.mode === 'update' && cloneCollision() ? 'Update profile' : 'Clone')"></button>
       </div>
     </div>
   </div>
