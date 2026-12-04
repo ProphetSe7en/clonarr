@@ -23,6 +23,7 @@ URL Base can now be set under Settings, not only with the `URL_BASE` environment
 ### Improved
 
 - **See the JSON of your own custom formats.** Your own formats now have a JSON button next to their description, in the Custom Formats tab and in the profile editor, that shows the format in the TRaSH-Guides layout, ready to copy. The TRaSH JSON export now writes the description as `trash_description`, the key the guide files use. Thanks @MaKTaiL (#93).
+- **Clone a profile to another instance, even when the name is taken.** Clone now suggests the same name when you pick another instance, and "(Copy)" on the same instance. If a profile with that name already exists there, you choose between updating it, with a preview of what changes first, or giving the copy another name. Before, the only way through was a new name. Editing a sync rule now always saves to the profile you opened, and points to Clone for copying it elsewhere.
 
 ### Fixed
 
