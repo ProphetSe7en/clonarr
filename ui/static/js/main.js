@@ -333,6 +333,25 @@ function registerSkipLinkHandler() {
   });
 }
 
+let cfJsonHandlerRegistered = false;
+function registerCFJSONHandler() {
+  if (cfJsonHandlerRegistered) return;
+  cfJsonHandlerRegistered = true;
+  document.addEventListener('click', (event) => {
+    const jsonBtn = event.target.closest('.cf-desc-json-btn');
+    if (!jsonBtn) return;
+    event.preventDefault();
+    const id = jsonBtn.getAttribute('data-cf-id');
+    if (!id || !window.Alpine) return;
+    const root = document.querySelector('[x-data="clonarr"]');
+    if (!root) return;
+    const comp = window.Alpine.$data(root);
+    if (typeof comp?.viewCustomCFJSON === 'function') {
+      comp.viewCustomCFJSON(id);
+    }
+  });
+}
+
 export function clonarr() {
   return applyFeatureModules({
     ...baseState(),
@@ -1444,6 +1463,7 @@ function registerClonarr() {
   registerModalTrapDirective(window.Alpine);
   registerTooltipEscapeListener();
   registerSkipLinkHandler();
+  registerCFJSONHandler();
   registerSidebarToggleShortcut();
   registerSearchShortcut();
   // x-tt="'tooltip text'" - viewport-aware custom tooltip directive.

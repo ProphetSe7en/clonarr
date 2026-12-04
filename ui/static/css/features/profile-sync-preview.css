@@ -1293,6 +1293,23 @@ button.sp-summary-active:focus-visible {
   margin-right: 12px;
 }
 .sp-ov-cf-desc .cf-desc-links a:hover { color: var(--app-color); text-decoration: underline; }
+/* JSON button on your own custom formats, in both description footers: a
+   <button>, not a link, so reset the button chrome and match the links. */
+.sp-cf-desc .cf-desc-links .cf-desc-json-btn,
+.sp-ov-cf-desc .cf-desc-links .cf-desc-json-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  margin-right: 12px;
+}
+.sp-cf-desc .cf-desc-links .cf-desc-json-btn:hover,
+.sp-ov-cf-desc .cf-desc-links .cf-desc-json-btn:hover { color: var(--app-color); text-decoration: underline; }
 .sp-ov-cf-desc:empty { display: none; }
 .sp-ov-cf-name {
   color: var(--text-primary);
