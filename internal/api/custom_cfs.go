@@ -377,11 +377,36 @@ func (s *Server) handleImportCFsFromInstance(w http.ResponseWriter, r *http.Requ
 
 // --- CF Schema ---
 
-// cfSchemaCache caches CF schema per app type to avoid repeated Arr API calls.
-var cfSchemaCache sync.Map // appType → json.RawMessage
+// cfSchemaTTL bounds how long one instance's schema is reused. The schema
+// only changes when the Arr software is upgraded (Sonarr v4 to v5 adds
+// languages, an indexer flag and a release type), so an hour is plenty to
+// spare the Arr API and short enough that an upgrade shows up without a
+// restart.
+const cfSchemaTTL = time.Hour
 
-// handleCFSchema returns the CF specification schema (available implementations + field definitions).
-// Proxied from the first connected instance of the requested app type, cached in memory.
+type cfSchemaEntry struct {
+	data    []byte
+	fetched time.Time
+}
+
+// cfSchemaCache caches the CF schema per instance. The key includes the URL
+// so pointing an instance at another Arr never serves the old Arr's schema.
+var cfSchemaCache sync.Map // instanceID + "|" + URL -> cfSchemaEntry
+
+// namedCFSchema is one instance's raw /customformat/schema answer.
+type namedCFSchema struct {
+	instance string
+	data     []byte
+}
+
+// handleCFSchema returns the CF specification schema (available
+// implementations + field definitions) for the CF editor. Custom formats
+// belong to an app type, not to one instance, and are synced to every
+// instance of that type, so the schema is merged across all of them: with a
+// Sonarr v4 and a Sonarr v5 configured, the editor offers what either knows,
+// and anything only some instances support carries "availableOn" with their
+// names. Instances that cannot be reached are left out; the request fails
+// only when none answer.
 func (s *Server) handleCFSchema(w http.ResponseWriter, r *http.Request) {
 	appType := r.PathValue("app")
 	if appType != "radarr" && appType != "sonarr" {
@@ -389,44 +414,177 @@ func (s *Server) handleCFSchema(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Check cache first
-	if cached, ok := cfSchemaCache.Load(appType); ok {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(cached.([]byte))
-		return
-	}
-
-	// Find first instance of this type
 	cfg := s.Core.Config.Get()
-	var inst *core.Instance
-	for i := range cfg.Instances {
-		if cfg.Instances[i].Type == appType {
-			inst = &cfg.Instances[i]
-			break
+	var insts []core.Instance
+	for _, inst := range cfg.Instances {
+		if inst.Type == appType {
+			insts = append(insts, inst)
 		}
 	}
-	if inst == nil {
+	if len(insts) == 0 {
 		writeError(w, 404, "No "+appType+" instance configured")
 		return
 	}
 
-	// Fetch schema from Arr API
-	client := core.NewArrClientFor(*inst, s.Core.HTTPClient)
-	data, status, err := client.DoRequest("GET", "/customformat/schema", nil)
-	if err != nil {
-		writeError(w, 502, "Failed to fetch schema: "+err.Error())
-		return
+	results := make([]namedCFSchema, len(insts))
+	errs := make([]error, len(insts))
+	var wg sync.WaitGroup
+	for i, inst := range insts {
+		wg.Add(1)
+		go func(i int, inst core.Instance) {
+			defer wg.Done()
+			data, err := s.instanceCFSchema(inst)
+			results[i] = namedCFSchema{instance: inst.Name, data: data}
+			errs[i] = err
+		}(i, inst)
 	}
-	if status != 200 {
-		writeError(w, 502, fmt.Sprintf("Arr returned HTTP %d", status))
+	wg.Wait()
+
+	var ok []namedCFSchema
+	var firstErr error
+	for i := range insts {
+		if errs[i] != nil {
+			if firstErr == nil {
+				firstErr = errs[i]
+			}
+			continue
+		}
+		ok = append(ok, results[i])
+	}
+	if len(ok) == 0 {
+		writeError(w, 502, firstErr.Error())
 		return
 	}
 
-	// Cache and return
-	// NOTE: Cache is never explicitly invalidated because the CF schema (available implementations
-	// and field definitions) comes from the Arr instance, not the TRaSH repo. It only changes
-	// when the Arr software itself is updated, which is rare and a restart clears it.
-	cfSchemaCache.Store(appType, data)
+	data, err := mergeCFSchemas(ok)
+	if err != nil {
+		writeError(w, 502, "Failed to read schema: "+err.Error())
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(data)
+}
+
+// instanceCFSchema returns one instance's schema, from cache when fresh.
+func (s *Server) instanceCFSchema(inst core.Instance) ([]byte, error) {
+	key := inst.ID + "|" + inst.URL
+	if cached, ok := cfSchemaCache.Load(key); ok {
+		if e := cached.(cfSchemaEntry); time.Since(e.fetched) < cfSchemaTTL {
+			return e.data, nil
+		}
+	}
+	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+	data, status, err := client.DoRequest("GET", "/customformat/schema", nil)
+	if err != nil {
+		return nil, fmt.Errorf("Failed to fetch schema from %s: %v", inst.Name, err)
+	}
+	if status != 200 {
+		return nil, fmt.Errorf("%s returned HTTP %d", inst.Name, status)
+	}
+	cfSchemaCache.Store(key, cfSchemaEntry{data: data, fetched: time.Now()})
+	return data, nil
+}
+
+// mergeCFSchemas unions several instances' schemas. Implementations, fields
+// and select options keep the order of first appearance. An implementation
+// or select option missing from at least one instance gets "availableOn"
+// listing the instances that have it, so the editor can say so instead of
+// offering, say, a language a Sonarr v4 cannot store. One schema is returned
+// as is. Every other key Arr sends is kept untouched.
+func mergeCFSchemas(schemas []namedCFSchema) ([]byte, error) {
+	if len(schemas) == 1 {
+		return schemas[0].data, nil
+	}
+	type implAcc struct {
+		obj      map[string]any
+		fields   []map[string]any
+		fieldIdx map[string]int
+		// per field name: option key -> instances that have it, plus order
+		optHave  map[string]map[string][]string
+		optOrder map[string][]string
+		optObj   map[string]map[string]map[string]any
+		have     []string
+	}
+	var order []string
+	impls := map[string]*implAcc{}
+	names := make([]string, 0, len(schemas))
+
+	for _, sc := range schemas {
+		names = append(names, sc.instance)
+		var list []map[string]any
+		if err := json.Unmarshal(sc.data, &list); err != nil {
+			return nil, fmt.Errorf("%s: %w", sc.instance, err)
+		}
+		for _, impl := range list {
+			id, _ := impl["implementation"].(string)
+			acc, seen := impls[id]
+			if !seen {
+				acc = &implAcc{obj: impl, fieldIdx: map[string]int{},
+					optHave: map[string]map[string][]string{}, optOrder: map[string][]string{},
+					optObj: map[string]map[string]map[string]any{}}
+				impls[id] = acc
+				order = append(order, id)
+			}
+			acc.have = append(acc.have, sc.instance)
+			fields, _ := impl["fields"].([]any)
+			for _, fv := range fields {
+				f, ok := fv.(map[string]any)
+				if !ok {
+					continue
+				}
+				fname, _ := f["name"].(string)
+				if _, exists := acc.fieldIdx[fname]; !exists {
+					acc.fieldIdx[fname] = len(acc.fields)
+					acc.fields = append(acc.fields, f)
+					acc.optHave[fname] = map[string][]string{}
+					acc.optObj[fname] = map[string]map[string]any{}
+				}
+				opts, _ := f["selectOptions"].([]any)
+				for _, ov := range opts {
+					o, ok := ov.(map[string]any)
+					if !ok {
+						continue
+					}
+					b, _ := json.Marshal(o["value"])
+					k := string(b)
+					if _, exists := acc.optObj[fname][k]; !exists {
+						acc.optObj[fname][k] = o
+						acc.optOrder[fname] = append(acc.optOrder[fname], k)
+					}
+					acc.optHave[fname][k] = append(acc.optHave[fname][k], sc.instance)
+				}
+			}
+		}
+	}
+
+	out := make([]map[string]any, 0, len(order))
+	for _, id := range order {
+		acc := impls[id]
+		impl := acc.obj
+		if len(acc.have) < len(names) {
+			impl["availableOn"] = acc.have
+		}
+		fields := make([]any, 0, len(acc.fields))
+		for _, f := range acc.fields {
+			fname, _ := f["name"].(string)
+			if keys := acc.optOrder[fname]; len(keys) > 0 {
+				opts := make([]any, 0, len(keys))
+				for _, k := range keys {
+					o := acc.optObj[fname][k]
+					// Compare against the instances that have this
+					// implementation, so an option is not flagged just
+					// because its whole implementation is missing elsewhere.
+					if have := acc.optHave[fname][k]; len(have) < len(acc.have) {
+						o["availableOn"] = have
+					}
+					opts = append(opts, o)
+				}
+				f["selectOptions"] = opts
+			}
+			fields = append(fields, f)
+		}
+		impl["fields"] = fields
+		out = append(out, impl)
+	}
+	return json.Marshal(out)
 }

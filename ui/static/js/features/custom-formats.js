@@ -1762,16 +1762,22 @@ export default {
         if (res.ok) {
           const schema = await res.json();
           // Parse schema into usable format: [{implementation, implementationName, fields:[{name,label,type,selectOptions}]}]
+          // The schema is merged across every instance of this app type.
+          // Anything only some of them support carries availableOn (their
+          // names), shown next to the name so a user picking it knows the
+          // other instances cannot store it.
+          const onlyOn = (x) => Array.isArray(x.availableOn) && x.availableOn.length
+            ? ` (only on ${x.availableOn.join(', ')})` : '';
           const parsed = (schema || []).map(s => ({
             implementation: s.implementation,
-            implementationName: s.implementationName || s.implementation.replace('Specification', ''),
+            implementationName: (s.implementationName || s.implementation.replace('Specification', '')) + onlyOn(s),
             fields: (s.fields || []).map(f => ({
               name: f.name,
               label: f.label || f.name,
               type: this.mapSchemaFieldType(f),
               selectOptions: (f.selectOptions || []).map(o => ({
                 value: o.value !== undefined ? o.value : o.id,
-                name: o.name || String(o.value ?? o.id),
+                name: (o.name || String(o.value ?? o.id)) + onlyOn(o),
               })),
               placeholder: f.helpText || '',
               defaultValue: f.value,
