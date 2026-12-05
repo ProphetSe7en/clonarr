@@ -44,9 +44,13 @@ LABEL org.opencontainers.image.version=${VERSION} \
       org.opencontainers.image.description="Clonarr application" \
       org.opencontainers.image.source="https://github.com/ProphetSe7en/clonarr"
 
-# Install runtime dependencies (git, tini, timezone data, certs) and su-exec for stepping down from root.
+# Upgrade the packages that come with the base image, so security fixes Alpine
+# has already published (openssl and friends) land in every build without
+# waiting for a new base image. Then install runtime dependencies (git, tini,
+# timezone data, certs) and su-exec for stepping down from root.
 # Also ensures the nobody:users combination exists for permission mapping.
-RUN apk add --no-cache git tini tzdata ca-certificates su-exec && \
+RUN apk upgrade --no-cache && \
+    apk add --no-cache git tini tzdata ca-certificates su-exec && \
     addgroup -g 100 users 2>/dev/null || true && \
     adduser -D -u 99 -G users nobody 2>/dev/null || true && \
     mkdir -p /config && \
