@@ -28,6 +28,7 @@ URL Base can now be set under Settings, not only with the `URL_BASE` environment
 ### Fixed
 
 - **The notification agent dialog fits on shorter screens.** With Apprise or ntfy selected, the form was taller than the window and the Test and Add buttons could not be reached. The form now scrolls inside the dialog, and the buttons stay at the bottom. Dialogs elsewhere in Clonarr also scroll if they outgrow the window. Thanks @alsparks (#103).
+- **The custom format editor offers what all your instances support.** The condition lists came from the first instance of each type, so with a Sonarr v4 and a Sonarr v5 the editor showed whichever came first. They now combine every instance, and anything only some of them support is marked, for example "Azerbaijani (only on Sonarr v5)".
 
 ## v3.5.1
 
