@@ -1,6 +1,6 @@
 name: Bug Report
 description: Report a bug or something that's not working as expected
-labels: ['needs-triage']
+labels: ['bug']
 body:
   - type: checkboxes
     attributes:
