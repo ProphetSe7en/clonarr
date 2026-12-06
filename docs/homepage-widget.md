@@ -2,8 +2,6 @@
 
 Show Clonarr stats on your [gethomepage](https://gethomepage.dev) dashboard.
 
-> **Available on `:dev` and `:preview` only.** Will ship to `:latest` with the next release.
-
 ![Clonarr widget in homepage](images/homepage-widget.png)
 
 ## What you need
@@ -128,5 +126,5 @@ curl -H "X-Api-Key: YOUR_API_KEY" CLONARR_URL/api/widget/summary
 You should get a long JSON response. If you get:
 
 - `401 Unauthorized` — wrong API key
-- `404` — your Clonarr is on `:latest`. Upgrade to `:dev` or `:preview`.
+- `404`: your Clonarr is older than v3.0.0. Update the container.
 - Connection refused — wrong URL or port.
