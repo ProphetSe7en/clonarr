@@ -206,6 +206,9 @@ func (s *Server) handleDeleteInstance(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, err.Error())
 		return
 	}
+	if s.Core.RenameScans != nil {
+		s.Core.RenameScans.Forget(id)
+	}
 	writeJSON(w, map[string]string{"status": "deleted"})
 }
 

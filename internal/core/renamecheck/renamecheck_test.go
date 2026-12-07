@@ -102,6 +102,8 @@ func TestChangeKind(t *testing.T) {
 		{"Show - S01E01 - pilot.mkv", "Show - S01E01 - Pilot.mkv", ChangeCapitals},
 		{"Show - S01E01 - Whats Up.mkv", "Show - S01E01 - What's Up!.mkv", ChangePunctuation},
 		{"Show.S01E01.720p-GRP.mkv", "Show - S01E01 - Pilot [HDTV-720p]-GRP.mkv", ChangeOther},
+		{"Show.S01E22.Morgan.Bluray-720p-NorTV.mkv", "Show - S01E22 - Morgan [Bluray-720p]-NorTV.mkv", ChangePunctuation},
+		{"Show.S01E20.Spakvinnen.mkv", "Show - S01E20 - Spåkvinnen.mkv", ChangeAccents},
 	}
 	for _, c := range cases {
 		if got, moved := ChangeKind(c.old, c.new); got != c.kind || moved {

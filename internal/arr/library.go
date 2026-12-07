@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -465,4 +466,50 @@ func (c *ArrClient) Parse(title string) (*ArrParseResult, error) {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// --- Episodes and folders ---
+
+// ArrEpisode is one episode from /episode. EpisodeFileID 0 means no file.
+type ArrEpisode struct {
+	ID            int    `json:"id"`
+	SeriesID      int    `json:"seriesId"`
+	SeasonNumber  int    `json:"seasonNumber"`
+	EpisodeNumber int    `json:"episodeNumber"`
+	Title         string `json:"title"`
+	EpisodeFileID int    `json:"episodeFileId"`
+	HasFile       bool   `json:"hasFile"`
+}
+
+// ListEpisodes returns every episode of one series (Sonarr).
+func (c *ArrClient) ListEpisodes(seriesID int) ([]ArrEpisode, error) {
+	var out []ArrEpisode
+	if err := c.getJSON("/episode?seriesId="+strconv.Itoa(seriesID), "episodes", &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListFolderNames returns the names of the folders inside dir, as the Arr
+// sees its disk (none if dir does not exist).
+func (c *ArrClient) ListFolderNames(dir string) ([]string, error) {
+	if !strings.HasSuffix(dir, "/") {
+		dir += "/"
+	}
+	var out struct {
+		Directories []struct {
+			Name string `json:"name"`
+		} `json:"directories"`
+	}
+	q := url.Values{}
+	q.Set("path", dir)
+	q.Set("includeFiles", "false")
+	if err := c.getJSON("/filesystem?"+q.Encode(), "folders", &out); err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(out.Directories))
+	for _, d := range out.Directories {
+		names = append(names, d.Name)
+	}
+	return names, nil
 }

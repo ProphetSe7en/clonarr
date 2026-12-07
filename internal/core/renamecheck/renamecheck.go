@@ -243,13 +243,24 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // File change kinds, for filtering a long list: most renames on a real
-// library only change accents.
+// library only change accents or spacing.
 const (
 	ChangeCapitals    = "capitals"    // only capitals differ
-	ChangePunctuation = "punctuation" // only special characters (and maybe capitals) differ
-	ChangeAccents     = "accents"     // only accents (and maybe the above) differ
+	ChangePunctuation = "punctuation" // only spaces, punctuation and capitals differ
+	ChangeAccents     = "accents"     // the letters only lose or gain accents
 	ChangeOther       = "other"
 )
+
+// alnum is s with only its letters and digits, lower case, accents kept.
+func alnum(s string) string {
+	var out strings.Builder
+	for _, r := range norm.NFC.String(s) {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.Is(unicode.M, r) {
+			out.WriteRune(r)
+		}
+	}
+	return Lowered(out.String())
+}
 
 // ChangeKind says what kind of change renaming old to new is, looking at
 // the file names (moved reports a change of folder, such as a season folder).
@@ -259,7 +270,7 @@ func ChangeKind(old, new string) (kind string, moved bool) {
 	switch {
 	case Lowered(a) == Lowered(b):
 		kind = ChangeCapitals
-	case Lowered(Unpunctuated(a)) == Lowered(Unpunctuated(b)):
+	case alnum(a) == alnum(b):
 		kind = ChangePunctuation
 	case Letters(a) == Letters(b):
 		kind = ChangeAccents

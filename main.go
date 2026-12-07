@@ -143,6 +143,7 @@ func main() {
 		SafeClient:    netsec.NewSafeHTTPClient(10*time.Second, nil),
 		PullUpdateCh:  make(chan string, 1),
 		ApplyUpdateCh: make(chan struct{}, 1),
+		RenameScans:   core.NewRenameScanner(),
 	}
 
 	// Wire up changelog notification callback

@@ -57,6 +57,8 @@ type App struct {
 	NextPullAt     atomic.Value // time.Time; zero means no automatic pull is armed
 	NextApplyAt    atomic.Value // time.Time; zero means no delayed-apply schedule is armed
 	lastDelayedApplyLog time.Time // throttle for the "changes pending" log; written only by the single-goroutine delayed-apply scheduler
+	// RenameScans holds the latest read-only rename check per instance.
+	RenameScans *RenameScanner
 	CleanupEvents  []CleanupEvent
 	CleanupMu      sync.Mutex
 	AutoSyncEvents []AutoSyncEvent
