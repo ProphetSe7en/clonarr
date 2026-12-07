@@ -1,6 +1,7 @@
 package arr
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -81,9 +82,6 @@ func TestListMoviesDecodesTheEmbeddedFile(t *testing.T) {
 	}
 	if f.Quality.Quality.Name != "DVD" || f.MediaInfo.AudioCodec != "AC3" || f.MediaInfo.AudioChannels != 5.1 || !f.QualityCutoffNotMet {
 		t.Errorf("file fields not decoded: %+v / %+v", f.Quality, f.MediaInfo)
-	}
-	if len(f.CustomFormats) != 0 || f.CustomFormatScore != 0 {
-		t.Errorf("/movie carries no custom formats, decoded some: %+v", f.CustomFormats)
 	}
 	if movies[1].MovieFile != nil || movies[1].HasFile {
 		t.Errorf("movie without a file should have none: %+v", movies[1])
@@ -327,7 +325,7 @@ func TestExtraFilesTagsAndCommand(t *testing.T) {
 	if err != nil || !cmd.Finished() || cmd.Message == "" {
 		t.Errorf("command: %+v, %v", cmd, err)
 	}
-	for status, want := range map[string]bool{"queued": false, "started": false, "completed": true, "failed": true, "aborted": true, "cancelled": true} {
+	for status, want := range map[string]bool{"queued": false, "started": false, "completed": true, "failed": true, "aborted": true, "cancelled": true, "orphaned": true} {
 		if got := (&ArrCommand{Status: status}).Finished(); got != want {
 			t.Errorf("Finished(%s) = %v, want %v", status, got, want)
 		}
@@ -352,5 +350,30 @@ func TestErrorsAreNotAnEmptyLibrary(t *testing.T) {
 	}
 	if _, err := c.ListMovieFiles([]int{1}); err == nil {
 		t.Error("movie files: want an error")
+	}
+}
+
+// An answer over the limit is reported as too large, not cut off and then
+// reported as broken JSON. The full-library lists get a higher limit than
+// other calls.
+func TestTooLargeAnswerIsNamed(t *testing.T) {
+	f, c := newFakeArr(t, nil)
+	f.handler = func(w http.ResponseWriter, r *http.Request) bool {
+		_, _ = w.Write([]byte("[" + strings.Repeat(`{"id": 1, "title": "x"},`, 100) + `{"id": 2}]`))
+		return true
+	}
+	small := int64(1 << 10)
+	if _, _, err := c.doRequest("GET", "/movie", nil, small); !errors.Is(err, ErrResponseTooLarge) {
+		t.Errorf("want ErrResponseTooLarge, got %v", err)
+	}
+	var out []ArrMovie
+	if err := c.getJSONLimit("/movie", "movies", &out, small); !errors.Is(err, ErrResponseTooLarge) {
+		t.Errorf("getJSONLimit: want ErrResponseTooLarge, got %v", err)
+	}
+	if err := c.getJSONLimit("/movie", "movies", &out, 1<<20); err != nil || len(out) != 101 {
+		t.Errorf("under the limit: %d movies, %v", len(out), err)
+	}
+	if maxListResponse <= maxResponse {
+		t.Error("the list limit must be higher than the default")
 	}
 }

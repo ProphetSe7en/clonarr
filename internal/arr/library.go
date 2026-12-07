@@ -19,7 +19,16 @@ import (
 // getJSON runs a GET and decodes a 200 answer into out. what names the
 // resource in error messages.
 func (c *ArrClient) getJSON(path, what string, out any) error {
-	data, status, err := c.DoRequest("GET", path, nil)
+	return c.getJSONLimit(path, what, out, maxResponse)
+}
+
+// getListJSON is getJSON for the full-library lists, which can be large.
+func (c *ArrClient) getListJSON(path, what string, out any) error {
+	return c.getJSONLimit(path, what, out, maxListResponse)
+}
+
+func (c *ArrClient) getJSONLimit(path, what string, out any, limit int64) error {
+	data, status, err := c.doRequest("GET", path, nil, limit)
 	if err != nil {
 		return err
 	}
@@ -90,7 +99,7 @@ type ArrSeriesStats struct {
 // ListMovies returns every movie on a Radarr instance.
 func (c *ArrClient) ListMovies() ([]ArrMovie, error) {
 	var out []ArrMovie
-	if err := c.getJSON("/movie", "movies", &out); err != nil {
+	if err := c.getListJSON("/movie", "movies", &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -99,7 +108,7 @@ func (c *ArrClient) ListMovies() ([]ArrMovie, error) {
 // ListSeries returns every series on a Sonarr instance.
 func (c *ArrClient) ListSeries() ([]ArrSeries, error) {
 	var out []ArrSeries
-	if err := c.getJSON("/series", "series", &out); err != nil {
+	if err := c.getListJSON("/series", "series", &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -127,17 +136,16 @@ type ArrCFRef struct {
 // ArrMediaInfo is the part of a file's mediaInfo the features read. The
 // values are what the Arr's own probe found at import.
 type ArrMediaInfo struct {
-	AudioCodec              string  `json:"audioCodec,omitempty"`
-	AudioChannels           float64 `json:"audioChannels,omitempty"`
-	AudioAdditionalFeatures string  `json:"audioAdditionalFeatures,omitempty"` // contains "Atmos" for Atmos tracks
-	AudioLanguages          string  `json:"audioLanguages,omitempty"`
-	VideoCodec              string  `json:"videoCodec,omitempty"`
-	VideoBitDepth           int     `json:"videoBitDepth,omitempty"`
-	VideoDynamicRange       string  `json:"videoDynamicRange,omitempty"`
-	VideoDynamicRangeType   string  `json:"videoDynamicRangeType,omitempty"` // "", "HDR10", "HDR10Plus", "DV", "DV HDR10", ...
-	Resolution              string  `json:"resolution,omitempty"`            // "3840x2160"
-	RunTime                 string  `json:"runTime,omitempty"`
-	Subtitles               string  `json:"subtitles,omitempty"`
+	AudioCodec            string  `json:"audioCodec,omitempty"` // formatted by the Arr, e.g. "TrueHD", "EAC3"
+	AudioChannels         float64 `json:"audioChannels,omitempty"`
+	AudioLanguages        string  `json:"audioLanguages,omitempty"`
+	VideoCodec            string  `json:"videoCodec,omitempty"`
+	VideoBitDepth         int     `json:"videoBitDepth,omitempty"`
+	VideoDynamicRange     string  `json:"videoDynamicRange,omitempty"`
+	VideoDynamicRangeType string  `json:"videoDynamicRangeType,omitempty"` // "", "HDR10", "HDR10Plus", "DV", "DV HDR10", ...
+	Resolution            string  `json:"resolution,omitempty"`            // "3840x2160"
+	RunTime               string  `json:"runTime,omitempty"`
+	Subtitles             string  `json:"subtitles,omitempty"`
 }
 
 // ArrMovieFile is a movie's file. CustomFormats and CustomFormatScore are
@@ -296,7 +304,7 @@ func (c *ArrClient) ListHistorySince(since time.Time, eventType string) ([]ArrHi
 		q.Set("eventType", eventType)
 	}
 	var out []ArrHistoryRecord
-	if err := c.getJSON("/history/since?"+q.Encode(), "history", &out); err != nil {
+	if err := c.getListJSON("/history/since?"+q.Encode(), "history", &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -327,8 +335,10 @@ func (c *ArrClient) ListHistoryPage(page, pageSize int) (*ArrHistoryPage, error)
 // --- Commands ---
 
 // ArrCommand is the state of a command the Arr queued (a rename, a search).
-// Status is "queued", "started", "completed", "failed", "aborted" or
-// "cancelled". A command that was accepted has not necessarily run.
+// Status is "queued", "started", "completed", "failed", "aborted",
+// "cancelled" or "orphaned" (it was running when the Arr stopped; the Arr
+// marks it so at its next start). A command that was accepted has not
+// necessarily run.
 type ArrCommand struct {
 	ID      int        `json:"id"`
 	Name    string     `json:"name"`
@@ -343,7 +353,7 @@ type ArrCommand struct {
 // Finished reports whether the command has stopped, either way.
 func (cmd *ArrCommand) Finished() bool {
 	switch cmd.Status {
-	case "completed", "failed", "aborted", "cancelled":
+	case "completed", "failed", "aborted", "cancelled", "orphaned":
 		return true
 	}
 	return false

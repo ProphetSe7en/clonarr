@@ -34,8 +34,24 @@ func NewArrClient(url, apiKey, username, password string, client *http.Client) *
 	}
 }
 
+// maxResponse is the most DoRequest reads from one answer.
+const maxResponse = 50 << 20
+
+// maxListResponse is the most a full-library list (/movie, /series,
+// /history/since) may be. A /movie entry is several KB, so 50 MiB runs out
+// somewhere in the thousands of movies; 512 MiB covers any real library.
+const maxListResponse = 512 << 20
+
+// ErrResponseTooLarge is returned when an answer is bigger than the limit,
+// instead of a cut-off body that fails later as broken JSON.
+var ErrResponseTooLarge = errors.New("the answer from the instance is too large")
+
 // DoRequest performs an HTTP request with the API key header.
 func (c *ArrClient) DoRequest(method, path string, body any) ([]byte, int, error) {
+	return c.doRequest(method, path, body, maxResponse)
+}
+
+func (c *ArrClient) doRequest(method, path string, body any, limit int64) ([]byte, int, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -64,9 +80,12 @@ func (c *ArrClient) DoRequest(method, path string, body any) ([]byte, int, error
 	}
 	defer resp.Body.Close()
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 50<<20)) // 50 MiB max
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("read response: %w", err)
+	}
+	if int64(len(data)) > limit {
+		return nil, resp.StatusCode, fmt.Errorf("%w (over %d MiB)", ErrResponseTooLarge, limit>>20)
 	}
 	// The Arr API only answers with JSON. A successful response that is an
 	// HTML page means the URL reaches something else: a reverse proxy's
