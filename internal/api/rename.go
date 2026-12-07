@@ -52,6 +52,12 @@ func (s *Server) handleRenameScanStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// The instance may have been deleted while the scan was starting.
+	if _, ok := s.Core.Config.GetInstance(inst.ID); !ok {
+		s.Core.RenameScans.Forget(inst.ID)
+		writeError(w, http.StatusNotFound, "Instance not found")
+		return
+	}
 	writeJSON(w, scan)
 }
 

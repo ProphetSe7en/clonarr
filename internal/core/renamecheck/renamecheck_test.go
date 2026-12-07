@@ -72,7 +72,6 @@ func TestCheckFolder(t *testing.T) {
 		mustSay        string
 	}{
 		{"identical", "Movie (2003) {imdb-tt0390159}", "Movie (2003) {imdb-tt0390159}", FolderOptions{}, want{}, ""},
-		{"id kind changes, no loss", "Movie (2003) {tmdb-53717}", "Movie (2003) {imdb-tt0390159}", FolderOptions{}, want{problems: true}, "no imdb id"},
 		{"capitals only", "movie (2003)", "Movie (2003)", FolderOptions{}, want{problems: true}, "capitals differ"},
 		{"capitals ignored", "movie (2003)", "Movie (2003)", FolderOptions{IgnoreCase: true}, want{passed: true}, ""},
 		{"punctuation ignored", "Whats Up (2020)", "What's Up! (2020)", FolderOptions{IgnorePunctuation: true}, want{passed: true}, ""},
@@ -80,6 +79,8 @@ func TestCheckFolder(t *testing.T) {
 		{"drops the id", "Movie (2003) {tmdb-53717}", "Movie (2003)", FolderOptions{}, want{problems: true, irregular: true}, "drops the tmdb id 53717"},
 		{"empty id", "Movie (2003)", "Movie (2003) {imdb-}", FolderOptions{}, want{problems: true, irregular: true}, "empty imdb id"},
 		{"no title", "Movie (2003)", "(2003)", FolderOptions{}, want{problems: true, irregular: true}, "no title"},
+		{"swaps one id for another", "Movie (2003) {tmdb-53717}", "Movie (2003) {imdb-tt0390159}", FolderOptions{}, want{problems: true}, "no imdb id"},
+		{"keeps one of two ids", "Movie (2003) {tmdb-53717} {imdb-tt0390159}", "Movie (2003) {imdb-tt0390159}", FolderOptions{}, want{problems: true}, ""},
 		{"wrong id value", "Movie (2003) {tmdb-1}", "Movie (2003) {tmdb-53717}", FolderOptions{}, want{problems: true}, "tmdb id 1 should be 53717"},
 		{"year differs", "Movie (2002)", "Movie (2003)", FolderOptions{}, want{problems: true}, "year 2002 should be 2003"},
 	}
@@ -109,6 +110,9 @@ func TestChangeKind(t *testing.T) {
 		if got, moved := ChangeKind(c.old, c.new); got != c.kind || moved {
 			t.Errorf("ChangeKind(%q, %q) = %s moved=%v, want %s", c.old, c.new, got, moved, c.kind)
 		}
+	}
+	if _, moved := ChangeKind(`Season 1\a.mkv`, `Season 01\a.mkv`); !moved {
+		t.Error("Windows separators: a new season folder should count as moved")
 	}
 	if _, moved := ChangeKind("Season 1/a.mkv", "Season 01/a.mkv"); !moved {
 		t.Error("a new season folder should count as moved")

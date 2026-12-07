@@ -260,3 +260,38 @@ func TestRenameScanRunningAndCancel(t *testing.T) {
 		t.Error("unknown app type should fail")
 	}
 }
+
+func TestRenameScanPathsAndTags(t *testing.T) {
+	f := &fakeRenameReader{
+		movies: []arr.ArrMovie{
+			// Windows host: backslashes, root with a trailing one.
+			{ID: 1, Title: "Win", Path: `D:\Movies\Win`, RootFolderPath: `D:\Movies\`},
+			// Root "/" and a clash with an item whose path ends in "/".
+			{ID: 2, Title: "Bar", Path: "/Bar old", RootFolderPath: "/"},
+			{ID: 3, Title: "Bar", Path: "/Bar (2000)/", RootFolderPath: "/"},
+		},
+		folders: map[int]string{1: "Win (2001)", 2: "Bar (2000)", 3: "Bar (2000)"},
+	}
+	rs := NewRenameScanner()
+	if _, err := rs.Start(context.Background(), "p", "radarr", f, RenameScanOptions{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := waitScan(t, rs, "p")
+	win := itemByID(s, 1)
+	if win == nil || win.Folder.Current != "Win" || len(win.Folder.Blockers) != 0 || win.Folder.Problems[0] != "no year" {
+		t.Errorf("windows path: %+v", win.Folder)
+	}
+	if bar := itemByID(s, 2); bar == nil || !strings.Contains(strings.Join(bar.Folder.Blockers, ""), "another item") {
+		t.Errorf("clash under root /: %+v", bar)
+	}
+	if itemByID(s, 3) != nil {
+		t.Error("trailing slash on a correct path is not a rename")
+	}
+
+	if _, err := rs.Start(context.Background(), "q", "radarr", f, RenameScanOptions{IgnoreTag: "nope"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s := waitScan(t, rs, "q"); !strings.Contains(s.Error, `no tag called "nope"`) {
+		t.Errorf("unknown tag should fail the scan: %+v", s)
+	}
+}

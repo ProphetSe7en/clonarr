@@ -188,7 +188,7 @@ func (rs *RenameScanner) Start(parent context.Context, instanceID, appType strin
 			rs.mu.Lock()
 			s.Running = false
 			s.Finished = &now
-			if ctx.Err() != nil && s.Error == "" {
+			if ctx.Err() != nil && s.Error == "" && s.Done < s.Total {
 				s.Cancelled = true
 			}
 			if rs.cancels[instanceID] != nil && rs.scans[instanceID] == s {
@@ -240,6 +240,9 @@ func (rs *RenameScanner) run(ctx context.Context, s *RenameScan, r RenameReader)
 				ignoreID = t.ID
 			}
 		}
+		if ignoreID < 0 {
+			return fmt.Errorf("there is no tag called %q", label)
+		}
 	}
 	var keep []scanTarget
 	ignored := 0
@@ -272,7 +275,10 @@ func (rs *RenameScanner) run(ctx context.Context, s *RenameScan, r RenameReader)
 		go func() {
 			defer wg.Done()
 			for t := range jobs {
-				item := sc.check(t)
+				item := sc.safeCheck(ctx, t)
+				if ctx.Err() != nil {
+					continue // stopped mid-item: not counted as checked
+				}
 				rs.update(func() {
 					s.Done++
 					if item != nil {
@@ -317,7 +323,7 @@ func listTargets(appType string, r RenameReader) ([]scanTarget, int, []string, e
 			if m.HasFile {
 				files++
 			}
-			out = append(out, scanTarget{id: m.ID, title: m.Title, year: m.Year, path: m.Path, root: m.RootFolderPath, tags: m.Tags,
+			out = append(out, scanTarget{id: m.ID, title: m.Title, year: m.Year, path: cleanDir(m.Path), root: cleanDir(m.RootFolderPath), tags: m.Tags,
 				ids: map[string]string{"tmdb": itoaNZ(m.TmdbID), "imdb": m.ImdbID}})
 		}
 		return out, files, nil, nil
@@ -336,7 +342,7 @@ func listTargets(appType string, r RenameReader) ([]scanTarget, int, []string, e
 			st = "standard"
 		}
 		types[st] = true
-		out = append(out, scanTarget{id: s.ID, title: s.Title, year: s.Year, seriesType: st, path: s.Path, root: s.RootFolderPath, tags: s.Tags,
+		out = append(out, scanTarget{id: s.ID, title: s.Title, year: s.Year, seriesType: st, path: cleanDir(s.Path), root: cleanDir(s.RootFolderPath), tags: s.Tags,
 			ids: map[string]string{"tvdb": itoaNZ(s.TvdbID), "tmdb": itoaNZ(s.TmdbID), "imdb": s.ImdbID}})
 	}
 	list := make([]string, 0, len(types))
@@ -374,11 +380,13 @@ type scanCtx struct {
 	disk map[string]map[string]bool // root -> folded folder names on disk
 }
 
-func trimSlash(p string) string {
-	if len(p) > 1 {
-		return strings.TrimRight(p, "/")
+// cleanDir makes an Arr folder path comparable: "/" separators (a Windows
+// host sends "\\"), no trailing slash, no doubled ones. Empty stays empty.
+func cleanDir(p string) string {
+	if p == "" {
+		return ""
 	}
-	return p
+	return path.Clean(renamecheck.Slashed(p))
 }
 
 // onDisk reports whether root holds a folder called name (folded).
@@ -400,9 +408,22 @@ func (sc *scanCtx) onDisk(root, name string) (bool, error) {
 	return names[renamecheck.Fold(name)], nil
 }
 
+// safeCheck is check with a panic turned into an error on the item, so one
+// odd item cannot take clonarr down.
+func (sc *scanCtx) safeCheck(ctx context.Context, t scanTarget) (item *RenameItem) {
+	defer func() {
+		if p := recover(); p != nil {
+			item = &RenameItem{ID: t.id, Title: t.title, Year: t.year, SeriesType: t.seriesType, Path: t.path,
+				Error: fmt.Sprintf("the check stopped unexpectedly: %v", p)}
+		}
+	}()
+	return sc.check(ctx, t)
+}
+
 // check returns the item when something would be renamed or the check
-// failed, nil when everything is named as the Arr wants it.
-func (sc *scanCtx) check(t scanTarget) *RenameItem {
+// failed, nil when everything is named as the Arr wants it. A cancelled
+// scan stops between files and drops the half-checked item.
+func (sc *scanCtx) check(ctx context.Context, t scanTarget) *RenameItem {
 	item := &RenameItem{ID: t.id, Title: t.title, Year: t.year, SeriesType: t.seriesType, Path: t.path}
 	fail := func(what string, err error) *RenameItem {
 		item.Error = what + ": " + err.Error()
@@ -414,19 +435,19 @@ func (sc *scanCtx) check(t scanTarget) *RenameItem {
 		if err != nil {
 			return fail("could not read the expected folder name", err)
 		}
-		current := path.Base(trimSlash(t.path))
+		current := path.Base(t.path)
 		res := renamecheck.CheckFolder(current, expected, t.ids, renamecheck.FolderOptions{IgnoreCase: sc.opt.IgnoreCase, IgnorePunctuation: sc.opt.IgnorePunctuation})
 		if len(res.Problems) > 0 {
 			f := &RenameFolder{Current: current, Expected: expected, FolderResult: res}
-			root := trimSlash(t.root)
-			parent := path.Dir(trimSlash(t.path))
+			root := t.root
+			parent := path.Dir(t.path)
 			switch {
 			case expected == "":
 				f.Blockers = append(f.Blockers, "the Arr gives no folder name")
 			case root == "" || parent != root:
 				f.Blockers = append(f.Blockers, "the folder is not directly inside its root folder")
 			default:
-				target := root + "/" + expected
+				target := path.Join(root, expected)
 				if other, ok := sc.claimed[renamecheck.Fold(target)]; ok && other != t.id {
 					f.Blockers = append(f.Blockers, "another item already uses "+target)
 				} else if renamecheck.Fold(expected) != renamecheck.Fold(current) {
@@ -449,6 +470,9 @@ func (sc *scanCtx) check(t scanTarget) *RenameItem {
 	}
 	var titles map[int][]string
 	for _, rn := range renames {
+		if ctx.Err() != nil {
+			return nil
+		}
 		f := RenameFile{Old: rn.ExistingPath, New: rn.NewPath, Season: rn.SeasonNumber, Episodes: rn.EpisodeNumbers}
 		f.FileID = rn.MovieFileID
 		if sc.appType == "sonarr" {

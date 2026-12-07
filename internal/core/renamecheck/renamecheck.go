@@ -217,6 +217,8 @@ func CheckFolder(current, expected string, itemIDs map[string]string, opt Folder
 	if yr != 0 && wantYear == 0 {
 		irregular = append(irregular, fmt.Sprintf("the new name drops the year %d", yr))
 	}
+	// Only all ids going counts: a scheme that swaps one id for another
+	// (tmdb for imdb) is a deliberate choice, not a lost id.
 	if len(ids) > 0 && len(wantIDs) == 0 {
 		for _, k := range sortedKeys(ids) {
 			irregular = append(irregular, fmt.Sprintf("the new name drops the %s id %s", k, ids[k]))
@@ -242,6 +244,10 @@ func sortedKeys(m map[string]string) []string {
 	return keys
 }
 
+// Slashed turns Windows separators into "/", so Arr paths from a Windows
+// host split the same way as Linux ones.
+func Slashed(p string) string { return strings.ReplaceAll(p, "\\", "/") }
+
 // File change kinds, for filtering a long list: most renames on a real
 // library only change accents or spacing.
 const (
@@ -265,6 +271,7 @@ func alnum(s string) string {
 // ChangeKind says what kind of change renaming old to new is, looking at
 // the file names (moved reports a change of folder, such as a season folder).
 func ChangeKind(old, new string) (kind string, moved bool) {
+	old, new = Slashed(old), Slashed(new)
 	moved = path.Dir(old) != path.Dir(new)
 	a, b := path.Base(old), path.Base(new)
 	switch {
@@ -384,6 +391,7 @@ const (
 // (TBAUnsure, with why), or has nothing to do with TBA (""). titles are the
 // file's episode titles in episode order.
 func CheckTBA(old, new string, titles []string) (kind, why string) {
+	old, new = Slashed(old), Slashed(new)
 	moved := path.Dir(old) != path.Dir(new)
 	old, new = path.Base(old), path.Base(new)
 	if Letters(old) == Letters(new) || !hasTBA(old) {
