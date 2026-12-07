@@ -22,6 +22,7 @@ import notifications from './features/notifications.js';
 import profileBuilder from './features/profile-builder.js';
 import profileQualitySizes from './features/profile-quality-sizes.js';
 import profiles from './features/profiles.js';
+import rename from './features/rename.js';
 import qualitySizes from './features/quality-sizes.js';
 import rulePortability from './features/rule-portability.js';
 import scoring from './features/scoring.js';
@@ -42,6 +43,7 @@ const featureModules = [
   importExport,
   profileBuilder,
   maintenance,
+  rename,
   backupRestore,
   profiles,
   profileQualitySizes,

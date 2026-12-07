@@ -1,0 +1,173 @@
+{{define "modals/rename-check"}}
+  <!-- Rename check: read-only list of the files and folders Radarr/Sonarr
+       would name differently. Opened from the Naming page. -->
+  <template x-if="renameOpen">
+    <div class="modal-overlay" @keydown.escape.window="closeRenameCheck()">
+      <div class="modal rn-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title-rename-check" x-trap.noscroll.inert="renameOpen">
+        <div class="modal-header">
+          <h2 id="modal-title-rename-check" class="modal-title" x-text="'Do my files need renaming? - ' + renameInstanceName()"></h2>
+          <button class="modal-close" aria-label="Close rename check" @click="closeRenameCheck()">&times;</button>
+        </div>
+
+        <div class="modal-body rn-body">
+          <p class="rn-intro">
+            Compares the names of your files and folders with the naming formats set in
+            <span x-text="renameScan?.appType === 'sonarr' || activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span>.
+            This only reads; nothing is renamed.
+          </p>
+
+          <!-- Options -->
+          <div class="rn-options">
+            <label class="rn-opt" x-tt="'A folder name that only differs in capitals is not listed.'">
+              <input type="checkbox" x-model="renameOpts.ignoreCase" :disabled="renameScan?.running"> Ignore capitals in folder names
+            </label>
+            <label class="rn-opt" x-tt="'A folder name that only differs in special characters like ! or : is not listed.'">
+              <input type="checkbox" x-model="renameOpts.ignorePunctuation" :disabled="renameScan?.running"> Ignore punctuation in folder names
+            </label>
+            <label class="rn-opt" x-tt="'Reads the old and new file name with the parser to find renames that would change the quality, release group, language, edition or custom format score Radarr/Sonarr sees in the name. Slower on large libraries.'">
+              <input type="checkbox" x-model="renameOpts.checkParse" :disabled="renameScan?.running"> Check what the new names mean
+            </label>
+            <label class="rn-opt rn-opt-tag" x-tt="'Movies or series with this tag are skipped.'">
+              Skip items tagged
+              <input type="text" class="input rn-tag" maxlength="100" placeholder="tag name" x-model="renameOpts.ignoreTag" :disabled="renameScan?.running">
+            </label>
+          </div>
+
+          <div class="rn-actions">
+            <template x-if="!renameScan?.running">
+              <button type="button" class="btn btn-primary" :disabled="renameStarting || instanceStatus[renameInstanceId] !== 'connected'"
+                @click="startRenameCheck()" x-text="renameScan ? 'Check again' : 'Start check'"></button>
+            </template>
+            <template x-if="renameScan?.running">
+              <button type="button" class="btn" @click="cancelRenameCheck()">Stop</button>
+            </template>
+            <template x-if="renameScan?.running">
+              <div class="rn-progress" role="progressbar" :aria-valuenow="renameProgress()" aria-valuemin="0" aria-valuemax="100">
+                <div class="rn-progress-bar" :style="{ width: renameProgress() + '%' }"></div>
+                <span class="rn-progress-text" x-text="'Checked ' + renameScan.done + ' of ' + renameScan.total"></span>
+              </div>
+            </template>
+            <template x-if="renameScan && !renameScan.running && renameScan.finished">
+              <span class="rn-muted" x-text="(renameScan.cancelled ? 'Stopped ' : 'Checked ') + renameFinishedText()"></span>
+            </template>
+          </div>
+
+          <template x-if="renameScan?.error">
+            <div class="rn-error" x-text="'The check failed: ' + renameScan.error"></div>
+          </template>
+
+          <!-- Counts -->
+          <template x-if="renameScan && !renameScan.error">
+            <div>
+              <template x-for="c in [renameCounts()]" :key="'counts'">
+              <div class="rn-counts">
+                <div class="rn-count"><b x-text="Math.max(0, (renameScan.fileTotal || 0) - c.files)"></b><span>files named correctly</span></div>
+                <div class="rn-count"><b x-text="c.files"></b><span>files to rename</span></div>
+                <div class="rn-count"><b x-text="c.folders"></b><span>folders to rename</span></div>
+                <div class="rn-count rn-held"><b x-text="c.held"></b><span x-text="renameScan.appType === 'sonarr' ? 'series to look at first' : 'movies to look at first'"></span></div>
+                <div class="rn-count rn-blocked"><b x-text="c.blocked"></b><span>folders that cannot be renamed</span></div>
+                <template x-if="c.errors"><div class="rn-count rn-blocked"><b x-text="c.errors"></b><span>could not be checked</span></div></template>
+                <template x-if="renameScan.ignored"><div class="rn-count"><b x-text="renameScan.ignored"></b><span>skipped by tag</span></div></template>
+              </div>
+              </template>
+
+              <template x-if="(renameScan.items || []).length === 0 && !renameScan.running">
+                <div class="rn-empty">Everything is named the way <span x-text="renameScan.appType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span> wants it.</div>
+              </template>
+
+              <!-- Filters -->
+              <template x-if="(renameScan.items || []).length > 0">
+                <div class="rn-filters">
+                  <template x-for="f in [['all','All'],['files','Files'],['folders','Folders'],['held','Look at first'],['blocked','Cannot rename'],['errors','Errors']]" :key="f[0]">
+                    <button type="button" class="btn btn-sm" :class="{ 'rn-active': renameFilter === f[0] }" @click="renameFilter = f[0]" x-text="f[1]"></button>
+                  </template>
+                  <select class="input rn-select" x-model="renameKind" aria-label="Kind of change">
+                    <option value="">Any change</option>
+                    <option value="capitals">Capitals only</option>
+                    <option value="punctuation">Spacing and punctuation</option>
+                    <option value="accents">Accents only</option>
+                    <option value="other">Other changes</option>
+                  </select>
+                  <template x-if="(renameScan.seriesTypes || []).length > 1">
+                    <select class="input rn-select" x-model="renameType" aria-label="Series type">
+                      <option value="">All series types</option>
+                      <template x-for="t in renameScan.seriesTypes" :key="t"><option :value="t" x-text="t.charAt(0).toUpperCase() + t.slice(1)"></option></template>
+                    </select>
+                  </template>
+                  <input type="search" class="input rn-search" placeholder="Search titles" x-model.debounce.200ms="renameSearch" aria-label="Search titles">
+                </div>
+              </template>
+
+              <!-- Tree: item, then season (Sonarr), then file -->
+              <div class="rn-list">
+                <template x-for="it in renameVisibleItems()" :key="it.id">
+                  <div class="rn-item" :class="{ 'rn-item-held': renameItemHeld(it), 'rn-item-blocked': renameItemBlocked(it) || it.error }">
+                    <button type="button" class="rn-item-head" @click="renameToggle('i' + it.id)" :aria-expanded="!!renameExpanded['i' + it.id]">
+                      <span class="rn-caret" x-text="renameExpanded['i' + it.id] ? '▾' : '▸'"></span>
+                      <span class="rn-title" x-text="it.title + (it.year ? ' (' + it.year + ')' : '')"></span>
+                      <span class="rn-badges">
+                        <template x-if="it.error"><span class="rn-badge rn-badge-red">Error</span></template>
+                        <template x-if="it.folder"><span class="rn-badge">Folder</span></template>
+                        <template x-if="(it.files || []).length"><span class="rn-badge" x-text="it.files.length + (it.files.length === 1 ? ' file' : ' files')"></span></template>
+                        <template x-if="renameItemHeld(it)"><span class="rn-badge rn-badge-orange">Look first</span></template>
+                        <template x-if="renameItemBlocked(it)"><span class="rn-badge rn-badge-red">Cannot rename folder</span></template>
+                      </span>
+                    </button>
+
+                    <div x-show="renameExpanded['i' + it.id]" class="rn-item-body">
+                      <template x-if="it.error"><div class="rn-error" x-text="it.error"></div></template>
+
+                      <template x-if="it.folder">
+                        <div class="rn-folder">
+                          <div class="rn-label">Folder</div>
+                          <div class="rn-name" x-data="{ d: namingDiffParts(it.folder.current, it.folder.expected) }">
+                            <div><span class="rn-was">Now</span><span x-text="d.prefix"></span><del x-text="d.oldMid"></del><span x-text="d.suffix"></span></div>
+                            <div><span class="rn-was">New</span><span x-text="d.prefix"></span><ins x-text="d.newMid"></ins><span x-text="d.suffix"></span></div>
+                          </div>
+                          <template x-for="b in it.folder.blockers || []" :key="b"><div class="rn-why rn-why-red" x-text="'Cannot rename: ' + b"></div></template>
+                          <template x-for="w in it.folder.irregular || []" :key="w"><div class="rn-why rn-why-orange" x-text="'Look first: ' + w"></div></template>
+                          <div class="rn-why rn-muted" x-show="(it.folder.problems || []).length" x-text="(it.folder.problems || []).join('; ')"></div>
+                        </div>
+                      </template>
+
+                      <template x-for="g in renameGroups(it)" :key="g.key">
+                        <div class="rn-group">
+                          <template x-if="g.label">
+                            <button type="button" class="rn-season" @click="renameToggle('i' + it.id + g.key)" :aria-expanded="!!renameExpanded['i' + it.id + g.key]">
+                              <span class="rn-caret" x-text="renameExpanded['i' + it.id + g.key] ? '▾' : '▸'"></span>
+                              <span x-text="g.label"></span>
+                              <span class="rn-muted" x-text="g.files.length + (g.files.length === 1 ? ' file' : ' files') + (g.kinds.length === 1 ? ' - ' + renameKindLabel(g.kinds[0]).toLowerCase() : '')"></span>
+                              <template x-if="g.files.some(f => renameFileHeld(f))"><span class="rn-badge rn-badge-orange">Look first</span></template>
+                            </button>
+                          </template>
+                          <div x-show="!g.label || renameExpanded['i' + it.id + g.key]">
+                            <template x-for="f in g.files" :key="f.fileId + ':' + f.old">
+                              <div class="rn-file" :class="{ 'rn-file-held': renameFileHeld(f) }">
+                                <div class="rn-name" x-data="{ d: renameDiff(f.old, f.new) }">
+                                  <div><span class="rn-was">Now</span><span x-text="d.prefix"></span><del x-text="d.oldMid"></del><span x-text="d.suffix"></span></div>
+                                  <div><span class="rn-was">New</span><span x-text="d.prefix"></span><ins x-text="d.newMid"></ins><span x-text="d.suffix"></span></div>
+                                </div>
+                                <div class="rn-file-meta">
+                                  <span class="rn-badge" x-text="renameKindLabel(f.kind)"></span>
+                                  <template x-if="f.moved"><span class="rn-badge" x-text="'Moves to ' + renameDir(f.new)"></span></template>
+                                  <template x-if="f.tba === 'tba'"><span class="rn-badge rn-badge-blue">Fills in a TBA title</span></template>
+                                </div>
+                                <template x-for="h in f.holds || []" :key="h"><div class="rn-why rn-why-orange" x-text="'Look first: ' + h"></div></template>
+                              </div>
+                            </template>
+                          </div>
+                        </div>
+                      </template>
+
+                      <template x-for="n in it.notes || []" :key="n"><div class="rn-why rn-muted" x-text="n"></div></template>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+  </template>
+{{end}}

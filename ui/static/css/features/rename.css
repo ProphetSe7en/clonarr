@@ -1,0 +1,50 @@
+/* Rename check modal (read only). */
+.rn-modal { max-width: 1100px; width: calc(100vw - 32px); }
+.rn-body { max-height: calc(100vh - 140px); overflow-y: auto; }
+.rn-intro { font-size: 13px; color: var(--text-muted); margin: 0 0 12px; line-height: 1.5; }
+.rn-options { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 12px; font-size: 13px; color: var(--text-body); }
+.rn-opt { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.rn-tag { width: 140px; padding: 3px 8px; font-size: 12px; }
+.rn-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.rn-progress { position: relative; flex: 1 1 220px; min-width: 180px; height: 22px; background: var(--bg-page); border: 1px solid var(--border-subtle); border-radius: 4px; overflow: hidden; }
+.rn-progress-bar { position: absolute; inset: 0 auto 0 0; background: var(--app-glow); border-right: 2px solid var(--app-color); transition: width .3s; }
+.rn-progress-text { position: relative; display: block; text-align: center; font-size: 12px; line-height: 22px; color: var(--text-body); }
+.rn-muted { color: var(--text-secondary); font-size: 12px; }
+.rn-error { color: var(--accent-red); font-size: 13px; margin: 6px 0; }
+.rn-empty { padding: 18px; text-align: center; color: var(--accent-green); font-size: 14px; }
+.rn-counts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.rn-count { flex: 1 1 130px; background: var(--bg-page); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 8px 10px; }
+.rn-count b { display: block; font-size: 18px; color: var(--text-primary); }
+.rn-count span { font-size: 12px; color: var(--text-muted); }
+.rn-held b { color: var(--accent-orange); }
+.rn-blocked b { color: var(--accent-red); }
+.rn-filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+.rn-filters .rn-active { background: var(--accent-blue-strong); border-color: var(--accent-blue-strong); color: var(--text-on-accent); }
+.rn-select { width: auto; padding: 4px 8px; font-size: 12px; }
+.rn-search { flex: 1 1 160px; min-width: 140px; padding: 4px 8px; font-size: 12px; }
+.rn-list { display: flex; flex-direction: column; gap: 6px; }
+.rn-item { border: 1px solid var(--border-subtle); border-left: 3px solid var(--border-subtle); border-radius: 6px; background: var(--bg-page); }
+.rn-item-held { border-left-color: var(--accent-orange); }
+.rn-item-blocked { border-left-color: var(--accent-red); }
+.rn-item-head, .rn-season { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; color: var(--text-body); text-align: left; cursor: pointer; flex-wrap: wrap; }
+.rn-item-head { padding: 8px 10px; font-size: 13px; }
+.rn-season { padding: 5px 0; font-size: 12px; font-weight: 600; }
+.rn-caret { width: 12px; color: var(--text-secondary); }
+.rn-title { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.rn-badges { display: inline-flex; gap: 5px; flex-wrap: wrap; margin-left: auto; }
+.rn-badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--border-subtle); color: var(--text-muted); white-space: nowrap; }
+.rn-badge-orange { border-color: var(--accent-orange); color: var(--accent-orange); }
+.rn-badge-red { border-color: var(--accent-red); color: var(--accent-red); }
+.rn-badge-blue { border-color: var(--accent-blue); color: var(--accent-blue); }
+.rn-item-body { padding: 0 12px 10px 30px; display: flex; flex-direction: column; gap: 8px; }
+.rn-label { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-secondary); margin-bottom: 2px; }
+.rn-name { font-family: monospace; font-size: 12px; color: var(--text-body); overflow-wrap: anywhere; }
+.rn-name del { color: var(--accent-red); text-decoration: line-through; background: none; }
+.rn-name ins { color: var(--accent-green); text-decoration: none; background: none; }
+.rn-was { display: inline-block; width: 36px; font-family: inherit; font-size: 10px; text-transform: uppercase; color: var(--text-secondary); }
+.rn-file { padding: 6px 0; border-top: 1px dashed var(--border-subtle); }
+.rn-file:first-child { border-top: 0; }
+.rn-file-meta { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 3px; }
+.rn-why { font-size: 12px; margin-top: 2px; }
+.rn-why-orange { color: var(--accent-orange); }
+.rn-why-red { color: var(--accent-red); }

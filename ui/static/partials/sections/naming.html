@@ -269,6 +269,12 @@
                         </div>
                       </template>
                     </div>
+                    <!-- File check: do the files follow the formats above? Full width
+                         in the card body (the header row is already full at phone width). -->
+                    <button type="button" class="btn rn-open" style="width:100%;margin-top:12px"
+                      :disabled="instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
+                      @click="openRenameCheck(activeAppType)"
+                      x-tt="'Lists the files and folders whose names do not follow the formats above. Only reads; nothing is renamed.'">Do my files need renaming?</button>
                   </div>
                 </template>
 
