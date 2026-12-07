@@ -1,9 +1,12 @@
 package core
 
 // library_store.go: what clonarr keeps about each instance's library, beyond
-// what Radarr and Sonarr keep themselves. Two files per instance under
+// what Radarr and Sonarr keep themselves. Per instance, under
 // <configDir>/library/<instance id>/:
 //
+//   meta.json    which Arr the files below belong to (app type and address).
+//                When that changes, everything is started over: ids from one
+//                Arr mean nothing in another.
 //   files.json   the last read of every file: quality, custom formats, score
 //                and size. A file that is gone at the next read is kept for a
 //                while as "retired", because the Arr's history does not keep
@@ -11,16 +14,21 @@ package core
 //                comes from.
 //   events.json  what happened to the library: renames, searches, grabs and
 //                upgrades, whether clonarr did them or read them from the
-//                Arr's history.
+//                Arr's history, and how far the history has been read.
 //
 // Kept out of clonarr.json on purpose: a large Sonarr library has tens of
 // thousands of files, and clonarr.json is saved often and backed up in ten
 // copies.
+//
+// Not here yet, on purpose: updating part of a snapshot, editing an event
+// after the fact, paged event lists. Their shape depends on how the Overview,
+// Rename and Upgrade Search read the data; add them with the first reader.
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,15 +55,18 @@ const (
 // LibraryFile is one file as clonarr last read it. Short JSON names: a large
 // library has many of these.
 type LibraryFile struct {
-	Item      int        `json:"i"`           // movie id or series id
-	File      int        `json:"f"`           // movie file or episode file id
-	Season    int        `json:"s,omitempty"` // Sonarr only
-	Size      int64      `json:"z"`
-	Quality   string     `json:"q,omitempty"`
-	Score     int        `json:"sc"`
+	Item     int    `json:"i"`           // movie id or series id
+	File     int    `json:"f"`           // movie file or episode file id
+	Episodes []int  `json:"e,omitempty"` // Sonarr: the episode ids in the file
+	Season   int    `json:"s,omitempty"` // Sonarr only
+	Size     int64  `json:"z"`
+	Quality  string `json:"q,omitempty"`
+	// Score is nil when the read did not give one; shown as unknown, never
+	// as 0.
+	Score     *int       `json:"sc,omitempty"`
 	CFs       []int      `json:"cf,omitempty"` // custom format ids
 	Group     string     `json:"g,omitempty"`  // release group
-	RetiredAt *time.Time `json:"r,omitempty"`  // set once the file is gone
+	RetiredAt *time.Time `json:"r,omitempty"`  // the first read the file was gone in
 }
 
 // LibrarySnapshot is the last read of an instance's files.
@@ -83,18 +94,28 @@ type LibraryEvent struct {
 	RunID      string    `json:"run,omitempty"` // the clonarr run that did it
 	Note       string    `json:"note,omitempty"`
 	// Key makes an event unique, e.g. "history:1234" for one read from the
-	// Arr's history, so reading the same history twice adds nothing.
+	// Arr's history, so reading the same history twice adds nothing. One
+	// file replaced in a multi-episode upgrade gives one delete record per
+	// episode: the caller keys those by file, not by record.
 	Key string `json:"key,omitempty"`
 }
 
 type libraryEventsFile struct {
 	// HistoryCursor is the time of the newest Arr history record already
-	// read into the log. The next read starts there.
+	// read into the log. Several records can share a time, so the next read
+	// starts at the cursor (inclusive) and relies on Key to skip repeats.
 	HistoryCursor time.Time      `json:"historyCursor,omitempty"`
 	Events        []LibraryEvent `json:"events"`
 }
 
-// LibraryStore reads and writes the library files. Safe for concurrent use.
+// LibraryIdentity says which Arr an instance's library data belongs to.
+type LibraryIdentity struct {
+	AppType string `json:"appType"`
+	URL     string `json:"url"`
+}
+
+// LibraryStore reads and writes the library files. Safe for concurrent use
+// within one process.
 type LibraryStore struct {
 	mu  sync.Mutex
 	dir string
@@ -103,6 +124,11 @@ type LibraryStore struct {
 	RetiredKeep time.Duration
 	// EventKeep is how long events are kept.
 	EventKeep time.Duration
+	// DropGuard refuses a snapshot with fewer than this share of the
+	// previous read's files (0.5: a read that lost half the library), since
+	// that is far more likely a failed read than a library that shrank.
+	// UpdateSnapshot's force flag overrides it.
+	DropGuard float64
 }
 
 // NewLibraryStore stores under <configDir>/library.
@@ -112,6 +138,7 @@ func NewLibraryStore(configDir string) *LibraryStore {
 		now:         time.Now,
 		RetiredKeep: 90 * 24 * time.Hour,
 		EventKeep:   400 * 24 * time.Hour,
+		DropGuard:   0.5,
 	}
 }
 
@@ -122,6 +149,10 @@ var libraryIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // crafted request.
 var ErrBadInstanceID = errors.New("invalid instance id")
 
+// ErrSuspiciousDrop is returned when a new read has far fewer files than the
+// last one. Pass force to store it anyway.
+var ErrSuspiciousDrop = errors.New("the new read has far fewer files than the last one")
+
 func (s *LibraryStore) instanceDir(instanceID string) (string, error) {
 	if !libraryIDPattern.MatchString(instanceID) {
 		return "", ErrBadInstanceID
@@ -129,8 +160,10 @@ func (s *LibraryStore) instanceDir(instanceID string) (string, error) {
 	return filepath.Join(s.dir, instanceID), nil
 }
 
-// libraryReadJSON decodes path into out. A missing file leaves out untouched and is
-// not an error.
+// libraryReadJSON decodes path into out. A missing file leaves out untouched
+// and is not an error. A damaged file (cut off by a crash, edited by hand)
+// is moved aside to <name>.bad-<time> and treated as missing, so the store
+// starts over instead of failing on every call from then on.
 func libraryReadJSON(path string, out any) error {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -140,13 +173,18 @@ func libraryReadJSON(path string, out any) error {
 		return err
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("parse %s: %w", filepath.Base(path), err)
+		aside := fmt.Sprintf("%s.bad-%s", path, time.Now().UTC().Format("20060102-150405"))
+		if rerr := os.Rename(path, aside); rerr != nil {
+			return fmt.Errorf("parse %s: %w (and could not move it aside: %v)", filepath.Base(path), err, rerr)
+		}
+		log.Printf("library: %s was damaged (%v), moved to %s and starting over", path, err, filepath.Base(aside))
+		return nil
 	}
 	return nil
 }
 
-// libraryWriteJSON writes atomically: a reader sees the old file or the new one,
-// never half of one.
+// libraryWriteJSON writes atomically and durably: a reader, or the next
+// start after a power cut, sees the old file or the new one, never half.
 func libraryWriteJSON(path string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -156,18 +194,66 @@ func libraryWriteJSON(path string, v any) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
 }
 
+// --- Identity ---
+
+// CheckIdentity records which Arr an instance's data belongs to, and starts
+// over when it changed: an instance edited to point at the other app type or
+// at another Radarr or Sonarr has different ids, so old snapshots, events
+// and the history cursor would match the wrong titles. Call it before every
+// read or write for the instance. Returns true when it started over.
+func (s *LibraryStore) CheckIdentity(instanceID string, id LibraryIdentity) (bool, error) {
+	dir, err := s.instanceDir(instanceID)
+	if err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path := filepath.Join(dir, "meta.json")
+	var old LibraryIdentity
+	if err := libraryReadJSON(path, &old); err != nil {
+		return false, err
+	}
+	if old == id {
+		return false, nil
+	}
+	reset := old != (LibraryIdentity{})
+	if reset {
+		for _, name := range []string{"files.json", "events.json"} {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return false, err
+			}
+		}
+	}
+	return reset, libraryWriteJSON(path, id)
+}
+
 // --- Snapshot ---
 
-// UpdateSnapshot stores a new read of an instance's files. Files in the old
-// read that are not in the new one become retired (kept RetiredKeep for
-// score lookups); a retired file that shows up again is current again.
-func (s *LibraryStore) UpdateSnapshot(instanceID, appType string, files []LibraryFile) error {
+// UpdateSnapshot stores a new read of an instance's files. It must be a full
+// read: files in the old read that are not in the new one become retired
+// (kept RetiredKeep for score lookups). A retired file that shows up again
+// is current again. A read with far fewer files than the last one is refused
+// with ErrSuspiciousDrop unless force is set; a failed read must never be
+// passed in as an empty one.
+func (s *LibraryStore) UpdateSnapshot(instanceID, appType string, files []LibraryFile, force bool) error {
 	dir, err := s.instanceDir(instanceID)
 	if err != nil {
 		return err
@@ -180,6 +266,12 @@ func (s *LibraryStore) UpdateSnapshot(instanceID, appType string, files []Librar
 	if err := libraryReadJSON(path, &old); err != nil {
 		return err
 	}
+	if old.AppType != appType {
+		old = LibrarySnapshot{}
+	}
+	if !force && len(old.Files) >= 20 && float64(len(files)) < float64(len(old.Files))*s.DropGuard {
+		return fmt.Errorf("%w (%d before, %d now)", ErrSuspiciousDrop, len(old.Files), len(files))
+	}
 	now := s.now().UTC()
 
 	current := make(map[int]bool, len(files))
@@ -189,21 +281,17 @@ func (s *LibraryStore) UpdateSnapshot(instanceID, appType string, files []Librar
 		next.Files[i] = f
 		current[f.File] = true
 	}
-	// The app type changing means the instance now points at another app;
-	// nothing from the old read applies to it.
-	if old.AppType == appType {
-		cutoff := now.Add(-s.RetiredKeep)
-		for _, f := range old.Retired {
-			if !current[f.File] && f.RetiredAt != nil && f.RetiredAt.After(cutoff) {
-				next.Retired = append(next.Retired, f)
-			}
+	cutoff := now.Add(-s.RetiredKeep)
+	for _, f := range old.Retired {
+		if !current[f.File] && f.RetiredAt != nil && f.RetiredAt.After(cutoff) {
+			next.Retired = append(next.Retired, f)
 		}
-		for _, f := range old.Files {
-			if !current[f.File] {
-				t := now
-				f.RetiredAt = &t
-				next.Retired = append(next.Retired, f)
-			}
+	}
+	for _, f := range old.Files {
+		if !current[f.File] {
+			t := now
+			f.RetiredAt = &t
+			next.Retired = append(next.Retired, f)
 		}
 	}
 	return libraryWriteJSON(path, next)
@@ -228,33 +316,88 @@ func (s *LibraryStore) Snapshot(instanceID string) (*LibrarySnapshot, error) {
 	return &snap, nil
 }
 
-// FindReplaced looks up the file an upgrade replaced: the Arr's delete event
-// names the movie or series and the file's size, but not the file id or its
-// score. Searches retired files first, then current ones (the snapshot may
-// predate the upgrade), and among several matches takes the most recently
-// retired. Returns nil when there is no match, which means the old score is
-// not known.
-func (s *LibraryStore) FindReplaced(instanceID string, item int, size int64) (*LibraryFile, error) {
+// ReplacedQuery describes a file the Arr's history says was deleted: a
+// delete record carries the movie or series, the episode (Sonarr), the
+// file's size and when it happened, but not the file id or its score.
+type ReplacedQuery struct {
+	Item    int       // movie id or series id
+	Episode int       // Sonarr: the record's episode id; 0 on Radarr
+	Size    int64     // the deleted file's size
+	At      time.Time // when the delete happened
+}
+
+// ReplacedFinder answers many ReplacedQuery lookups against one read of the
+// snapshot, so reading a long history does not parse files.json per record.
+type ReplacedFinder struct {
+	snap   *LibrarySnapshot
+	byItem map[int][]*LibraryFile
+}
+
+// ReplacedFinder loads the snapshot once for a batch of lookups. A nil
+// finder (no snapshot yet) finds nothing.
+func (s *LibraryStore) ReplacedFinder(instanceID string) (*ReplacedFinder, error) {
 	snap, err := s.Snapshot(instanceID)
 	if err != nil || snap == nil {
 		return nil, err
 	}
-	var best *LibraryFile
+	rf := &ReplacedFinder{snap: snap, byItem: map[int][]*LibraryFile{}}
 	for i := range snap.Retired {
-		f := &snap.Retired[i]
-		if f.Item == item && f.Size == size && (best == nil || f.RetiredAt.After(*best.RetiredAt)) {
+		rf.byItem[snap.Retired[i].Item] = append(rf.byItem[snap.Retired[i].Item], &snap.Retired[i])
+	}
+	for i := range snap.Files {
+		rf.byItem[snap.Files[i].Item] = append(rf.byItem[snap.Files[i].Item], &snap.Files[i])
+	}
+	return rf, nil
+}
+
+func (f *LibraryFile) matches(q ReplacedQuery) bool {
+	if f.Item != q.Item || f.Size != q.Size {
+		return false
+	}
+	if q.Episode == 0 || len(f.Episodes) == 0 {
+		return true
+	}
+	for _, e := range f.Episodes {
+		if e == q.Episode {
+			return true
+		}
+	}
+	return false
+}
+
+// Find returns the file a delete removed, or nil when it cannot be told,
+// which means the old score is not known. The timing decides:
+//
+//   - a retired file was gone at the first read after the delete, so it
+//     must have been retired at or after the delete; among those, the
+//     earliest retired is the one this delete removed (a later one with the
+//     same size belongs to a later delete);
+//   - a file still current can only be it if the last read is older than
+//     the delete.
+func (rf *ReplacedFinder) Find(q ReplacedQuery) *LibraryFile {
+	if rf == nil {
+		return nil
+	}
+	var best *LibraryFile
+	for _, f := range rf.byItem[q.Item] {
+		if f.RetiredAt == nil || !f.matches(q) || f.RetiredAt.Before(q.At) {
+			continue
+		}
+		if best == nil || f.RetiredAt.Before(*best.RetiredAt) {
 			best = f
 		}
 	}
 	if best != nil {
-		return best, nil
+		return best
 	}
-	for i := range snap.Files {
-		if f := &snap.Files[i]; f.Item == item && f.Size == size {
-			return f, nil
+	if rf.snap.TakenAt.Before(q.At) {
+		for _, f := range rf.byItem[q.Item] {
+			if f.RetiredAt == nil && f.matches(q) {
+				return f
+			}
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 // --- Events ---
@@ -266,9 +409,12 @@ func (s *LibraryStore) loadEvents(dir string) (libraryEventsFile, error) {
 }
 
 // AppendEvents adds events, skipping any whose Key is already in the log,
-// drops events older than EventKeep, and keeps the log in time order.
-// Returns how many were added.
-func (s *LibraryStore) AppendEvents(instanceID string, events []LibraryEvent) (int, error) {
+// drops events older than EventKeep, and keeps the log in time order. A
+// non-zero cursor is stored in the same write (it never moves backwards), so
+// events read from the history and the point they were read up to cannot
+// get out of step. The whole log is rewritten per call: append in batches,
+// not one event per call. Returns how many were added.
+func (s *LibraryStore) AppendEvents(instanceID string, events []LibraryEvent, cursor time.Time) (int, error) {
 	dir, err := s.instanceDir(instanceID)
 	if err != nil {
 		return 0, err
@@ -310,6 +456,9 @@ func (s *LibraryStore) AppendEvents(instanceID string, events []LibraryEvent) (i
 	}
 	ef.Events = kept
 	sort.SliceStable(ef.Events, func(i, j int) bool { return ef.Events[i].Time.Before(ef.Events[j].Time) })
+	if cursor.After(ef.HistoryCursor) {
+		ef.HistoryCursor = cursor.UTC()
+	}
 	return added, libraryWriteJSON(filepath.Join(dir, "events.json"), ef)
 }
 
@@ -341,7 +490,7 @@ func (s *LibraryStore) ListEvents(instanceID string, since time.Time, kinds ...s
 }
 
 // HistoryCursor returns where the next read of the Arr's history starts
-// (zero if it has never been read).
+// (zero if it has never been read). Read from the cursor inclusive.
 func (s *LibraryStore) HistoryCursor(instanceID string) (time.Time, error) {
 	dir, err := s.instanceDir(instanceID)
 	if err != nil {
@@ -353,28 +502,11 @@ func (s *LibraryStore) HistoryCursor(instanceID string) (time.Time, error) {
 	return ef.HistoryCursor, err
 }
 
-// SetHistoryCursor records that the Arr's history has been read up to t. It
-// never moves backwards.
-func (s *LibraryStore) SetHistoryCursor(instanceID string, t time.Time) error {
-	dir, err := s.instanceDir(instanceID)
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ef, err := s.loadEvents(dir)
-	if err != nil {
-		return err
-	}
-	if !t.After(ef.HistoryCursor) {
-		return nil
-	}
-	ef.HistoryCursor = t.UTC()
-	return libraryWriteJSON(filepath.Join(dir, "events.json"), ef)
-}
+// --- Cleanup ---
 
 // RemoveInstance deletes everything stored for an instance, for when the
-// instance is removed from clonarr.
+// instance is removed from clonarr. A read still running for it can write
+// the folder again afterwards; PruneInstances catches that.
 func (s *LibraryStore) RemoveInstance(instanceID string) error {
 	dir, err := s.instanceDir(instanceID)
 	if err != nil {
@@ -383,4 +515,31 @@ func (s *LibraryStore) RemoveInstance(instanceID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return os.RemoveAll(dir)
+}
+
+// PruneInstances deletes the folders of instances that no longer exist.
+// Run it at startup with the configured instance ids.
+func (s *LibraryStore) PruneInstances(keep []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	live := make(map[string]bool, len(keep))
+	for _, id := range keep {
+		live[id] = true
+	}
+	for _, e := range entries {
+		if !e.IsDir() || live[e.Name()] || !libraryIDPattern.MatchString(e.Name()) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(s.dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
