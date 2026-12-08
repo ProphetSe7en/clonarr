@@ -1,0 +1,690 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"sort"
+	"strings"
+	"time"
+
+	"clonarr/internal/arr"
+	"clonarr/internal/core/renamecheck"
+)
+
+// Renaming through Radarr and Sonarr: the files and folders the user picked
+// from a rename check, one item at a time. The method follows riyu963's
+// arr_rename.py: a folder is renamed the way the Arr's own web page does it
+// (its root folder "changed" to the one it is already in, with move files
+// on), files with the Arr's RenameFiles command, and after each step the
+// files are compared before and after, on disk and in the Arr's records.
+// Any problem stops the whole run, so nothing else moves until someone has
+// looked at it.
+//
+// Only what the user saw is done: a folder or file whose name or new name
+// changed since the check is skipped, not renamed to something else.
+
+// RenameWriter is the part of the Arr client a rename run uses.
+type RenameWriter interface {
+	ExpectedFolder(appType string, id int) (string, error)
+	RenamePreview(appType string, id int) ([]arr.ArrRenameItem, error)
+	ListFolderNames(dir string) ([]string, error)
+	ItemFolder(appType string, id int) (path, root string, err error)
+	TrackedFiles(appType string, id int) (map[int]string, error)
+	MediaFilesOnDisk(dir string) ([]string, error)
+	ListCommands() ([]arr.ArrCommand, error)
+	GetCommand(id int) (*arr.ArrCommand, error)
+	RefreshItem(appType string, id int) (*arr.ArrCommand, error)
+	RenameFiles(appType string, id int, fileIDs []int) (*arr.ArrCommand, error)
+	MoveToRoot(appType string, id int, root string) error
+}
+
+// RenameRunMaxItems is the most items one run takes.
+const RenameRunMaxItems = 200
+
+// RenamePick is one item the user picked: its folder (From/To as the check
+// showed them) and/or some of its files.
+type RenamePick struct {
+	ID         int              `json:"id"`
+	Title      string           `json:"title,omitempty"`
+	FolderFrom string           `json:"folderFrom,omitempty"`
+	FolderTo   string           `json:"folderTo,omitempty"`
+	Files      []RenamePickFile `json:"files,omitempty"`
+}
+
+// RenamePickFile is one picked file, with the names the check showed.
+type RenamePickFile struct {
+	ID  int    `json:"id"`
+	Old string `json:"old"`
+	New string `json:"new"`
+}
+
+// RenamedName is one name change that was made.
+type RenamedName struct {
+	FileID int    `json:"fileId,omitempty"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+}
+
+// Outcomes of one item in a run.
+const (
+	RenameRenamed = "renamed" // everything picked was renamed
+	RenameSkipped = "skipped" // nothing or not all of it was done, for a reason that does not stop the run
+	RenameFailed  = "failed"  // something went wrong; the run stopped here
+	RenameGone    = "gone"    // the item was deleted from the Arr
+)
+
+// RenameRunItem is what happened to one picked item.
+type RenameRunItem struct {
+	ID     int           `json:"id"`
+	Title  string        `json:"title"`
+	Status string        `json:"status"`
+	Folder *RenamedName  `json:"folder,omitempty"`
+	Files  []RenamedName `json:"files,omitempty"`
+	// Notes say what was left out and why, or what needed fixing up.
+	Notes []string `json:"notes,omitempty"`
+	Error string   `json:"error,omitempty"`
+}
+
+// RenameRun is the state of one instance's rename run.
+type RenameRun struct {
+	ID         string          `json:"id"`
+	InstanceID string          `json:"instanceId"`
+	AppType    string          `json:"appType"`
+	Running    bool            `json:"running"`
+	Started    time.Time       `json:"started"`
+	Finished   *time.Time      `json:"finished,omitempty"`
+	Total      int             `json:"total"`
+	Done       int             `json:"done"`
+	Current    string          `json:"current,omitempty"`
+	Items      []RenameRunItem `json:"items"`
+	// Stopped says why the run stopped before the end, after a failure.
+	Stopped   string `json:"stopped,omitempty"`
+	Cancelled bool   `json:"cancelled,omitempty"`
+}
+
+// ErrRenameBusy is returned when a check or a run is already going for the
+// instance.
+var ErrRenameBusy = errors.New("a rename check or rename run is already going for this instance")
+
+// renameRunState is the runner's bookkeeping for one run.
+type renameRunState struct {
+	run    *RenameRun
+	cancel context.CancelFunc // user stop: takes effect between items
+}
+
+// RenameRunTiming sets how a run waits. The defaults suit a real Arr; tests
+// shorten them.
+type RenameRunTiming struct {
+	Poll    time.Duration // between checks on whether an Arr command has finished
+	Timeout time.Duration // the longest wait for one Arr command; longer stops the run
+	Pause   time.Duration // between items
+}
+
+var defaultRenameTiming = RenameRunTiming{Poll: time.Second, Timeout: time.Hour, Pause: 2 * time.Second}
+
+// GetRun returns a copy of the instance's latest run, or nil.
+func (rs *RenameScanner) GetRun(instanceID string) *RenameRun {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	st := rs.runs[instanceID]
+	if st == nil {
+		return nil
+	}
+	cp := *st.run
+	cp.Items = make([]RenameRunItem, len(st.run.Items))
+	copy(cp.Items, st.run.Items)
+	return &cp
+}
+
+// StopRun asks a running run to stop after the item it is on. Returns false
+// when none runs.
+func (rs *RenameScanner) StopRun(instanceID string) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if st := rs.runs[instanceID]; st != nil && st.run.Running {
+		st.cancel()
+		return true
+	}
+	return false
+}
+
+// busy reports whether a check or a run is going for the instance. Call
+// with rs.mu held.
+func (rs *RenameScanner) busy(instanceID string) bool {
+	if rs.cancels[instanceID] != nil {
+		return true
+	}
+	st := rs.runs[instanceID]
+	return st != nil && st.run.Running
+}
+
+// StartRun begins renaming the picked items in the background. shutdown
+// stops the waits when clonarr is shutting down; record, if set, receives
+// what was renamed after each item (for the library log); done, if set, is
+// called when the run ends.
+func (rs *RenameScanner) StartRun(shutdown context.Context, instanceID, appType string, w RenameWriter, picks []RenamePick, record func([]LibraryEvent), done func()) (*RenameRun, error) {
+	if appType != "radarr" && appType != "sonarr" {
+		return nil, fmt.Errorf("unknown app type %q", appType)
+	}
+	if len(picks) == 0 {
+		return nil, errors.New("nothing picked to rename")
+	}
+	if len(picks) > RenameRunMaxItems {
+		return nil, fmt.Errorf("at most %d items per run", RenameRunMaxItems)
+	}
+	seen := map[int]bool{}
+	for _, p := range picks {
+		if seen[p.ID] {
+			return nil, fmt.Errorf("item %d is picked twice", p.ID)
+		}
+		seen[p.ID] = true
+		if (p.FolderFrom == "") != (p.FolderTo == "") {
+			return nil, fmt.Errorf("item %d: a folder needs both its current and its new name", p.ID)
+		}
+		if p.FolderFrom == "" && len(p.Files) == 0 {
+			return nil, fmt.Errorf("item %d: nothing picked", p.ID)
+		}
+	}
+
+	rs.mu.Lock()
+	if rs.busy(instanceID) {
+		rs.mu.Unlock()
+		return nil, ErrRenameBusy
+	}
+	stopCtx, cancel := context.WithCancel(context.Background())
+	run := &RenameRun{
+		ID:         fmt.Sprintf("rename-%d", time.Now().UnixNano()),
+		InstanceID: instanceID, AppType: appType, Running: true,
+		Started: time.Now().UTC(), Total: len(picks), Items: []RenameRunItem{},
+	}
+	rs.runs[instanceID] = &renameRunState{run: run, cancel: cancel}
+	if s := rs.scans[instanceID]; s != nil {
+		s.Stale = true
+	}
+	timing := rs.Timing
+	cp := *run
+	rs.mu.Unlock()
+
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				rs.update(func() { run.Stopped = fmt.Sprintf("the run stopped unexpectedly: %v", p) })
+			}
+			now := time.Now().UTC()
+			rs.update(func() {
+				run.Running = false
+				run.Finished = &now
+				run.Current = ""
+				if stopCtx.Err() != nil && run.Stopped == "" && run.Done < run.Total {
+					run.Cancelled = true
+				}
+			})
+			cancel()
+			if done != nil {
+				done()
+			}
+		}()
+		rr := &renameRunner{appType: appType, w: w, t: timing, ctx: shutdown}
+		for i, p := range picks {
+			if stopCtx.Err() != nil || shutdown.Err() != nil {
+				return
+			}
+			if i > 0 && timing.Pause > 0 {
+				select {
+				case <-stopCtx.Done():
+					return
+				case <-shutdown.Done():
+					return
+				case <-time.After(timing.Pause):
+				}
+			}
+			rs.update(func() { run.Current = p.Title })
+			item, events := rr.item(p)
+			for k := range events {
+				events[k].RunID = run.ID
+			}
+			if record != nil && len(events) > 0 {
+				record(events)
+			}
+			rs.update(func() {
+				run.Items = append(run.Items, item)
+				run.Done++
+				if item.Status == RenameFailed {
+					run.Stopped = fmt.Sprintf("%s: %s", item.Title, item.Error)
+				}
+			})
+			if item.Status == RenameFailed {
+				return
+			}
+		}
+	}()
+	return &cp, nil
+}
+
+// renameRunner does one run's items.
+type renameRunner struct {
+	appType string
+	w       RenameWriter
+	t       RenameRunTiming
+	ctx     context.Context // clonarr shutting down
+}
+
+// sleep waits d, or returns false when clonarr shuts down.
+func (rr *renameRunner) sleep(d time.Duration) bool {
+	if d <= 0 {
+		return rr.ctx.Err() == nil
+	}
+	select {
+	case <-rr.ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+// waitCommand waits for one command to finish and returns how it ended.
+func (rr *renameRunner) waitCommand(id int) (string, error) {
+	start := time.Now()
+	for {
+		cmd, err := rr.w.GetCommand(id)
+		if err != nil {
+			return "", err
+		}
+		if cmd.Finished() {
+			return cmd.Status, nil
+		}
+		if time.Since(start) > rr.t.Timeout {
+			return "", fmt.Errorf("the Arr's %s command still was not done after %s (see System > Tasks in the Arr)", cmd.Name, rr.t.Timeout)
+		}
+		if !rr.sleep(rr.t.Poll) {
+			return "", errors.New("clonarr is shutting down")
+		}
+	}
+}
+
+// waitIdle waits until no command with the name is queued or running. A
+// refresh running during a move can save the old path back, and one still
+// running would change the Arr's records while they are compared.
+func (rr *renameRunner) waitIdle(name string) error {
+	start := time.Now()
+	for {
+		cmds, err := rr.w.ListCommands()
+		if err != nil {
+			return err
+		}
+		busy := false
+		for _, c := range cmds {
+			if c.Name == name && !c.Finished() {
+				busy = true
+				break
+			}
+		}
+		if !busy {
+			return nil
+		}
+		if time.Since(start) > rr.t.Timeout {
+			return fmt.Errorf("the Arr's %s command still was not done after %s (see System > Tasks in the Arr)", name, rr.t.Timeout)
+		}
+		if !rr.sleep(rr.t.Poll) {
+			return errors.New("clonarr is shutting down")
+		}
+	}
+}
+
+// refresh asks the Arr to refresh the item and waits for it.
+func (rr *renameRunner) refresh(id int) error {
+	cmd, err := rr.w.RefreshItem(rr.appType, id)
+	if err != nil {
+		return err
+	}
+	status, err := rr.waitCommand(cmd.ID)
+	if err != nil {
+		return err
+	}
+	if status != "completed" {
+		return fmt.Errorf("the Arr's refresh ended as %q, not completed (see the Arr's logs)", status)
+	}
+	return nil
+}
+
+// item renames one picked item and returns what happened and the library
+// events for what was renamed.
+func (rr *renameRunner) item(p RenamePick) (item RenameRunItem, events []LibraryEvent) {
+	item = RenameRunItem{ID: p.ID, Title: p.Title, Status: RenameRenamed}
+	fail := func(err error) (RenameRunItem, []LibraryEvent) {
+		item.Status = RenameFailed
+		item.Error = err.Error()
+		return item, events
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			item.Status = RenameFailed
+			item.Error = fmt.Sprintf("stopped unexpectedly: %v", r)
+		}
+	}()
+
+	if _, _, err := rr.w.ItemFolder(rr.appType, p.ID); errors.Is(err, arr.ErrNotFound) {
+		item.Status = RenameGone
+		item.Notes = append(item.Notes, "deleted from the Arr since the check")
+		return item, nil
+	} else if err != nil {
+		return fail(err)
+	}
+	// A refresh first, so the checks below see the files as they are now.
+	if err := rr.waitIdle(arr.RefreshCommand(rr.appType)); err != nil {
+		return fail(err)
+	}
+	if err := rr.refresh(p.ID); err != nil {
+		return fail(err)
+	}
+	dir, root, err := rr.w.ItemFolder(rr.appType, p.ID)
+	if err != nil {
+		return fail(err)
+	}
+	dir, root = cleanDir(dir), cleanDir(root)
+
+	if p.FolderTo != "" {
+		moved, note, err := rr.folder(p, dir, root)
+		if err != nil {
+			return fail(err)
+		}
+		if note != "" {
+			item.Notes = append(item.Notes, note)
+		}
+		if moved != "" {
+			item.Folder = &RenamedName{From: path.Base(dir), To: path.Base(moved)}
+			events = append(events, LibraryEvent{Kind: LibraryEventFolderRename, Source: LibrarySourceClonarr, Item: p.ID, Title: p.Title, From: dir, To: moved})
+			dir = moved
+		}
+	}
+
+	if len(p.Files) > 0 {
+		done, notes, err := rr.files(p, dir)
+		item.Notes = append(item.Notes, notes...)
+		for _, f := range done {
+			events = append(events, LibraryEvent{Kind: LibraryEventRename, Source: LibrarySourceClonarr, Item: p.ID, Title: p.Title, From: f.From, To: f.To})
+		}
+		item.Files = done
+		if err != nil {
+			return fail(err)
+		}
+	}
+
+	picked := len(p.Files)
+	if p.FolderTo != "" {
+		picked++
+	}
+	got := len(item.Files)
+	if item.Folder != nil {
+		got++
+	}
+	if got < picked {
+		item.Status = RenameSkipped
+	}
+	return item, events
+}
+
+// folder renames the item's folder. Returns the new folder path (empty when
+// nothing was moved) and a note when it was left alone.
+func (rr *renameRunner) folder(p RenamePick, dir, root string) (string, string, error) {
+	current := path.Base(dir)
+	expected, err := rr.w.ExpectedFolder(rr.appType, p.ID)
+	if err != nil {
+		return "", "", err
+	}
+	if expected == current {
+		return "", "the folder already has its new name", nil
+	}
+	if current != p.FolderFrom || expected != p.FolderTo {
+		return "", "the folder was left alone: its name or new name changed since the check (" + current + " -> " + expected + "); check again", nil
+	}
+	if root == "" || path.Dir(dir) != root {
+		return "", "the folder was left alone: it is not directly inside its root folder", nil
+	}
+	if renamecheck.Fold(expected) != renamecheck.Fold(current) {
+		names, err := rr.w.ListFolderNames(root)
+		if err != nil {
+			return "", "", err
+		}
+		for _, n := range names {
+			if renamecheck.Fold(n) == renamecheck.Fold(expected) {
+				return "", "the folder was left alone: a folder called " + expected + " already exists", nil
+			}
+		}
+	}
+
+	if err := rr.waitIdle(arr.RefreshCommand(rr.appType)); err != nil {
+		return "", "", err
+	}
+	dbBefore, err := rr.w.TrackedFiles(rr.appType, p.ID)
+	if err != nil {
+		return "", "", err
+	}
+	diskBefore, err := rr.onDisk(dir)
+	if err != nil {
+		return "", "", err
+	}
+
+	if err := rr.w.MoveToRoot(rr.appType, p.ID, root); err != nil {
+		return "", "", err
+	}
+	if err := rr.waitIdle(arr.MoveCommand(rr.appType)); err != nil {
+		return "", "", err
+	}
+
+	newDir, _, err := rr.w.ItemFolder(rr.appType, p.ID)
+	if err != nil {
+		return "", "", err
+	}
+	newDir = cleanDir(newDir)
+	if newDir == dir {
+		return "", "", fmt.Errorf("the Arr kept the old folder %s, so the move did not happen (see the Arr's logs)", dir)
+	}
+	if path.Dir(newDir) != root {
+		return "", "", fmt.Errorf("the Arr moved the folder to %s, outside its root folder %s", newDir, root)
+	}
+	diskAfter, err := rr.onDisk(newDir)
+	if err != nil {
+		return "", "", err
+	}
+	left, err := rr.onDisk(dir)
+	if err != nil {
+		return "", "", err
+	}
+	// A capitals-only change on a disk that ignores capitals: the old name
+	// finds the new folder, so nothing was left behind.
+	if renamecheck.Fold(newDir) == renamecheck.Fold(dir) && sameSet(left, diskAfter) {
+		left = nil
+	}
+	if len(left) > 0 || !sameSet(diskAfter, diskBefore) {
+		msg := "files did not all arrive in " + newDir + ". Not refreshing, because a refresh would drop the missing ones from the Arr. Move them by hand, then refresh the item in the Arr."
+		if len(left) > 0 {
+			msg += " Left behind in " + dir + ": " + strings.Join(sortedKeys(left), ", ") + "."
+		}
+		if miss := minus(minus(diskBefore, diskAfter), left); len(miss) > 0 {
+			msg += " Missing: " + strings.Join(sortedKeys(miss), ", ") + "."
+		}
+		return "", "", errors.New(msg)
+	}
+
+	missingBefore := minus(valueSet(dbBefore), diskBefore)
+	if err := rr.checkRecords(p.ID, valueSet(dbBefore), missingBefore); err != nil {
+		return "", "", err
+	}
+	return newDir, "", nil
+}
+
+// checkRecords makes sure the Arr still has every file it had on record
+// (minus those it had on record but were not on disk to begin with),
+// refreshing the item once if its records do not match.
+func (rr *renameRunner) checkRecords(id int, want, missingBefore map[string]bool) error {
+	db, err := rr.w.TrackedFiles(rr.appType, id)
+	if err != nil {
+		return err
+	}
+	if !sameSet(valueSet(db), want) {
+		if err := rr.refresh(id); err != nil {
+			return err
+		}
+		if db, err = rr.w.TrackedFiles(rr.appType, id); err != nil {
+			return err
+		}
+	}
+	if lost := minus(minus(want, missingBefore), valueSet(db)); len(lost) > 0 {
+		return fmt.Errorf("the Arr lost track of %d file(s): %s", len(lost), strings.Join(sortedKeys(lost), ", "))
+	}
+	return nil
+}
+
+// files renames the picked files that still need it, as the check showed
+// them. Returns what was renamed and notes on what was left out.
+func (rr *renameRunner) files(p RenamePick, dir string) ([]RenamedName, []string, error) {
+	preview, err := rr.w.RenamePreview(rr.appType, p.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	byID := map[int]arr.ArrRenameItem{}
+	for _, r := range preview {
+		id := r.MovieFileID
+		if rr.appType == "sonarr" {
+			id = r.EpisodeFileID
+		}
+		byID[id] = r
+	}
+	var notes []string
+	var ids []int
+	todo := map[int]RenamedName{}
+	for _, f := range p.Files {
+		r, ok := byID[f.ID]
+		switch {
+		case !ok:
+			notes = append(notes, path.Base(f.Old)+" already has its new name")
+		case r.ExistingPath != f.Old || r.NewPath != f.New:
+			notes = append(notes, path.Base(f.Old)+" was left alone: its name or new name changed since the check; check again")
+		default:
+			ids = append(ids, f.ID)
+			todo[f.ID] = RenamedName{FileID: f.ID, From: renamecheck.Slashed(r.ExistingPath), To: renamecheck.Slashed(r.NewPath)}
+		}
+	}
+	if len(ids) == 0 {
+		return nil, notes, nil
+	}
+
+	if err := rr.waitIdle(arr.RefreshCommand(rr.appType)); err != nil {
+		return nil, notes, err
+	}
+	dbBefore, err := rr.w.TrackedFiles(rr.appType, p.ID)
+	if err != nil {
+		return nil, notes, err
+	}
+	diskBefore, err := rr.onDisk(dir)
+	if err != nil {
+		return nil, notes, err
+	}
+
+	cmd, err := rr.w.RenameFiles(rr.appType, p.ID, ids)
+	if err != nil {
+		return nil, notes, err
+	}
+	status, err := rr.waitCommand(cmd.ID)
+	if err != nil {
+		return nil, notes, err
+	}
+
+	diskAfter, err := rr.onDisk(dir)
+	if err != nil {
+		return nil, notes, err
+	}
+	olds := map[string]bool{}
+	var missing, notRenamed []string
+	for _, id := range ids {
+		n := todo[id]
+		olds[n.From] = true
+		switch {
+		case !diskAfter[n.From] && !diskAfter[n.To]:
+			missing = append(missing, n.From)
+		case diskAfter[n.From] && !diskAfter[n.To]:
+			notRenamed = append(notRenamed, n.From)
+		}
+	}
+	missing = append(missing, sortedKeys(minus(minus(diskBefore, olds), diskAfter))...)
+	if len(missing) > 0 {
+		return nil, notes, fmt.Errorf("%d file(s) are gone from %s. Not refreshing, because a refresh would drop them from the Arr: %s", len(missing), dir, strings.Join(missing, ", "))
+	}
+	if len(notRenamed) > 0 || status != "completed" {
+		return nil, notes, fmt.Errorf("the Arr's rename ended as %q and %d file(s) were not renamed (see the Arr's logs): %s", status, len(notRenamed), strings.Join(notRenamed, ", "))
+	}
+
+	want := map[string]bool{}
+	for id, rel := range dbBefore {
+		rel = renamecheck.Slashed(rel)
+		if n, ok := todo[id]; ok {
+			rel = n.To
+		}
+		want[rel] = true
+	}
+	if err := rr.checkRecords(p.ID, want, minus(want, diskAfter)); err != nil {
+		return nil, notes, err
+	}
+
+	var done []RenamedName
+	for _, id := range ids {
+		done = append(done, todo[id])
+	}
+	return done, notes, nil
+}
+
+// onDisk lists the video files under dir as a set of relative paths.
+func (rr *renameRunner) onDisk(dir string) (map[string]bool, error) {
+	list, err := rr.w.MediaFilesOnDisk(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(list))
+	for _, f := range list {
+		out[renamecheck.Slashed(f)] = true
+	}
+	return out, nil
+}
+
+func valueSet(m map[int]string) map[string]bool {
+	out := make(map[string]bool, len(m))
+	for _, v := range m {
+		out[renamecheck.Slashed(v)] = true
+	}
+	return out
+}
+
+func sameSet(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if !b[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// minus returns the members of a that are not in b.
+func minus(a, b map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for k := range a {
+		if !b[k] {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

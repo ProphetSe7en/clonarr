@@ -59,6 +59,9 @@ type App struct {
 	lastDelayedApplyLog time.Time // throttle for the "changes pending" log; written only by the single-goroutine delayed-apply scheduler
 	// RenameScans holds the latest read-only rename check per instance.
 	RenameScans *RenameScanner
+	// Library keeps clonarr's own record of each instance's library (the
+	// rename log among it).
+	Library *LibraryStore
 	CleanupEvents  []CleanupEvent
 	CleanupMu      sync.Mutex
 	AutoSyncEvents []AutoSyncEvent

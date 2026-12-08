@@ -144,6 +144,7 @@ func main() {
 		PullUpdateCh:  make(chan string, 1),
 		ApplyUpdateCh: make(chan struct{}, 1),
 		RenameScans:   core.NewRenameScanner(),
+		Library:       core.NewLibraryStore(configDir),
 	}
 
 	// Wire up changelog notification callback

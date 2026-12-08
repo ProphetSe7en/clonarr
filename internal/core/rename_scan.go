@@ -115,6 +115,9 @@ type RenameScan struct {
 	Items       []RenameItem `json:"items"`
 	Error       string       `json:"error,omitempty"`
 	Cancelled   bool         `json:"cancelled,omitempty"`
+	// Stale is set when a rename run started after this check, so what it
+	// lists may already be renamed.
+	Stale bool `json:"stale,omitempty"`
 }
 
 // RenameScanner keeps the latest scan per instance, in memory.
@@ -124,11 +127,17 @@ type RenameScanner struct {
 	cancels map[string]context.CancelFunc
 	// Workers is how many items are checked at once.
 	Workers int
+
+	// runs holds the latest rename run per instance (rename_apply.go).
+	runs map[string]*renameRunState
+	// Timing is how rename runs wait on the Arr.
+	Timing RenameRunTiming
 }
 
 // NewRenameScanner returns an empty scanner.
 func NewRenameScanner() *RenameScanner {
-	return &RenameScanner{scans: map[string]*RenameScan{}, cancels: map[string]context.CancelFunc{}, Workers: 4}
+	return &RenameScanner{scans: map[string]*RenameScan{}, cancels: map[string]context.CancelFunc{}, Workers: 4,
+		runs: map[string]*renameRunState{}, Timing: defaultRenameTiming}
 }
 
 // ErrScanRunning is returned when a scan is started while one runs.
@@ -168,6 +177,10 @@ func (rs *RenameScanner) Forget(instanceID string) {
 	}
 	delete(rs.scans, instanceID)
 	delete(rs.cancels, instanceID)
+	if st := rs.runs[instanceID]; st != nil {
+		st.cancel()
+		delete(rs.runs, instanceID)
+	}
 }
 
 // Start begins a scan in the background. done, if set, is called when it ends.
@@ -179,6 +192,10 @@ func (rs *RenameScanner) Start(parent context.Context, instanceID, appType strin
 	if rs.cancels[instanceID] != nil {
 		rs.mu.Unlock()
 		return nil, ErrScanRunning
+	}
+	if st := rs.runs[instanceID]; st != nil && st.run.Running {
+		rs.mu.Unlock()
+		return nil, ErrRenameBusy
 	}
 	ctx, cancel := context.WithCancel(parent)
 	s := &RenameScan{InstanceID: instanceID, AppType: appType, Options: opt, Running: true, Started: time.Now().UTC(), Items: []RenameItem{}}

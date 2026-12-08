@@ -1,14 +1,17 @@
 package api
 
-// rename.go: the read-only rename check. Starts a background scan per
-// instance and serves its progress and results. Nothing here renames.
+// rename.go: the rename check (read only: a background scan per instance,
+// its progress and results) and rename runs (rename what the user picked
+// from a check, through the Arr).
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
+	"time"
 
 	"clonarr/internal/core"
 )
@@ -82,4 +85,89 @@ func (s *Server) handleRenameScanCancel(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, map[string]bool{"cancelled": s.Core.RenameScans.Cancel(id)})
+}
+
+// --- Rename runs: these rename files and folders through the Arr ---
+
+func (s *Server) handleRenameRunStart(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.Core.Config.GetInstance(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "Instance not found")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+	var req struct {
+		Items []core.RenamePick `json:"items"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request")
+		return
+	}
+	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+	// Renaming changes the library: only on an instance that answers now.
+	if _, err := client.TestConnection(); err != nil {
+		writeError(w, http.StatusBadGateway, "The instance does not answer: "+err.Error())
+		return
+	}
+
+	// What was renamed goes into clonarr's library log, old name and new.
+	var record func([]core.LibraryEvent)
+	if lib := s.Core.Library; lib != nil {
+		if _, err := lib.CheckIdentity(inst.ID, core.LibraryIdentity{AppType: inst.Type, URL: inst.URL}); err != nil {
+			writeError(w, http.StatusInternalServerError, "Could not open the library log: "+err.Error())
+			return
+		}
+		id := inst.ID
+		record = func(events []core.LibraryEvent) {
+			if _, err := lib.AppendEvents(id, events, time.Time{}); err != nil {
+				log.Printf("rename: could not write %d event(s) to the library log: %v", len(events), err)
+			}
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	if ch := s.Core.ShutdownCh; ch != nil {
+		go func() {
+			select {
+			case <-ch:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	run, err := s.Core.RenameScans.StartRun(ctx, inst.ID, inst.Type, client, req.Items, record, cancel)
+	if err != nil {
+		cancel()
+		if errors.Is(err, core.ErrRenameBusy) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	log.Printf("rename: run %s started on %s with %d item(s)", run.ID, inst.Name, run.Total)
+	writeJSON(w, run)
+}
+
+func (s *Server) handleRenameRunGet(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := s.Core.Config.GetInstance(id); !ok {
+		writeError(w, http.StatusNotFound, "Instance not found")
+		return
+	}
+	run := s.Core.RenameScans.GetRun(id)
+	if run == nil {
+		writeJSON(w, map[string]any{"instanceId": id, "running": false, "items": []any{}, "never": true})
+		return
+	}
+	writeJSON(w, run)
+}
+
+func (s *Server) handleRenameRunStop(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := s.Core.Config.GetInstance(id); !ok {
+		writeError(w, http.StatusNotFound, "Instance not found")
+		return
+	}
+	writeJSON(w, map[string]bool{"stopping": s.Core.RenameScans.StopRun(id)})
 }
