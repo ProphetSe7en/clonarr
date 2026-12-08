@@ -146,7 +146,9 @@ export default {
     },
 
     // Files of one item grouped by season (Sonarr) or as one group (Radarr).
+    // The Folders filter shows the folder change only.
     renameGroups(it) {
+      if (this.renameFilter === 'folders') return [];
       const files = (it.files || []).filter(f => this.renameFileMatches(f));
       if (this.renameScan?.appType !== 'sonarr') return [{ key: 'all', label: '', files }];
       const by = new Map();

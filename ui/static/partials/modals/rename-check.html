@@ -117,7 +117,7 @@
                     <div x-show="renameExpanded['i' + it.id]" class="rn-item-body">
                       <template x-if="it.error"><div class="rn-error" x-text="it.error"></div></template>
 
-                      <template x-if="it.folder">
+                      <template x-if="it.folder && renameFilter !== 'files'">
                         <div class="rn-folder">
                           <div class="rn-label">Folder</div>
                           <div class="rn-name" x-data="{ d: namingDiffParts(it.folder.current, it.folder.expected) }">
