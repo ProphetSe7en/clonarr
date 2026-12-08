@@ -19,17 +19,17 @@
           <!-- Options -->
           <div class="rn-options">
             <label class="rn-opt" x-tt="'A folder name that only differs in capitals is not listed.'">
-              <input type="checkbox" x-model="renameOpts.ignoreCase" :disabled="renameScan?.running"> Ignore capitals in folder names
+              <input type="checkbox" x-model="renameOpts.ignoreCase" :disabled="!!renameScan?.running"> Ignore capitals in folder names
             </label>
             <label class="rn-opt" x-tt="'A folder name that only differs in special characters like ! or : is not listed.'">
-              <input type="checkbox" x-model="renameOpts.ignorePunctuation" :disabled="renameScan?.running"> Ignore punctuation in folder names
+              <input type="checkbox" x-model="renameOpts.ignorePunctuation" :disabled="!!renameScan?.running"> Ignore punctuation in folder names
             </label>
             <label class="rn-opt" x-tt="'Reads the old and new file name with the parser to find renames that would change the quality, release group, language, edition or custom format score Radarr/Sonarr sees in the name. Slower on large libraries.'">
-              <input type="checkbox" x-model="renameOpts.checkParse" :disabled="renameScan?.running"> Check what the new names mean
+              <input type="checkbox" x-model="renameOpts.checkParse" :disabled="!!renameScan?.running"> Check what the new names mean
             </label>
             <label class="rn-opt rn-opt-tag" x-tt="'Movies or series with this tag are skipped.'">
               Skip items tagged
-              <input type="text" class="input rn-tag" maxlength="100" placeholder="tag name" x-model="renameOpts.ignoreTag" :disabled="renameScan?.running">
+              <input type="text" class="input rn-tag" maxlength="100" placeholder="tag name" x-model="renameOpts.ignoreTag" :disabled="!!renameScan?.running">
             </label>
           </div>
 

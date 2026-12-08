@@ -3,12 +3,14 @@
 // marked. Nothing here renames; the scan runs in the backend and this
 // module polls it.
 
+const RENAME_DEFAULTS = { ignoreCase: false, ignorePunctuation: false, checkParse: true, ignoreTag: '' };
+
 export default {
   state: {
     renameOpen: false,
     renameInstanceId: '',
     renameScan: null,
-    renameOpts: { ignoreCase: false, ignorePunctuation: false, checkParse: true, ignoreTag: '' },
+    renameOpts: { ...RENAME_DEFAULTS },
     renameFilter: 'all',
     renameKind: '',
     renameType: '',
@@ -49,7 +51,9 @@ export default {
         const scan = await resp.json();
         if (id !== this.renameInstanceId) return;
         this.renameScan = scan.never ? null : scan;
-        if (scan.options) this.renameOpts = { ...this.renameOpts, ...scan.options };
+        // Each instance shows the options of its own last check; one that
+        // was never checked starts from the defaults.
+        this.renameOpts = scan.options ? { ...RENAME_DEFAULTS, ...scan.options } : { ...RENAME_DEFAULTS };
         if (scan.running) this._renameStartPoll(); else this._renameStopPoll();
       } catch (e) {
         this._renameStopPoll();
