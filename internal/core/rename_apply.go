@@ -89,16 +89,22 @@ type RenameRunItem struct {
 
 // RenameRun is the state of one instance's rename run.
 type RenameRun struct {
-	ID         string          `json:"id"`
-	InstanceID string          `json:"instanceId"`
-	AppType    string          `json:"appType"`
-	Running    bool            `json:"running"`
-	Started    time.Time       `json:"started"`
-	Finished   *time.Time      `json:"finished,omitempty"`
-	Total      int             `json:"total"`
-	Done       int             `json:"done"`
-	Current    string          `json:"current,omitempty"`
-	Items      []RenameRunItem `json:"items"`
+	ID         string     `json:"id"`
+	InstanceID string     `json:"instanceId"`
+	AppType    string     `json:"appType"`
+	Running    bool       `json:"running"`
+	Started    time.Time  `json:"started"`
+	Finished   *time.Time `json:"finished,omitempty"`
+	Total      int        `json:"total"`
+	Done       int        `json:"done"`
+	Current    string     `json:"current,omitempty"`
+	// Step is what the run is doing on the current item, in words.
+	Step string `json:"step,omitempty"`
+	// Parts and PartsDone count picked folders and files, for a progress
+	// bar that moves within a big item.
+	Parts     int             `json:"parts"`
+	PartsDone int             `json:"partsDone"`
+	Items     []RenameRunItem `json:"items"`
 	// Stopped says why the run stopped before the end, after a failure.
 	Stopped   string `json:"stopped,omitempty"`
 	Cancelled bool   `json:"cancelled,omitempty"`
@@ -194,7 +200,11 @@ func (rs *RenameScanner) StartRun(shutdown context.Context, instanceID, appType 
 		return nil, ErrRenameBusy
 	}
 	stopCtx, cancel := context.WithCancel(context.Background())
-	run := &RenameRun{
+	parts := 0
+	for _, p := range picks {
+		parts += pickParts(p)
+	}
+	run := &RenameRun{Parts: parts,
 		ID:         fmt.Sprintf("rename-%d", time.Now().UnixNano()),
 		InstanceID: instanceID, AppType: appType, Running: true,
 		Started: time.Now().UTC(), Total: len(picks), Items: []RenameRunItem{},
@@ -217,6 +227,7 @@ func (rs *RenameScanner) StartRun(shutdown context.Context, instanceID, appType 
 				run.Running = false
 				run.Finished = &now
 				run.Current = ""
+				run.Step = ""
 				if stopCtx.Err() != nil && run.Stopped == "" && run.Done < run.Total {
 					run.Cancelled = true
 				}
@@ -226,7 +237,9 @@ func (rs *RenameScanner) StartRun(shutdown context.Context, instanceID, appType 
 				done()
 			}
 		}()
-		rr := &renameRunner{appType: appType, w: w, t: timing, ctx: shutdown}
+		rr := &renameRunner{appType: appType, w: w, t: timing, ctx: shutdown,
+			step:    func(s string) { rs.update(func() { run.Step = s }) },
+			advance: func(n int) { rs.update(func() { run.PartsDone += n }) }}
 		for i, p := range picks {
 			if stopCtx.Err() != nil || shutdown.Err() != nil {
 				return
@@ -240,7 +253,9 @@ func (rs *RenameScanner) StartRun(shutdown context.Context, instanceID, appType 
 				case <-time.After(timing.Pause):
 				}
 			}
-			rs.update(func() { run.Current = p.Title })
+			rs.update(func() { run.Current, run.Step = p.Title, "" })
+			before := 0
+			rs.update(func() { before = run.PartsDone })
 			item, events := rr.item(p)
 			for k := range events {
 				events[k].RunID = run.ID
@@ -251,6 +266,8 @@ func (rs *RenameScanner) StartRun(shutdown context.Context, instanceID, appType 
 			rs.update(func() {
 				run.Items = append(run.Items, item)
 				run.Done++
+				// Whatever happened to the item, its parts are behind us.
+				run.PartsDone = before + pickParts(p)
 				if item.Status == RenameFailed {
 					run.Stopped = fmt.Sprintf("%s: %s", item.Title, item.Error)
 				}
@@ -269,6 +286,29 @@ type renameRunner struct {
 	w       RenameWriter
 	t       RenameRunTiming
 	ctx     context.Context // clonarr shutting down
+	step    func(string)    // what it is doing now, for the progress display
+	advance func(int)       // parts done, for the progress display
+}
+
+func (rr *renameRunner) say(s string) {
+	if rr.step != nil {
+		rr.step(s)
+	}
+}
+
+func (rr *renameRunner) moved(n int) {
+	if rr.advance != nil {
+		rr.advance(n)
+	}
+}
+
+// pickParts is how many parts (folder, files) one pick counts for progress.
+func pickParts(p RenamePick) int {
+	n := len(p.Files)
+	if p.FolderTo != "" {
+		n++
+	}
+	return n
 }
 
 // sleep waits d, or returns false when clonarr shuts down.
@@ -373,6 +413,7 @@ func (rr *renameRunner) item(p RenamePick) (item RenameRunItem, events []Library
 		return fail(err)
 	}
 	// A refresh first, so the checks below see the files as they are now.
+	rr.say("Refreshing in the Arr")
 	if err := rr.waitIdle(arr.RefreshCommand(rr.appType)); err != nil {
 		return fail(err)
 	}
@@ -387,7 +428,9 @@ func (rr *renameRunner) item(p RenamePick) (item RenameRunItem, events []Library
 	}
 
 	if p.FolderTo != "" {
+		rr.say("Renaming the folder")
 		moved, note, err := rr.folder(p, dir, root)
+		rr.moved(1)
 		if note != "" {
 			item.Notes = append(item.Notes, note)
 		}
@@ -404,6 +447,11 @@ func (rr *renameRunner) item(p RenamePick) (item RenameRunItem, events []Library
 	}
 
 	if len(p.Files) > 0 {
+		if len(p.Files) == 1 {
+			rr.say("Renaming 1 file")
+		} else {
+			rr.say(fmt.Sprintf("Renaming %d files", len(p.Files)))
+		}
 		done, notes, err := rr.files(p, dir)
 		item.Notes = append(item.Notes, notes...)
 		for _, f := range done {
@@ -482,6 +530,7 @@ func (rr *renameRunner) folder(p RenamePick, rawDir, rawRoot string) (string, st
 	if err := rr.waitIdle(arr.MoveCommand(rr.appType)); err != nil {
 		return "", "", err
 	}
+	rr.say("Checking the moved folder")
 
 	rawNew, _, err := rr.w.ItemFolder(rr.appType, p.ID)
 	if err != nil {
@@ -605,6 +654,7 @@ func (rr *renameRunner) files(p RenamePick, dir string) ([]RenamedName, []string
 	if err != nil {
 		return nil, notes, err
 	}
+	rr.say("Checking the renamed files")
 
 	diskAfter, err := rr.onDisk(dir)
 	if err != nil {

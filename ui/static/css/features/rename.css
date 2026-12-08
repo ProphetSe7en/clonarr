@@ -87,3 +87,16 @@
 .rn-confirm p { font-size: 13px; line-height: 1.5; margin: 0 0 8px; }
 .rn-confirm-list { margin: 0 0 10px; padding-left: 18px; max-height: 220px; overflow-y: auto; font-size: 13px; }
 .rn-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+/* Progress box for a run followed in the background. */
+.rn-bg { position: fixed; right: 16px; bottom: 16px; z-index: 90; display: flex; align-items: stretch; width: 300px; max-width: calc(100vw - 32px); border: 1px solid var(--border-subtle); border-left: 3px solid var(--app-color, var(--accent-blue)); border-radius: 8px; background: var(--bg-card, var(--bg-page)); }
+.rn-bg-failed { border-left-color: var(--accent-red); }
+.rn-bg-open { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; background: none; border: 0; color: var(--text-body); text-align: left; cursor: pointer; }
+.rn-bg-title { font-size: 13px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rn-bg-line { display: flex; gap: 8px; font-size: 12px; color: var(--text-muted); }
+.rn-bg-current { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rn-bg-pct { flex: none; font-variant-numeric: tabular-nums; }
+.rn-bg-bar { display: block; height: 3px; border-radius: 2px; background: var(--border-subtle); overflow: hidden; }
+.rn-bg-bar span { display: block; height: 100%; background: var(--app-color, var(--accent-blue)); transition: width .4s; }
+.rn-bg-close { flex: none; padding: 0 10px; background: none; border: 0; color: var(--text-muted); font-size: 18px; cursor: pointer; }
+@media (max-width: 600px) { .rn-bg { left: 16px; width: auto; } }

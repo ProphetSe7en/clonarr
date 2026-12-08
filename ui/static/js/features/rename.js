@@ -25,6 +25,9 @@ export default {
     renameConfirm: false,
     renameRunStarting: false,
     _renameRunPoll: null,
+    // A run going on while the check is closed: { instanceId, name, run }.
+    renameBg: null,
+    _renameBgPoll: null,
   },
   methods: {
     renameInstanceName() {
@@ -34,7 +37,12 @@ export default {
 
     async openRenameCheck(appType) {
       const id = this.mediaInstanceId[appType];
-      if (!id) return;
+      if (id) await this.openRenameCheckFor(id);
+    },
+
+    async openRenameCheckFor(id) {
+      // The open check takes over following its own run.
+      if (this.renameBg && this.renameBg.instanceId === id) this._renameBgStop();
       this.renameInstanceId = id;
       this.renameOpen = true;
       this.renameExpanded = {};
@@ -49,12 +57,75 @@ export default {
       await Promise.all([this.renameFetch(), this.renameRunFetch()]);
     },
 
+    // Closing the check while a run is going keeps the run going and
+    // follows it in the small progress box instead.
     closeRenameCheck() {
+      const run = this.renameRun;
       this.renameOpen = false;
       this.renameConfirm = false;
       this._renameStopPoll();
       this._renameRunStopPoll();
+      if (run && run.running) this._renameBgFollow(this.renameInstanceId, run);
     },
+
+    // --- A run followed in the background ---
+
+    _renameBgFollow(instanceId, run) {
+      const inst = (this.instances || []).find(i => i.id === instanceId);
+      this.renameBg = { instanceId, name: inst ? inst.name : '', run };
+      if (this._renameBgPoll) return;
+      this._renameBgPoll = setInterval(() => this._renameBgTick(), 1500);
+      this._renameBgTick();
+    },
+
+    _renameBgStop() {
+      if (this._renameBgPoll) clearInterval(this._renameBgPoll);
+      this._renameBgPoll = null;
+      this.renameBg = null;
+    },
+
+    async _renameBgTick() {
+      const bg = this.renameBg;
+      if (!bg) { this._renameBgStop(); return; }
+      try {
+        const resp = await fetch('/api/instances/' + encodeURIComponent(bg.instanceId) + '/rename/run');
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const run = await resp.json();
+        if (this.renameBg !== bg) return;
+        if (run.never) { this._renameBgStop(); return; }
+        if (run.running) { this.renameBg = { ...bg, run }; return; }
+        // Done: say so. A run that stopped keeps the box (in red) until it
+        // is opened or closed, so the reason is not missed.
+        clearInterval(this._renameBgPoll);
+        this._renameBgPoll = null;
+        const c = this.renameRunCounts(run);
+        const what = this.renameRunSummary(c);
+        if (run.stopped) {
+          this.renameBg = { ...bg, run };
+          this.showToast('Rename run on ' + bg.name + ' stopped: ' + run.stopped, 'error', 12000);
+        } else {
+          this.renameBg = null;
+          this.showToast('Rename run on ' + bg.name + ' finished: ' + what + '.', 'success', 6000);
+        }
+      } catch (e) {
+        // A missed poll is not the end of the run; try again next tick.
+      }
+    },
+
+    // After a page load: pick up a run that is still going on any instance.
+    async renameResumeBackground() {
+      for (const inst of this.instances || []) {
+        if (inst.type !== 'radarr' && inst.type !== 'sonarr') continue;
+        try {
+          const resp = await fetch('/api/instances/' + encodeURIComponent(inst.id) + '/rename/run');
+          if (!resp.ok) continue;
+          const run = await resp.json();
+          if (run.running) { this._renameBgFollow(inst.id, run); return; }
+        } catch (e) { /* not important enough to report */ }
+      }
+    },
+
+    renameBgProgress() { return this.renameRunProgress(this.renameBg && this.renameBg.run); },
 
     async renameFetch() {
       const id = this.renameInstanceId;
@@ -369,19 +440,30 @@ export default {
       this._renameRunPoll = null;
     },
 
-    renameRunProgress() {
-      const r = this.renameRun;
-      if (!r || !r.total) return 0;
-      return Math.round((r.done / r.total) * 100);
+    // Progress by folders and files, so it moves within a big series.
+    renameRunProgress(run) {
+      const r = run || this.renameRun;
+      if (!r) return 0;
+      if (r.parts) return Math.min(100, Math.round((r.partsDone / r.parts) * 100));
+      return r.total ? Math.round((r.done / r.total) * 100) : 0;
     },
 
     renameRunStatusLabel(status) {
       return { renamed: 'Renamed', skipped: 'Partly or not renamed', failed: 'Failed', gone: 'Deleted from the Arr' }[status] || status;
     },
 
-    renameRunCounts() {
+    // "2 folders and 26 files renamed", leaving out a part that is 0.
+    renameRunSummary(c) {
+      const parts = [];
+      if (c.folders) parts.push(c.folders + (c.folders === 1 ? ' folder' : ' folders'));
+      if (c.files || !c.folders) parts.push(c.files + (c.files === 1 ? ' file' : ' files'));
+      return parts.join(' and ') + ' renamed';
+    },
+
+    renameRunCounts(run) {
+      const r = run || this.renameRun;
       const c = { renamed: 0, skipped: 0, failed: 0, gone: 0, files: 0, folders: 0 };
-      for (const it of (this.renameRun && this.renameRun.items) || []) {
+      for (const it of (r && r.items) || []) {
         c[it.status] = (c[it.status] || 0) + 1;
         c.files += (it.files || []).length;
         if (it.folder) c.folders++;

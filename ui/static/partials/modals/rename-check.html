@@ -58,9 +58,10 @@
               <template x-if="renameRun.running">
                 <div class="rn-actions">
                   <button type="button" class="btn" @click="stopRenameRun()" x-tt="'Stops after the item it is on. A move that has started is always finished and checked.'">Stop</button>
+                  <button type="button" class="btn" @click="closeRenameCheck()" x-tt="'Close this window and keep renaming. A small box shows how far it has come; click it to come back here.'">Run in background</button>
                   <div class="rn-progress" role="progressbar" :aria-valuenow="renameRunProgress()" aria-valuemin="0" aria-valuemax="100">
                     <div class="rn-progress-bar" :style="{ width: renameRunProgress() + '%' }"></div>
-                    <span class="rn-progress-text" x-text="'Renaming ' + Math.min(renameRun.done + 1, renameRun.total) + ' of ' + renameRun.total + (renameRun.current ? ': ' + renameRun.current : '')"></span>
+                    <span class="rn-progress-text" x-text="renameRunProgress() + '% · ' + Math.min(renameRun.done + 1, renameRun.total) + ' of ' + renameRun.total + (renameRun.current ? ': ' + renameRun.current : '') + (renameRun.step ? ' · ' + renameRun.step : '')"></span>
                   </div>
                 </div>
               </template>
@@ -69,7 +70,7 @@
                   <template x-for="c in [renameRunCounts()]" :key="'runcounts'">
                     <div class="rn-run-head">
                       <b x-text="renameRun.stopped ? 'The rename run stopped' : (renameRun.cancelled ? 'The rename run was stopped' : 'Rename run finished')"></b>
-                      <span class="rn-muted" x-text="c.folders + (c.folders === 1 ? ' folder' : ' folders') + ' and ' + c.files + (c.files === 1 ? ' file' : ' files') + ' renamed' + (renameRun.finished ? ', ' + new Date(renameRun.finished).toLocaleString() : '')"></span>
+                      <span class="rn-muted" x-text="renameRunSummary(c) + (renameRun.finished ? ', ' + new Date(renameRun.finished).toLocaleString() : '')"></span>
                       <button type="button" class="btn btn-sm rn-run-close" @click="renameRun = null" aria-label="Hide the run result">Hide</button>
                     </div>
                   </template>
@@ -279,6 +280,21 @@
           </template>
         </div>
       </div>
+    </div>
+  </template>
+
+  <!-- A rename run followed while the check is closed. -->
+  <template x-if="renameBg && !renameOpen">
+    <div class="rn-bg" :class="{ 'rn-bg-failed': renameBg.run && renameBg.run.stopped }" role="status" aria-live="polite">
+      <button type="button" class="rn-bg-open" @click="openRenameCheckFor(renameBg.instanceId)" :aria-label="'Open the rename check for ' + renameBg.name">
+        <span class="rn-bg-title" x-text="renameBg.run && renameBg.run.stopped ? 'Rename stopped on ' + renameBg.name : 'Renaming on ' + renameBg.name"></span>
+        <span class="rn-bg-line">
+          <span class="rn-bg-current" x-text="renameBg.run && renameBg.run.stopped ? 'Click to see why' : renameBg.run && renameBg.run.current ? renameBg.run.current + (renameBg.run.step ? ' · ' + renameBg.run.step : '') : 'Starting…'"></span>
+          <span class="rn-bg-pct" x-show="!(renameBg.run && renameBg.run.stopped)" x-text="renameBgProgress() + '%'"></span>
+        </span>
+        <span class="rn-bg-bar"><span :style="{ width: renameBgProgress() + '%' }"></span></span>
+      </button>
+      <button type="button" class="rn-bg-close" x-show="renameBg.run && renameBg.run.stopped" @click="_renameBgStop()" aria-label="Hide">&times;</button>
     </div>
   </template>
 {{end}}

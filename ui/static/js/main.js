@@ -781,6 +781,7 @@ export function clonarr() {
       await this.loadConfig();
       this.fetchAuthStatus(); // render header user-menu and banner state early
       await this.loadInstances();
+      this.renameResumeBackground();
       await this.loadTrashStatus();
       // Restore navigation from URL hash (browser back/forward) or localStorage fallback.
       // Hash takes priority - it carries the exact section+subtab the user was on.

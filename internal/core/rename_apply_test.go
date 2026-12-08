@@ -427,3 +427,21 @@ func TestRenameRunValidationAndBusy(t *testing.T) {
 		t.Errorf("stopped run: %+v moves %v", run, g.moves)
 	}
 }
+
+func TestRenameRunCountsParts(t *testing.T) {
+	f := newFakeArr("radarr")
+	f.add(1, "/m", "A", "A (2001)", map[int][2]string{10: {"a.mkv", "A (2001).mkv"}, 11: {"b.mkv", "B.mkv"}})
+	f.add(2, "/m", "C (2002)", "C (2002)", map[int][2]string{20: {"c.mkv", "C (2002).mkv"}})
+	rs := fastScanner()
+	picks := []RenamePick{
+		{ID: 1, Title: "A", FolderFrom: "A", FolderTo: "A (2001)", Files: []RenamePickFile{{ID: 10, Old: "a.mkv", New: "A (2001).mkv"}, {ID: 11, Old: "b.mkv", New: "B.mkv"}}},
+		{ID: 2, Title: "C", Files: []RenamePickFile{{ID: 20, Old: "c.mkv", New: "C (2002).mkv"}}},
+	}
+	if _, err := rs.StartRun(context.Background(), "r", "radarr", f, picks, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	run := waitRun(t, rs, "r")
+	if run.Parts != 4 || run.PartsDone != 4 || run.Step != "" {
+		t.Fatalf("parts %d done %d step %q", run.Parts, run.PartsDone, run.Step)
+	}
+}
