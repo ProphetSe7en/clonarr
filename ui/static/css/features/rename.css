@@ -48,3 +48,12 @@
 .rn-why { font-size: 12px; margin-top: 2px; }
 .rn-why-orange { color: var(--accent-orange); }
 .rn-why-red { color: var(--accent-red); }
+
+/* Entry strip on the Naming page. */
+.rn-entry { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--border-subtle); border-left: 3px solid var(--app-color); border-radius: 6px; background: var(--bg-card, var(--bg-page)); }
+.rn-entry-icon { flex: none; color: var(--app-color); }
+.rn-entry-text { flex: 1 1 auto; min-width: 0; }
+.rn-entry-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.rn-entry-sub { font-size: 12px; color: var(--text-muted); line-height: 1.4; margin-top: 2px; }
+.rn-entry .btn { flex: none; }
+@media (max-width: 600px) { .rn-entry { flex-wrap: wrap; align-items: flex-start; } .rn-entry-text { flex: 1 1 calc(100% - 40px); } .rn-entry .btn { width: 100%; } }
