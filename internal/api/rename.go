@@ -119,6 +119,10 @@ func (s *Server) handleRenameRunStart(w http.ResponseWriter, r *http.Request) {
 		}
 		id := inst.ID
 		record = func(events []core.LibraryEvent) {
+			// Not for an instance deleted while the run was going.
+			if _, ok := s.Core.Config.GetInstance(id); !ok {
+				return
+			}
 			if _, err := lib.AppendEvents(id, events, time.Time{}); err != nil {
 				log.Printf("rename: could not write %d event(s) to the library log: %v", len(events), err)
 			}

@@ -29,6 +29,7 @@ type fakeArr struct {
 	// Faults.
 	moveDrops  string // a file the folder move loses
 	renameNoop bool   // RenameFiles does nothing on disk
+	hideDisk   bool   // the Arr sees no files on disk (mount down)
 	refreshes  int
 	moves      []int
 	renamed    map[int][]int
@@ -120,6 +121,9 @@ func (f *fakeArr) MediaFilesOnDisk(dir string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []string
+	if f.hideDisk {
+		return out, nil
+	}
 	for rel := range f.disk[dir] {
 		out = append(out, rel)
 	}
@@ -277,7 +281,10 @@ func TestRenameRunStopsOnLostFile(t *testing.T) {
 		{ID: 1, Title: "A", FolderFrom: "A", FolderTo: "A (2001)"},
 		{ID: 2, Title: "B", FolderFrom: "B", FolderTo: "B (2002)"},
 	}
-	if _, err := rs.StartRun(context.Background(), "r", "radarr", f, picks, nil, nil); err != nil {
+	var mu sync.Mutex
+	var logged []LibraryEvent
+	record := func(ev []LibraryEvent) { mu.Lock(); logged = append(logged, ev...); mu.Unlock() }
+	if _, err := rs.StartRun(context.Background(), "r", "radarr", f, picks, record, nil); err != nil {
 		t.Fatal(err)
 	}
 	run := waitRun(t, rs, "r")
@@ -286,6 +293,42 @@ func TestRenameRunStopsOnLostFile(t *testing.T) {
 	}
 	if len(f.moves) != 1 {
 		t.Error("the run must stop before the next item")
+	}
+	// The folder did move, so it is in the result and the log with its old name.
+	mu.Lock()
+	defer mu.Unlock()
+	if run.Items[0].Folder == nil || len(logged) != 1 || logged[0].From != "/m/A" || logged[0].To != "/m/A (2001)" {
+		t.Fatalf("a move that happened must be logged: item %+v, log %+v", run.Items[0], logged)
+	}
+}
+
+func TestRenameRunArrCannotSeeDisk(t *testing.T) {
+	f := newFakeArr("radarr")
+	f.add(1, "/m", "A", "A (2001)", map[int][2]string{10: {"a.mkv", "A (2001).mkv"}})
+	f.hideDisk = true
+	rs := fastScanner()
+	picks := []RenamePick{{ID: 1, Title: "A", FolderFrom: "A", FolderTo: "A (2001)", Files: []RenamePickFile{{ID: 10, Old: "a.mkv", New: "A (2001).mkv"}}}}
+	if _, err := rs.StartRun(context.Background(), "r", "radarr", f, picks, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	run := waitRun(t, rs, "r")
+	if run.Items[0].Status != RenameFailed || !strings.Contains(run.Items[0].Error, "sees none on disk") || len(f.moves) != 0 || len(f.renamed) != 0 {
+		t.Fatalf("nothing may be moved when the Arr cannot see the files: %+v moves %v", run, f.moves)
+	}
+}
+
+func TestRenameRunFolderTakenIgnoringCapitals(t *testing.T) {
+	f := newFakeArr("radarr")
+	f.add(1, "/m", "Amelie", "Amélie (2001)", map[int][2]string{10: {"a.mkv", "a.mkv"}})
+	f.disk["/m/AMÉLIE (2001)"] = map[string]bool{} // the same name on a disk that ignores capitals
+	rs := fastScanner()
+	picks := []RenamePick{{ID: 1, Title: "A", FolderFrom: "Amelie", FolderTo: "Amélie (2001)"}}
+	if _, err := rs.StartRun(context.Background(), "r", "radarr", f, picks, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	run := waitRun(t, rs, "r")
+	if len(f.moves) != 0 || run.Items[0].Status != RenameSkipped || !strings.Contains(strings.Join(run.Items[0].Notes, " "), "already exists") {
+		t.Fatalf("run: %+v", run)
 	}
 }
 
