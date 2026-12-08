@@ -2,7 +2,7 @@
   <!-- Rename check: read-only list of the files and folders Radarr/Sonarr
        would name differently. Opened from the Naming page. -->
   <template x-if="renameOpen">
-    <div class="modal-overlay" @keydown.escape.window="closeRenameCheck()">
+    <div class="modal-overlay" @keydown.escape.window="renameConfirm ? (renameConfirm = false) : closeRenameCheck()">
       <div class="modal rn-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title-rename-check" x-trap.noscroll.inert="renameOpen">
         <div class="modal-header">
           <h2 id="modal-title-rename-check" class="modal-title" x-text="'Do my files need renaming? - ' + renameInstanceName()"></h2>
@@ -13,7 +13,7 @@
           <p class="rn-intro">
             Compares the names of your files and folders with the naming formats set in
             <span x-text="renameScan?.appType === 'sonarr' || activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span>.
-            This only reads; nothing is renamed.
+            The check only reads. Nothing is renamed until you pick what to rename and confirm it.
           </p>
 
           <!-- Options -->
@@ -35,7 +35,7 @@
 
           <div class="rn-actions">
             <template x-if="!renameScan?.running">
-              <button type="button" class="btn btn-primary" :disabled="renameStarting || instanceStatus[renameInstanceId] !== 'connected'"
+              <button type="button" class="btn" :class="{ 'btn-primary': !renameScan }" :disabled="!!(renameStarting || instanceStatus[renameInstanceId] !== 'connected' || (renameRun && renameRun.running))"
                 @click="startRenameCheck()" x-text="renameScan ? 'Check again' : 'Start check'"></button>
             </template>
             <template x-if="renameScan?.running">
@@ -51,6 +51,53 @@
               <span class="rn-muted" x-text="(renameScan.cancelled ? 'Stopped ' : 'Checked ') + renameFinishedText()"></span>
             </template>
           </div>
+
+          <!-- Rename run: progress while it goes, results after. -->
+          <template x-if="renameRun">
+            <div class="rn-run" :class="{ 'rn-run-failed': renameRun.stopped }">
+              <template x-if="renameRun.running">
+                <div class="rn-actions">
+                  <button type="button" class="btn" @click="stopRenameRun()" x-tt="'Stops after the item it is on. A move that has started is always finished and checked.'">Stop</button>
+                  <div class="rn-progress" role="progressbar" :aria-valuenow="renameRunProgress()" aria-valuemin="0" aria-valuemax="100">
+                    <div class="rn-progress-bar" :style="{ width: renameRunProgress() + '%' }"></div>
+                    <span class="rn-progress-text" x-text="'Renaming ' + Math.min(renameRun.done + 1, renameRun.total) + ' of ' + renameRun.total + (renameRun.current ? ': ' + renameRun.current : '')"></span>
+                  </div>
+                </div>
+              </template>
+              <template x-if="!renameRun.running">
+                <div>
+                  <template x-for="c in [renameRunCounts()]" :key="'runcounts'">
+                    <div class="rn-run-head">
+                      <b x-text="renameRun.stopped ? 'The rename run stopped' : (renameRun.cancelled ? 'The rename run was stopped' : 'Rename run finished')"></b>
+                      <span class="rn-muted" x-text="c.folders + (c.folders === 1 ? ' folder' : ' folders') + ' and ' + c.files + (c.files === 1 ? ' file' : ' files') + ' renamed' + (renameRun.finished ? ', ' + new Date(renameRun.finished).toLocaleString() : '')"></span>
+                      <button type="button" class="btn btn-sm rn-run-close" @click="renameRun = null" aria-label="Hide the run result">Hide</button>
+                    </div>
+                  </template>
+                  <template x-if="renameRun.stopped">
+                    <div class="rn-error" x-text="renameRun.stopped + ' Nothing after this item was renamed. Look at it in the Arr before running again.'"></div>
+                  </template>
+                </div>
+              </template>
+              <div class="rn-run-items">
+                <template x-for="ri in renameRun.items || []" :key="ri.id">
+                  <div class="rn-run-item">
+                    <div class="rn-run-title">
+                      <span x-text="ri.title"></span>
+                      <span class="rn-badge" :class="{ 'rn-badge-red': ri.status === 'failed', 'rn-badge-orange': ri.status === 'skipped' || ri.status === 'gone', 'rn-badge-green': ri.status === 'renamed' }" x-text="renameRunStatusLabel(ri.status)"></span>
+                    </div>
+                    <template x-if="ri.folder"><div class="rn-name rn-run-line" x-text="'Folder: ' + ri.folder.from + '  ->  ' + ri.folder.to"></div></template>
+                    <template x-if="(ri.files || []).length"><div class="rn-muted" x-text="ri.files.length + (ri.files.length === 1 ? ' file renamed' : ' files renamed')"></div></template>
+                    <template x-for="n in ri.notes || []" :key="n"><div class="rn-why rn-muted" x-text="n"></div></template>
+                    <template x-if="ri.error"><div class="rn-why rn-why-red" x-text="ri.error"></div></template>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </template>
+
+          <template x-if="renameScan?.stale && !renameScan.running">
+            <div class="rn-stale">Files were renamed after this check, so the list below may be out of date. Check again before renaming more.</div>
+          </template>
 
           <template x-if="renameScan?.error">
             <div class="rn-error" x-text="'The check failed: ' + renameScan.error"></div>
@@ -98,10 +145,29 @@
                 </div>
               </template>
 
+              <!-- What is picked, and the button that renames it. -->
+              <template x-if="(renameScan.items || []).length > 0 && !renameScan.running">
+                <template x-for="pc in [renamePickedCounts()]" :key="'picked'">
+                  <div class="rn-pickbar">
+                    <span x-text="pc.items ? ('Picked: ' + pc.folders + (pc.folders === 1 ? ' folder' : ' folders') + ' and ' + pc.files + (pc.files === 1 ? ' file' : ' files') + ' in ' + pc.items + (pc.items === 1 ? ' item' : ' items')) : 'Nothing picked'"></span>
+                    <span class="rn-muted">Ones to look at first are not picked unless you tick them.</span>
+                    <span class="rn-pickbar-actions">
+                      <button type="button" class="btn btn-sm" @click="renameDefaultPicks()" :disabled="!!(renameRun && renameRun.running)">Reset picks</button>
+                      <button type="button" class="btn btn-primary btn-sm" :disabled="!!renameRunBlocked()" :title="renameRunBlocked()" @click="renameConfirm = true">Rename picked…</button>
+                    </span>
+                  </div>
+                </template>
+              </template>
+
               <!-- Tree: item, then season (Sonarr), then file -->
               <div class="rn-list">
                 <template x-for="it in renameVisibleItems()" :key="it.id">
                   <div class="rn-item" :class="{ 'rn-item-held': renameItemHeld(it), 'rn-item-blocked': renameItemBlocked(it) || it.error }">
+                    <div class="rn-item-row">
+                    <input type="checkbox" class="rn-check" x-show="!it.error"
+                      :checked="renameItemPickState(it) === 'all'" :indeterminate="renameItemPickState(it) === 'some'"
+                      :disabled="!!(renameScan.stale || (renameRun && renameRun.running))"
+                      @change="renameSetItem(it, $event.target.checked)" :aria-label="'Pick everything in ' + it.title">
                     <button type="button" class="rn-item-head" @click="renameToggle('i' + it.id)" :aria-expanded="!!renameExpanded['i' + it.id]">
                       <span class="rn-caret" x-text="renameExpanded['i' + it.id] ? '▾' : '▸'"></span>
                       <span class="rn-title" x-text="it.title + (it.year ? ' (' + it.year + ')' : '')"></span>
@@ -113,13 +179,17 @@
                         <template x-if="renameItemBlocked(it)"><span class="rn-badge rn-badge-red">Cannot rename folder</span></template>
                       </span>
                     </button>
+                    </div>
 
                     <div x-show="renameExpanded['i' + it.id]" class="rn-item-body">
                       <template x-if="it.error"><div class="rn-error" x-text="it.error"></div></template>
 
                       <template x-if="it.folder && renameFilter !== 'files'">
                         <div class="rn-folder">
-                          <div class="rn-label">Folder</div>
+                          <label class="rn-label rn-pick">
+                            <input type="checkbox" class="rn-check" :checked="!!renamePick(it).folder" :disabled="!!(!renameFolderPickable(it) || renameScan.stale || (renameRun && renameRun.running))"
+                              @change="renameSetFolder(it, $event.target.checked)"> Folder
+                          </label>
                           <div class="rn-name" x-data="{ d: namingDiffParts(it.folder.current, it.folder.expected) }">
                             <div><span class="rn-was">Now</span><span x-text="d.prefix"></span><del x-text="d.oldMid"></del><span x-text="d.suffix"></span></div>
                             <div><span class="rn-was">New</span><span x-text="d.prefix"></span><ins x-text="d.newMid"></ins><span x-text="d.suffix"></span></div>
@@ -143,9 +213,13 @@
                           <div x-show="!g.label || renameExpanded['i' + it.id + g.key]">
                             <template x-for="f in g.files" :key="f.fileId + ':' + f.old">
                               <div class="rn-file" :class="{ 'rn-file-held': renameFileHeld(f) }">
+                                <div class="rn-file-row">
+                                <input type="checkbox" class="rn-check" :checked="!!renamePick(it).files[f.fileId]" :disabled="!!(renameScan.stale || (renameRun && renameRun.running))"
+                                  @change="renameSetFile(it, f, $event.target.checked)" :aria-label="'Pick ' + f.old">
                                 <div class="rn-name" x-data="{ d: renameDiff(f.old, f.new) }">
                                   <div><span class="rn-was">Now</span><span x-text="d.prefix"></span><del x-text="d.oldMid"></del><span x-text="d.suffix"></span></div>
                                   <div><span class="rn-was">New</span><span x-text="d.prefix"></span><ins x-text="d.newMid"></ins><span x-text="d.suffix"></span></div>
+                                </div>
                                 </div>
                                 <div class="rn-file-meta">
                                   <span class="rn-badge" x-text="renameKindLabel(f.kind)"></span>
@@ -162,6 +236,41 @@
                       </template>
 
                       <template x-for="n in it.notes || []" :key="n"><div class="rn-why rn-muted" x-text="n"></div></template>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </template>
+
+          <!-- Confirm: what will be renamed, before anything is. -->
+          <template x-if="renameConfirm">
+            <div class="rn-confirm-overlay">
+              <div class="rn-confirm" role="alertdialog" aria-modal="true" aria-labelledby="rn-confirm-title">
+                <template x-for="pc in [renamePickedCounts()]" :key="'confirm'">
+                  <div>
+                    <h3 id="rn-confirm-title" x-text="'Rename ' + pc.folders + (pc.folders === 1 ? ' folder' : ' folders') + ' and ' + pc.files + (pc.files === 1 ? ' file' : ' files') + '?'"></h3>
+                    <p class="rn-muted">
+                      <span x-text="renameScan.appType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span> renames them, one item at a time.
+                      Each item is checked again first; anything that changed since the check is left alone.
+                      If a file goes missing or is not renamed, the run stops.
+                    </p>
+                    <template x-if="pc.held">
+                      <p class="rn-why-orange" x-text="pc.held + (pc.held === 1 ? ' item you picked is' : ' items you picked are') + ' marked to look at first.'"></p>
+                    </template>
+                    <ul class="rn-confirm-list">
+                      <template x-for="p in renameBuildPicks()" :key="p.id">
+                        <li><b x-text="p.title"></b> <span class="rn-muted" x-text="(p.folderTo ? 'folder' + (p.files.length ? ' and ' : '') : '') + (p.files.length ? p.files.length + (p.files.length === 1 ? ' file' : ' files') : '')"></span></li>
+                      </template>
+                    </ul>
+                    <p class="rn-muted">
+                      Every old and new name is kept in clonarr's log. A folder can be moved back. A file only gets an old name back
+                      if a naming format made that name; a name that came with the release cannot be given back through
+                      <span x-text="renameScan.appType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span>.
+                    </p>
+                    <div class="rn-confirm-actions">
+                      <button type="button" class="btn" @click="renameConfirm = false">Cancel</button>
+                      <button type="button" class="btn btn-primary" :disabled="!!(renameRunStarting || renameRunBlocked())" @click="startRenameRun()" x-text="renameRunStarting ? 'Starting…' : 'Rename'"></button>
                     </div>
                   </div>
                 </template>

@@ -1,7 +1,7 @@
-// Rename check (read only): asks Radarr/Sonarr which files and folders it
-// would name differently and lists them, with the ones to look at first
-// marked. Nothing here renames; the scan runs in the backend and this
-// module polls it.
+// Rename check: asks Radarr/Sonarr which files and folders it would name
+// differently and lists them, with the ones to look at first marked. The
+// user can then pick what to rename and start a rename run, which renames
+// through the Arr. Both run in the backend; this module polls them.
 
 const RENAME_DEFAULTS = { ignoreCase: false, ignorePunctuation: false, checkParse: true, ignoreTag: '' };
 
@@ -18,6 +18,13 @@ export default {
     renameExpanded: {},
     renameStarting: false,
     _renamePoll: null,
+    // Picks per item: { 'i<id>': { folder: bool, files: { <fileId>: bool } } }.
+    renamePicks: {},
+    renamePicksFor: '',
+    renameRun: null,
+    renameConfirm: false,
+    renameRunStarting: false,
+    _renameRunPoll: null,
   },
   methods: {
     renameInstanceName() {
@@ -35,12 +42,18 @@ export default {
       this.renameKind = '';
       this.renameType = '';
       this.renameSearch = '';
-      await this.renameFetch();
+      this.renameRun = null;
+      this.renameConfirm = false;
+      this.renamePicks = {};
+      this.renamePicksFor = '';
+      await Promise.all([this.renameFetch(), this.renameRunFetch()]);
     },
 
     closeRenameCheck() {
       this.renameOpen = false;
+      this.renameConfirm = false;
       this._renameStopPoll();
+      this._renameRunStopPoll();
     },
 
     async renameFetch() {
@@ -55,6 +68,7 @@ export default {
         // was never checked starts from the defaults.
         this.renameOpts = scan.options ? { ...RENAME_DEFAULTS, ...scan.options } : { ...RENAME_DEFAULTS };
         if (scan.running) this._renameStartPoll(); else this._renameStopPoll();
+        if (!scan.running && scan.finished && this.renamePicksFor !== scan.started) this.renameDefaultPicks();
       } catch (e) {
         this._renameStopPoll();
         this.showToast('Could not read the rename check: ' + e.message, 'error', 8000);
@@ -199,6 +213,180 @@ export default {
       const s = this.renameScan;
       if (!s || !s.finished) return '';
       return new Date(s.finished).toLocaleString();
+    },
+    // --- Picking what to rename ---
+
+    // A folder can be picked when nothing blocks it.
+    renameFolderPickable(it) { return !!(it.folder && !it.error && !this.renameItemBlocked(it)); },
+
+    // Starts every item off with what is safe: folders without a reason to
+    // look first, files without holds. Held ones can be ticked by hand.
+    renameDefaultPicks() {
+      const s = this.renameScan;
+      const picks = {};
+      for (const it of (s && s.items) || []) {
+        if (it.error) continue;
+        const folderHeld = !!(it.folder && it.folder.irregular && it.folder.irregular.length);
+        const p = { folder: this.renameFolderPickable(it) && !folderHeld, files: {} };
+        for (const f of it.files || []) p.files[f.fileId] = !this.renameFileHeld(f);
+        picks['i' + it.id] = p;
+      }
+      this.renamePicks = picks;
+      this.renamePicksFor = s ? s.started : '';
+    },
+
+    renamePick(it) { return this.renamePicks['i' + it.id] || { folder: false, files: {} }; },
+
+    renameSetFolder(it, on) {
+      const p = this.renamePick(it);
+      this.renamePicks = { ...this.renamePicks, ['i' + it.id]: { ...p, folder: on && this.renameFolderPickable(it) } };
+    },
+
+    renameSetFile(it, f, on) {
+      const p = this.renamePick(it);
+      this.renamePicks = { ...this.renamePicks, ['i' + it.id]: { ...p, files: { ...p.files, [f.fileId]: on } } };
+    },
+
+    // 'all', 'some' or 'none' of the item's pickable parts are picked.
+    renameItemPickState(it) {
+      const p = this.renamePick(it);
+      let on = 0, total = 0;
+      if (this.renameFolderPickable(it)) { total++; if (p.folder) on++; }
+      for (const f of it.files || []) { total++; if (p.files[f.fileId]) on++; }
+      return on === 0 ? 'none' : on === total ? 'all' : 'some';
+    },
+
+    renameSetItem(it, on) {
+      const files = {};
+      for (const f of it.files || []) files[f.fileId] = on;
+      this.renamePicks = { ...this.renamePicks, ['i' + it.id]: { folder: on && this.renameFolderPickable(it), files } };
+    },
+
+    // The picks in the form the backend takes, in the list's order.
+    renameBuildPicks() {
+      const out = [];
+      for (const it of (this.renameScan && this.renameScan.items) || []) {
+        if (it.error) continue;
+        const p = this.renamePick(it);
+        const pick = { id: it.id, title: it.title + (it.year ? ' (' + it.year + ')' : ''), files: [] };
+        if (p.folder && this.renameFolderPickable(it)) { pick.folderFrom = it.folder.current; pick.folderTo = it.folder.expected; }
+        for (const f of it.files || []) if (p.files[f.fileId]) pick.files.push({ id: f.fileId, old: f.old, new: f.new });
+        if (pick.folderTo || pick.files.length) out.push(pick);
+      }
+      return out;
+    },
+
+    renamePickedCounts() {
+      const picks = this.renameBuildPicks();
+      return {
+        items: picks.length,
+        folders: picks.filter(p => p.folderTo).length,
+        files: picks.reduce((n, p) => n + p.files.length, 0),
+        held: picks.filter(p => {
+          const it = this.renameScan.items.find(i => i.id === p.id);
+          return it && ((p.folderTo && it.folder.irregular && it.folder.irregular.length) || p.files.some(pf => this.renameFileHeld((it.files || []).find(f => f.fileId === pf.id) || {})));
+        }).length,
+      };
+    },
+
+    // Why the Rename button is off, or '' when it can be used.
+    renameRunBlocked() {
+      const s = this.renameScan;
+      if (!s || s.running) return 'Run a check first';
+      if (s.stale) return 'Files were renamed since this check; check again first';
+      if (this.renameRun && this.renameRun.running) return 'A rename run is going';
+      if (this.instanceStatus[this.renameInstanceId] !== 'connected') return 'The instance is not connected';
+      const c = this.renamePickedCounts();
+      if (!c.items) return 'Nothing picked';
+      if (c.items > 200) return 'At most 200 items per run; pick fewer';
+      return '';
+    },
+
+    // --- Rename run ---
+
+    async renameRunFetch() {
+      const id = this.renameInstanceId;
+      try {
+        const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/rename/run');
+        if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'HTTP ' + resp.status);
+        const run = await resp.json();
+        if (id !== this.renameInstanceId) return;
+        const wasRunning = !!(this.renameRun && this.renameRun.running);
+        this.renameRun = run.never ? null : run;
+        if (run.running) this._renameRunStartPoll();
+        else {
+          this._renameRunStopPoll();
+          if (wasRunning) {
+            const failed = run.stopped ? ' It stopped: ' + run.stopped : '';
+            this.showToast('Rename run finished.' + failed, run.stopped ? 'error' : 'success', run.stopped ? 12000 : 5000);
+            this.renameFetch();
+          }
+        }
+      } catch (e) {
+        this._renameRunStopPoll();
+        this.showToast('Could not read the rename run: ' + e.message, 'error', 8000);
+      }
+    },
+
+    async startRenameRun() {
+      if (this.renameRunStarting || this.renameRunBlocked()) return;
+      this.renameRunStarting = true;
+      try {
+        const resp = await fetch('/api/instances/' + encodeURIComponent(this.renameInstanceId) + '/rename/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items: this.renameBuildPicks() }),
+        });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({}));
+          this.showToast(err.error || 'Could not start renaming', 'error', 10000);
+          return;
+        }
+        this.renameRun = await resp.json();
+        this.renameConfirm = false;
+        if (this.renameScan) this.renameScan = { ...this.renameScan, stale: true };
+        this._renameRunStartPoll();
+      } finally {
+        this.renameRunStarting = false;
+      }
+    },
+
+    async stopRenameRun() {
+      await fetch('/api/instances/' + encodeURIComponent(this.renameInstanceId) + '/rename/run/stop', { method: 'POST' }).catch(() => {});
+      await this.renameRunFetch();
+    },
+
+    _renameRunStartPoll() {
+      if (this._renameRunPoll) return;
+      this._renameRunPoll = setInterval(() => {
+        if (!this.renameOpen) { this._renameRunStopPoll(); return; }
+        this.renameRunFetch();
+      }, 1000);
+    },
+
+    _renameRunStopPoll() {
+      if (this._renameRunPoll) clearInterval(this._renameRunPoll);
+      this._renameRunPoll = null;
+    },
+
+    renameRunProgress() {
+      const r = this.renameRun;
+      if (!r || !r.total) return 0;
+      return Math.round((r.done / r.total) * 100);
+    },
+
+    renameRunStatusLabel(status) {
+      return { renamed: 'Renamed', skipped: 'Partly or not renamed', failed: 'Failed', gone: 'Deleted from the Arr' }[status] || status;
+    },
+
+    renameRunCounts() {
+      const c = { renamed: 0, skipped: 0, failed: 0, gone: 0, files: 0, folders: 0 };
+      for (const it of (this.renameRun && this.renameRun.items) || []) {
+        c[it.status] = (c[it.status] || 0) + 1;
+        c.files += (it.files || []).length;
+        if (it.folder) c.folders++;
+      }
+      return c;
     },
   },
 };
