@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,7 @@ type RenameWriter interface {
 	RefreshItem(appType string, id int) (*arr.ArrCommand, error)
 	RenameFiles(appType string, id int, fileIDs []int) (*arr.ArrCommand, error)
 	MoveToRoot(appType string, id int, root string) error
+	FilesUnder(dir string, depth, limit int) ([]arr.DiskFile, error)
 }
 
 // RenameRunMaxItems is the most items one run takes.
@@ -82,6 +84,9 @@ type RenameRunItem struct {
 	Status string        `json:"status"`
 	Folder *RenamedName  `json:"folder,omitempty"`
 	Files  []RenamedName `json:"files,omitempty"`
+	// Extras are other files (subtitles and the like) the Arr renamed along
+	// with the picked ones. Sonarr renames those of the whole series.
+	Extras []RenamedName `json:"extras,omitempty"`
 	// Notes say what was left out and why, or what needed fixing up.
 	Notes []string `json:"notes,omitempty"`
 	Error string   `json:"error,omitempty"`
@@ -427,6 +432,29 @@ func (rr *renameRunner) item(p RenamePick) (item RenameRunItem, events []Library
 		return fail(err)
 	}
 
+	// Every file in the folder before, so files the Arr renames on its own
+	// along with the picked ones (Sonarr does every subtitle in the series)
+	// can be logged with their old names. Runs on every way out below.
+	before, err := rr.w.FilesUnder(dir, extrasDepth, extrasLimit)
+	if err != nil {
+		item.Notes = append(item.Notes, "could not list the other files in the folder ("+err.Error()+"), so subtitles and other files the Arr renames along with these are not in the log")
+		before = nil
+	}
+	if before != nil {
+		defer func() {
+			extras, notes := rr.extras(before, dir, item)
+			item.Extras = extras
+			item.Notes = append(item.Notes, notes...)
+			for _, x := range extras {
+				ev := LibraryEvent{Kind: LibraryEventExtraRename, Source: LibrarySourceClonarr, Item: p.ID, Title: p.Title, From: x.From, To: x.To}
+				if x.To == "" {
+					ev.Note = "renamed by the Arr; could not tell which new name is this one"
+				}
+				events = append(events, ev)
+			}
+		}()
+	}
+
 	if p.FolderTo != "" {
 		rr.say("Renaming the folder")
 		moved, note, err := rr.folder(p, dir, root)
@@ -475,6 +503,82 @@ func (rr *renameRunner) item(p RenamePick) (item RenameRunItem, events []Library
 		item.Status = RenameSkipped
 	}
 	return item, events
+}
+
+// How far down and how many files the extras listing goes.
+const (
+	extrasDepth = 3
+	extrasLimit = 20000
+)
+
+// extras compares the files in the item's folder before and after, and
+// returns the ones the Arr renamed that are not among the picked files
+// (subtitles and the like). A renamed file keeps its size and date, so old
+// and new are paired by folder, size and date; when that is not unique the
+// old name is returned with no new name.
+func (rr *renameRunner) extras(before []arr.DiskFile, dir string, item RenameRunItem) ([]RenamedName, []string) {
+	after, err := rr.w.FilesUnder(dir, extrasDepth, extrasLimit)
+	if err != nil {
+		return nil, []string{"could not list the files in the folder afterwards (" + err.Error() + "), so subtitles and other files the Arr renamed along with these are not in the log"}
+	}
+	picked := map[string]bool{}
+	for _, f := range item.Files {
+		picked[f.From], picked[f.To] = true, true
+	}
+	rel := func(files []arr.DiskFile, base string) map[string]arr.DiskFile {
+		base = strings.TrimSuffix(renamecheck.Slashed(base), "/") + "/"
+		out := map[string]arr.DiskFile{}
+		for _, f := range files {
+			p := renamecheck.Slashed(f.Path)
+			if r, ok := strings.CutPrefix(p, base); ok && !picked[r] {
+				out[r] = f
+			}
+		}
+		return out
+	}
+	// The folder may have moved: before is relative to the old folder.
+	oldDir := dir
+	if item.Folder != nil {
+		oldDir = path.Join(path.Dir(renamecheck.Slashed(dir)), item.Folder.From)
+	}
+	b, a := rel(before, oldDir), rel(after, dir)
+	key := func(r string, f arr.DiskFile) string {
+		return path.Dir(r) + "\x00" + strconv.FormatInt(f.Size, 10) + "\x00" + f.Modified
+	}
+	gone, came := map[string][]string{}, map[string][]string{}
+	for r, f := range b {
+		if _, ok := a[r]; !ok {
+			gone[key(r, f)] = append(gone[key(r, f)], r)
+		}
+	}
+	for r, f := range a {
+		if _, ok := b[r]; !ok {
+			came[key(r, f)] = append(came[key(r, f)], r)
+		}
+	}
+	var out []RenamedName
+	var lost []string
+	for k, olds := range gone {
+		news := came[k]
+		sort.Strings(olds)
+		switch {
+		case len(news) == 0:
+			lost = append(lost, olds...)
+		case len(olds) == 1 && len(news) == 1:
+			out = append(out, RenamedName{From: olds[0], To: news[0]})
+		default:
+			for _, o := range olds {
+				out = append(out, RenamedName{From: o})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].From < out[j].From })
+	var notes []string
+	if len(lost) > 0 {
+		sort.Strings(lost)
+		notes = append(notes, fmt.Sprintf("%d other file(s) are no longer in the folder under any name: %s", len(lost), strings.Join(lost, ", ")))
+	}
+	return out, notes
 }
 
 // folder renames the item's folder. Returns the new folder path as the Arr

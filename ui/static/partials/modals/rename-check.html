@@ -88,6 +88,14 @@
                     </div>
                     <template x-if="ri.folder"><div class="rn-name rn-run-line" x-text="'Folder: ' + ri.folder.from + '  ->  ' + ri.folder.to"></div></template>
                     <template x-if="(ri.files || []).length"><div class="rn-muted" x-text="ri.files.length + (ri.files.length === 1 ? ' file renamed' : ' files renamed')"></div></template>
+                    <template x-if="(ri.extras || []).length">
+                      <details class="rn-extras">
+                        <summary x-text="ri.extras.length + (ri.extras.length === 1 ? ' other file' : ' other files') + ' (subtitles and the like) renamed by ' + (renameRun.appType === 'sonarr' ? 'Sonarr' : 'Radarr') + ' along with these'"></summary>
+                        <template x-for="x in ri.extras" :key="x.from">
+                          <div class="rn-name rn-run-line" x-text="x.from + '  ->  ' + (x.to || '(new name not known)')"></div>
+                        </template>
+                      </details>
+                    </template>
                     <template x-for="n in ri.notes || []" :key="n"><div class="rn-why rn-muted" x-text="n"></div></template>
                     <template x-if="ri.error"><div class="rn-why rn-why-red" x-text="ri.error"></div></template>
                   </div>
@@ -150,8 +158,9 @@
               <template x-if="(renameScan.items || []).length > 0 && !renameScan.running">
                 <template x-for="pc in [renamePickedCounts()]" :key="'picked'">
                   <div class="rn-pickbar">
-                    <span x-text="pc.items ? ('Picked: ' + pc.folders + (pc.folders === 1 ? ' folder' : ' folders') + ' and ' + pc.files + (pc.files === 1 ? ' file' : ' files') + ' in ' + pc.items + (pc.items === 1 ? ' item' : ' items')) : 'Nothing picked'"></span>
+                    <span x-text="pc.items ? ('Picked: ' + renameCountText(pc) + ' in ' + pc.items + (pc.items === 1 ? ' item' : ' items')) : 'Nothing picked'"></span>
                     <span class="rn-muted">Ones to look at first are not picked unless you tick them.</span>
+                    <span class="rn-muted rn-pick-warn" x-show="renameScan.appType === 'sonarr'">Sonarr also renames the subtitles and other extra files of every episode in a series it renames, not only the episodes you pick. clonarr logs their old names.</span>
                     <span class="rn-pickbar-actions">
                       <button type="button" class="btn btn-sm" @click="renameDefaultPicks()" :disabled="!!(renameRun && renameRun.running)">Reset picks</button>
                       <button type="button" class="btn btn-primary btn-sm" :disabled="!!renameRunBlocked()" :title="renameRunBlocked()" @click="renameConfirm = true">Rename picked…</button>
@@ -250,12 +259,15 @@
               <div class="rn-confirm" role="alertdialog" aria-modal="true" aria-labelledby="rn-confirm-title">
                 <template x-for="pc in [renamePickedCounts()]" :key="'confirm'">
                   <div>
-                    <h3 id="rn-confirm-title" x-text="'Rename ' + pc.folders + (pc.folders === 1 ? ' folder' : ' folders') + ' and ' + pc.files + (pc.files === 1 ? ' file' : ' files') + '?'"></h3>
+                    <h3 id="rn-confirm-title" x-text="'Rename ' + renameCountText(pc) + '?'"></h3>
                     <p class="rn-muted">
                       <span x-text="renameScan.appType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span> renames them, one item at a time.
                       Each item is checked again first; anything that changed since the check is left alone.
                       If a file goes missing or is not renamed, the run stops.
                     </p>
+                    <template x-if="renameScan.appType === 'sonarr'">
+                      <p class="rn-why-orange">Sonarr also gives every subtitle and other extra file in these series the name of its episode, including episodes you did not pick. Their old names go into clonarr's log too.</p>
+                    </template>
                     <template x-if="pc.held">
                       <p class="rn-why-orange" x-text="pc.held + (pc.held === 1 ? ' item you picked is' : ' items you picked are') + ' marked to look at first.'"></p>
                     </template>

@@ -453,11 +453,14 @@ export default {
     },
 
     // "2 folders and 26 files renamed", leaving out a part that is 0.
-    renameRunSummary(c) {
+    renameRunSummary(c) { return this.renameCountText(c) + ' renamed'; },
+
+    // "2 folders and 1 file", "25 files": a part that is 0 is left out.
+    renameCountText(c) {
       const parts = [];
       if (c.folders) parts.push(c.folders + (c.folders === 1 ? ' folder' : ' folders'));
       if (c.files || !c.folders) parts.push(c.files + (c.files === 1 ? ' file' : ' files'));
-      return parts.join(' and ') + ' renamed';
+      return parts.join(' and ');
     },
 
     renameRunCounts(run) {

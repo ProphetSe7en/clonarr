@@ -41,6 +41,7 @@ import (
 const (
 	LibraryEventRename       = "rename"        // a file got a new name
 	LibraryEventFolderRename = "folder-rename" // a movie or series folder got a new name
+	LibraryEventExtraRename  = "extra-rename"  // a subtitle or other file the Arr renamed along with a rename
 	LibraryEventSearch       = "search"        // clonarr asked the Arr to search
 	LibraryEventGrab         = "grab"          // a search grabbed a release
 	LibraryEventUpgrade      = "upgrade"       // a file was replaced by a better one

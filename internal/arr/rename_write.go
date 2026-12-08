@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // What a rename run sends to Radarr and Sonarr. Every call here changes
@@ -106,6 +107,54 @@ func (c *ArrClient) MediaFilesOnDisk(dir string) ([]string, error) {
 	out := make([]string, 0, len(files))
 	for _, f := range files {
 		out = append(out, f.RelativePath)
+	}
+	return out, nil
+}
+
+// DiskFile is one file under a folder, as the Arr sees its disk.
+type DiskFile struct {
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	Modified string `json:"lastModified"`
+}
+
+// FilesUnder lists every file under dir, going at most depth folders down,
+// and stops with an error past limit files.
+func (c *ArrClient) FilesUnder(dir string, depth, limit int) ([]DiskFile, error) {
+	var out []DiskFile
+	var walk func(d string, left int) error
+	walk = func(d string, left int) error {
+		if !strings.HasSuffix(d, "/") && !strings.HasSuffix(d, "\\") {
+			d += "/"
+		}
+		var resp struct {
+			Directories []struct {
+				Path string `json:"path"`
+			} `json:"directories"`
+			Files []DiskFile `json:"files"`
+		}
+		q := url.Values{}
+		q.Set("path", d)
+		q.Set("includeFiles", "true")
+		if err := c.getJSON("/filesystem?"+q.Encode(), "files", &resp); err != nil {
+			return err
+		}
+		out = append(out, resp.Files...)
+		if len(out) > limit {
+			return fmt.Errorf("more than %d files under %s", limit, dir)
+		}
+		if left == 0 {
+			return nil
+		}
+		for _, sub := range resp.Directories {
+			if err := walk(sub.Path, left-1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := walk(dir, depth); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

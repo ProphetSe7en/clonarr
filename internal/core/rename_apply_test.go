@@ -30,15 +30,20 @@ type fakeArr struct {
 	moveDrops  string // a file the folder move loses
 	renameNoop bool   // RenameFiles does nothing on disk
 	hideDisk   bool   // the Arr sees no files on disk (mount down)
-	refreshes  int
-	moves      []int
-	renamed    map[int][]int
+	// Other files on disk (subtitles): folder -> relative path -> size.
+	extras map[string]map[string]int64
+	// Extras the Arr renames on any RenameFiles, like Sonarr does for the
+	// whole series: old relative path -> new.
+	alsoRenames map[string]string
+	refreshes   int
+	moves       []int
+	renamed     map[int][]int
 }
 
 func newFakeArr(app string) *fakeArr {
 	return &fakeArr{app: app, paths: map[int]string{}, roots: map[int]string{}, expected: map[int]string{},
 		db: map[int]map[int]string{}, newName: map[int]map[int]string{}, disk: map[string]map[string]bool{},
-		cmds: map[int]*arr.ArrCommand{}, renamed: map[int][]int{}}
+		cmds: map[int]*arr.ArrCommand{}, renamed: map[int][]int{}, extras: map[string]map[string]int64{}}
 }
 
 // add puts an item with its files on disk; files maps file id to [now, new].
@@ -165,6 +170,20 @@ func (f *fakeArr) RenameFiles(_ string, id int, ids []int) (*arr.ArrCommand, err
 			delete(f.disk[dir], old)
 			f.disk[dir][n] = true
 			f.db[id][fid] = n
+			// A subtitle named after the video follows it.
+			ob, nb := strings.TrimSuffix(old, path.Ext(old)), strings.TrimSuffix(n, path.Ext(n))
+			for x, sz := range f.extras[dir] {
+				if rest, ok := strings.CutPrefix(x, ob+"."); ok {
+					delete(f.extras[dir], x)
+					f.extras[dir][nb+"."+rest] = sz
+				}
+			}
+		}
+		for o, n := range f.alsoRenames {
+			if sz, ok := f.extras[dir][o]; ok {
+				delete(f.extras[dir], o)
+				f.extras[dir][n] = sz
+			}
 		}
 	}
 	return f.cmd("RenameFiles"), nil
@@ -182,9 +201,26 @@ func (f *fakeArr) MoveToRoot(_ string, id int, root string) error {
 		delete(files, f.moveDrops)
 	}
 	f.disk[dir] = files
+	if x, ok := f.extras[old]; ok {
+		delete(f.extras, old)
+		f.extras[dir] = x
+	}
 	f.paths[id] = dir
 	f.cmd("BulkMoveMovie")
 	return nil
+}
+
+func (f *fakeArr) FilesUnder(dir string, _, _ int) ([]arr.DiskFile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []arr.DiskFile
+	for rel := range f.disk[dir] {
+		out = append(out, arr.DiskFile{Path: dir + "/" + rel, Size: 1000, Modified: "m"})
+	}
+	for rel, sz := range f.extras[dir] {
+		out = append(out, arr.DiskFile{Path: dir + "/" + rel, Size: sz, Modified: "e"})
+	}
+	return out, nil
 }
 
 func fastScanner() *RenameScanner {
@@ -443,5 +479,64 @@ func TestRenameRunCountsParts(t *testing.T) {
 	run := waitRun(t, rs, "r")
 	if run.Parts != 4 || run.PartsDone != 4 || run.Step != "" {
 		t.Fatalf("parts %d done %d step %q", run.Parts, run.PartsDone, run.Step)
+	}
+}
+
+func TestRenameRunLogsExtras(t *testing.T) {
+	f := newFakeArr("sonarr")
+	f.add(1, "/tv", "Show", "Show (2020)", map[int][2]string{
+		10: {"Season 01/s01e01.mkv", "Season 01/Show - S01E01.mkv"},
+		11: {"Season 01/s01e02.mkv", "Season 01/Show - S01E02.mkv"},
+	})
+	f.extras["/tv/Show"] = map[string]int64{
+		"Season 01/s01e01.no.srt":    11, // follows the picked file
+		"Season 01/old-e02.en.srt":   12, // renamed by the Arr although e02 was not picked
+		"Season 01/a.en.srt":         13, // two with the same size and date: cannot pair
+		"Season 01/b.en.srt":         13,
+		"Season 01/untouched.en.srt": 14,
+	}
+	f.alsoRenames = map[string]string{
+		"Season 01/old-e02.en.srt": "Season 01/s01e02.en.srt",
+		"Season 01/a.en.srt":       "Season 01/x.en.srt",
+		"Season 01/b.en.srt":       "Season 01/y.en.srt",
+	}
+	rs := fastScanner()
+	picks := []RenamePick{{ID: 1, Title: "Show", FolderFrom: "Show", FolderTo: "Show (2020)",
+		Files: []RenamePickFile{{ID: 10, Old: "Season 01/s01e01.mkv", New: "Season 01/Show - S01E01.mkv"}}}}
+	var mu sync.Mutex
+	var logged []LibraryEvent
+	record := func(ev []LibraryEvent) { mu.Lock(); logged = append(logged, ev...); mu.Unlock() }
+	if _, err := rs.StartRun(context.Background(), "s", "sonarr", f, picks, record, nil); err != nil {
+		t.Fatal(err)
+	}
+	run := waitRun(t, rs, "s")
+	it := run.Items[0]
+	if it.Status != RenameRenamed {
+		t.Fatalf("item: %+v", it)
+	}
+	want := map[string]string{
+		"Season 01/s01e01.no.srt":  "Season 01/Show - S01E01.no.srt",
+		"Season 01/old-e02.en.srt": "Season 01/s01e02.en.srt",
+		"Season 01/a.en.srt":       "",
+		"Season 01/b.en.srt":       "",
+	}
+	if len(it.Extras) != len(want) {
+		t.Fatalf("extras: %+v", it.Extras)
+	}
+	for _, x := range it.Extras {
+		if to, ok := want[x.From]; !ok || to != x.To {
+			t.Errorf("extra %s -> %q, want %q", x.From, x.To, to)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	n := 0
+	for _, e := range logged {
+		if e.Kind == LibraryEventExtraRename {
+			n++
+		}
+	}
+	if n != 4 {
+		t.Errorf("logged %d extra renames, want 4: %+v", n, logged)
 	}
 }
