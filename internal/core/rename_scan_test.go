@@ -20,6 +20,8 @@ type fakeRenameReader struct {
 	disk     map[string][]string
 	episodes map[int][]arr.ArrEpisode
 	extras   map[int][]arr.ArrExtraFile
+	files    map[int][]arr.ArrMovieFile   // by movie id
+	epFiles  map[int][]arr.ArrEpisodeFile // by series id
 	parse    map[string]*arr.ArrParseResult
 	block    chan struct{} // when set, RenamePreview waits on it
 
@@ -61,6 +63,16 @@ func (f *fakeRenameReader) ListEpisodes(id int) ([]arr.ArrEpisode, error) {
 }
 func (f *fakeRenameReader) ListExtraFiles(id int) ([]arr.ArrExtraFile, error) {
 	return f.extras[id], nil
+}
+func (f *fakeRenameReader) ListMovieFiles(ids []int) ([]arr.ArrMovieFile, error) {
+	var out []arr.ArrMovieFile
+	for _, id := range ids {
+		out = append(out, f.files[id]...)
+	}
+	return out, nil
+}
+func (f *fakeRenameReader) ListEpisodeFiles(id int) ([]arr.ArrEpisodeFile, error) {
+	return f.epFiles[id], nil
 }
 func (f *fakeRenameReader) Parse(title string) (*arr.ArrParseResult, error) {
 	f.count("parse")
@@ -122,12 +134,16 @@ func TestRenameScanRadarr(t *testing.T) {
 			7: {
 				{MovieID: 7, MovieFileID: 70, ExistingPath: "Files.2007.1080p.WEB-DL-GRP.mkv", NewPath: "Files (2007) [WEBDL-1080p]-GRP.mkv"},
 				{MovieID: 7, MovieFileID: 71, ExistingPath: "Files (2007) - Piñata.mkv", NewPath: "Files (2007) - Pinata.mkv"},
+				{MovieID: 7, MovieFileID: 72, ExistingPath: "Files.2007.MAX.WEBDL-2160p-K.mkv", NewPath: "Files.2007.MAX.WiTH.BASL.WEBDL-2160p-K.mkv"},
 			},
 		},
-		extras: map[int][]arr.ArrExtraFile{7: {{ID: 1, MovieFileID: 0}, {ID: 2, MovieFileID: 70}}},
+		extras: map[int][]arr.ArrExtraFile{7: {{ID: 1, MovieFileID: 0}, {ID: 2, MovieFileID: 70, RelativePath: "Files.2007.1080p.WEB-DL-GRP.en.srt"}}},
+		files:  map[int][]arr.ArrMovieFile{7: {{ID: 70}, {ID: 71}, {ID: 72, SceneName: "Files.2007.with.BASL.2160p.MAX.WEB-DL-K"}}},
 		parse: map[string]*arr.ArrParseResult{
-			"Files.2007.1080p.WEB-DL-GRP.mkv":    cf(100, "WEB", "ROKU"),
-			"Files (2007) [WEBDL-1080p]-GRP.mkv": cf(50, "WEB"),
+			"Files.2007.1080p.WEB-DL-GRP.mkv":            cf(100, "WEB", "ROKU"),
+			"Files (2007) [WEBDL-1080p]-GRP.mkv":         cf(50, "WEB"),
+			"Files.2007.MAX.WEBDL-2160p-K.mkv":           cf(10, "MAX"),
+			"Files.2007.MAX.WiTH.BASL.WEBDL-2160p-K.mkv": cf(-10000, "WiTH BASL"),
 		},
 	}
 	rs := NewRenameScanner()
@@ -157,7 +173,7 @@ func TestRenameScanRadarr(t *testing.T) {
 		t.Errorf("broken should carry its error: %+v", it)
 	}
 	it := itemByID(s, 7)
-	if it == nil || it.Folder != nil || len(it.Files) != 2 {
+	if it == nil || it.Folder != nil || len(it.Files) != 3 {
 		t.Fatalf("files: %+v", it)
 	}
 	if !strings.Contains(strings.Join(it.Files[0].Holds, "|"), "loses ROKU") || it.Files[0].Kind != "other" {
@@ -165,6 +181,13 @@ func TestRenameScanRadarr(t *testing.T) {
 	}
 	if it.Files[1].Kind != "accents" || len(it.Files[1].Holds) != 0 {
 		t.Errorf("accent file: %+v", it.Files[1])
+	}
+	// A file with a release name is scored from it: the change is a note.
+	if sc := it.Files[2]; len(sc.Holds) != 0 || len(sc.Notes) != 1 || !strings.Contains(sc.Notes[0], "loses MAX; gains WiTH BASL") {
+		t.Errorf("scene-named file: %+v", sc)
+	}
+	if strings.Join(it.Files[0].Follow, ",") != "Files.2007.1080p.WEB-DL-GRP.en.srt" || len(it.Files[1].Follow) != 0 {
+		t.Errorf("linked extras: %+v / %+v", it.Files[0].Follow, it.Files[1].Follow)
 	}
 	if len(it.Notes) != 1 || !strings.Contains(it.Notes[0], "1 extra file is not linked to the movie file, so Radarr will not rename it") {
 		t.Errorf("extras note: %v", it.Notes)

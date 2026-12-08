@@ -151,8 +151,10 @@
                                   <span class="rn-badge" x-text="renameKindLabel(f.kind)"></span>
                                   <template x-if="f.moved"><span class="rn-badge" x-text="'Moves to ' + renameDir(f.new)"></span></template>
                                   <template x-if="f.tba === 'tba'"><span class="rn-badge rn-badge-blue">Fills in a TBA title</span></template>
+                                  <template x-if="(f.follow || []).length"><span class="rn-badge" x-tt="f.follow.join(', ')" x-text="f.follow.length + (f.follow.length === 1 ? ' extra file follows' : ' extra files follow')"></span></template>
                                 </div>
                                 <template x-for="h in f.holds || []" :key="h"><div class="rn-why rn-why-orange" x-text="'Look first: ' + h"></div></template>
+                                <template x-for="n in f.notes || []" :key="n"><div class="rn-why rn-muted" x-text="n"></div></template>
                               </div>
                             </template>
                           </div>

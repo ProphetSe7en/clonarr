@@ -30,6 +30,8 @@ type RenameReader interface {
 	ListFolderNames(dir string) ([]string, error)
 	ListEpisodes(seriesID int) ([]arr.ArrEpisode, error)
 	ListExtraFiles(movieID int) ([]arr.ArrExtraFile, error)
+	ListMovieFiles(movieIDs []int) ([]arr.ArrMovieFile, error)
+	ListEpisodeFiles(seriesID int) ([]arr.ArrEpisodeFile, error)
 	Parse(title string) (*arr.ArrParseResult, error)
 }
 
@@ -63,6 +65,12 @@ type RenameFile struct {
 	TBA string `json:"tba,omitempty"`
 	// Holds are reasons to look before renaming this file.
 	Holds []string `json:"holds,omitempty"`
+	// Notes are things to know about this file that do not hold it back.
+	Notes []string `json:"notes,omitempty"`
+	// Follow are the extra files (subtitles and the like) linked to this
+	// file, which the Arr renames along with it. Radarr only; Sonarr does
+	// not list its extra files.
+	Follow []string `json:"follow,omitempty"`
 }
 
 // RenameFolder is the folder check for one item.
@@ -469,6 +477,31 @@ func (sc *scanCtx) check(ctx context.Context, t scanTarget) *RenameItem {
 		return fail("could not read the rename preview", err)
 	}
 	var titles map[int][]string
+
+	// The release name the Arr keeps per file. When there is one, the Arr
+	// scores the file from it and not from the file name, so what a new
+	// name would parse to only matters if the file is imported again.
+	var scene map[int]string
+	if sc.opt.CheckParse && len(renames) > 0 {
+		scene = sc.sceneNames(t.id)
+	}
+
+	// Extra files linked to a movie file are renamed with it; the rest
+	// (often subtitles added by hand) keep their old names.
+	linked := map[int][]string{}
+	unlinked := 0
+	if sc.appType == "radarr" && len(renames) > 0 {
+		if extras, err := sc.r.ListExtraFiles(t.id); err == nil {
+			for _, e := range extras {
+				if e.MovieFileID == 0 {
+					unlinked++
+				} else {
+					linked[e.MovieFileID] = append(linked[e.MovieFileID], path.Base(renamecheck.Slashed(e.RelativePath)))
+				}
+			}
+		}
+	}
+
 	for _, rn := range renames {
 		if ctx.Err() != nil {
 			return nil
@@ -479,6 +512,9 @@ func (sc *scanCtx) check(ctx context.Context, t scanTarget) *RenameItem {
 			f.FileID = rn.EpisodeFileID
 		}
 		f.Kind, f.Moved = renamecheck.ChangeKind(f.Old, f.New)
+		if sc.appType == "radarr" {
+			f.Follow = linked[f.FileID]
+		}
 
 		if sc.appType == "sonarr" && strings.Contains(path.Base(f.Old), "TBA") {
 			if titles == nil {
@@ -499,32 +535,27 @@ func (sc *scanCtx) check(ctx context.Context, t scanTarget) *RenameItem {
 			a, errA := sc.r.Parse(oldName)
 			b, errB := sc.r.Parse(newName)
 			if errA == nil && errB == nil {
+				var found []string
 				if ch := renamecheck.FileChanges(renamecheck.Facts(oldName, a), renamecheck.Facts(newName, b)); len(ch) > 0 {
-					f.Holds = append(f.Holds, "also changes "+strings.Join(ch, "; "))
+					found = append(found, ch...)
 				}
 				if cf := renamecheck.CustomFormatChange(a, b); cf != "" {
-					f.Holds = append(f.Holds, "custom formats: "+cf)
+					found = append(found, "custom formats: "+cf)
+				}
+				if len(found) > 0 {
+					if scene[f.FileID] != "" {
+						f.Notes = append(f.Notes, arrName(sc.appType)+" reads this file from its release name, so the rename changes nothing it sees now. Only if the file is ever imported again by its name alone: "+strings.Join(found, "; "))
+					} else {
+						f.Holds = append(f.Holds, "read by its name, the new name gives "+strings.Join(found, "; "))
+					}
 				}
 			}
 		}
 		item.Files = append(item.Files, f)
 	}
 
-	// Radarr only renames extra files linked to the movie file; others
-	// (often subtitles added by hand) keep their old names.
-	if sc.appType == "radarr" && len(item.Files) > 0 {
-		extras, err := sc.r.ListExtraFiles(t.id)
-		if err == nil {
-			n := 0
-			for _, e := range extras {
-				if e.MovieFileID == 0 {
-					n++
-				}
-			}
-			if n > 0 {
-				item.Notes = append(item.Notes, fmt.Sprintf("%d extra file%s not linked to the movie file, so Radarr will not rename %s", n, pick(n, " is", "s are"), pick(n, "it", "them")))
-			}
-		}
+	if n := unlinked; n > 0 && len(item.Files) > 0 {
+		item.Notes = append(item.Notes, fmt.Sprintf("%d extra file%s not linked to the movie file, so Radarr will not rename %s", n, pick(n, " is", "s are"), pick(n, "it", "them")))
 	}
 
 	// A held file while the folder is also renamed holds the whole item.
@@ -544,6 +575,38 @@ func (sc *scanCtx) check(ctx context.Context, t scanTarget) *RenameItem {
 		return nil
 	}
 	return item
+}
+
+// sceneNames maps each file id of the item to the release name the Arr
+// keeps for it. On a read error it returns nil, so every file counts as
+// read by its name and its changes stay held.
+func (sc *scanCtx) sceneNames(id int) map[int]string {
+	out := map[int]string{}
+	if sc.appType == "sonarr" {
+		files, err := sc.r.ListEpisodeFiles(id)
+		if err != nil {
+			return nil
+		}
+		for _, f := range files {
+			out[f.ID] = f.SceneName
+		}
+		return out
+	}
+	files, err := sc.r.ListMovieFiles([]int{id})
+	if err != nil {
+		return nil
+	}
+	for _, f := range files {
+		out[f.ID] = f.SceneName
+	}
+	return out
+}
+
+func arrName(appType string) string {
+	if appType == "sonarr" {
+		return "Sonarr"
+	}
+	return "Radarr"
 }
 
 func pick(n int, one, many string) string {
