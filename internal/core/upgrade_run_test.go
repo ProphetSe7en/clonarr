@@ -372,7 +372,7 @@ func TestUpgradeRunGrabAndImport(t *testing.T) {
 	for _, e := range h.events {
 		kinds = append(kinds, e.Kind)
 	}
-	if got := strings.Join(kinds, ","); !strings.Contains(got, "search,grab") || !strings.Contains(got, "upgrade") {
+	if got := strings.Join(kinds, ","); !strings.Contains(got, "grab,search") || !strings.Contains(got, "upgrade") {
 		t.Errorf("library log: %s", got)
 	}
 }
@@ -608,5 +608,34 @@ func TestUpgradeRunSavesNothingOnceTheInstanceIsGone(t *testing.T) {
 	st, _ := h.store.UpgradeStateFor("inst")
 	if len(st.Fails) != 0 {
 		t.Errorf("nothing should be saved: %+v", st)
+	}
+}
+
+// Each search gets a result line against what the item had, and a search
+// event with that result in the library log.
+func TestUpgradeRunResults(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	f.grab[2] = "B.GOOD"
+	r := h.run(f, UpgradeSettings{Count: 2})
+	if len(r.Results) != 2 {
+		t.Fatalf("results: %+v", r.Results)
+	}
+	a, b := r.Results[0], r.Results[1]
+	if a.Outcome != UpgradeResultNothing || a.Note != "nothing better found" || a.Score == nil || *a.Score != -8200 ||
+		a.Release != "Old.Release.1-GRP" || a.Quality != "WEBDL-1080p" || a.Files != 1 {
+		t.Errorf("Alpha: %+v", a)
+	}
+	if b.Outcome != UpgradeResultGrabbed || b.Note != "grabbed B.GOOD" || b.Grabs != 1 {
+		t.Errorf("Bravo: %+v", b)
+	}
+	var notes []string
+	for _, e := range h.events {
+		if e.Kind == LibraryEventSearch {
+			notes = append(notes, e.Title+": "+e.Note)
+		}
+	}
+	if strings.Join(notes, "|") != "Alpha: nothing better found|Bravo: grabbed B.GOOD" {
+		t.Errorf("search events: %v", notes)
 	}
 }

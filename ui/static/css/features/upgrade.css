@@ -42,3 +42,23 @@
 .up-list-block ul { margin: 4px 0 0 18px; padding: 0; line-height: 1.6; }
 .up-confirm { max-width: 640px; width: calc(100vw - 32px); }
 .up-confirm-list { max-height: 300px; overflow-y: auto; margin: 8px 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
+.up-dirty { display: block; margin: 8px 0; padding: 6px 10px; font-size: 12px; color: var(--text-body); background: var(--bg-page); border: 1px solid var(--border-subtle); border-left: 3px solid var(--accent-orange); border-radius: 6px; }
+.up-actions .up-dirty { display: inline-block; margin: 0 0 0 10px; }
+.up-loading { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 13px; color: var(--text-body); }
+.up-spinner { width: 14px; height: 14px; border: 2px solid var(--border-subtle); border-top-color: var(--accent-blue-strong); border-radius: 50%; animation: up-spin 0.8s linear infinite; flex: none; }
+@keyframes up-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .up-spinner { animation: none; } }
+.up-result { padding: 8px 10px; margin-top: 6px; border: 1px solid var(--border-subtle); border-left: 3px solid var(--border-subtle); border-radius: 6px; background: var(--bg-page); font-size: 13px; }
+.up-result-grabbed { border-left-color: var(--accent-green); }
+.up-result-not-done { border-left-color: var(--accent-red); }
+.up-result .up-old { width: 48px; }
+.up-history { display: flex; flex-direction: column; max-height: 480px; overflow-y: auto; margin-top: 8px; border: 1px solid var(--border-subtle); border-radius: 6px; }
+.up-history-row { display: grid; grid-template-columns: 150px 64px minmax(140px, 1fr) 2fr; gap: 10px; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--border-subtle); align-items: baseline; }
+.up-history-row:last-child { border-bottom: none; }
+.up-history-time { color: var(--text-muted); }
+.up-history-kind { font-weight: 600; }
+.up-kind-grab { color: var(--accent-green); }
+.up-kind-upgrade { color: var(--accent-blue-strong); }
+.up-history-title { color: var(--text-primary); }
+.up-history-what { color: var(--text-body); overflow-wrap: anywhere; }
+@media (max-width: 760px) { .up-history-row { grid-template-columns: 1fr; gap: 2px; } }

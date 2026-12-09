@@ -34,6 +34,8 @@ export default {
     upgradeStarting: false,
     upgradeState: null,
     _upgradeRunPoll: null,
+    upgradeHistory: [],
+    _upgradeSaved: '',
   },
   methods: {
     // Loads the settings when the tab shows a different instance.
@@ -57,6 +59,9 @@ export default {
         this.upgradeSet = { ...data.settings, tags: data.settings.tags || [], qualityProfiles: data.settings.qualityProfiles || [] };
         this.upgradeConfigured = data.configured;
         this.upgradeCountInput = data.configured ? String(data.settings.count) : '';
+        this._upgradeSaved = this._upgradeFormKey();
+        this.upgradeHistory = [];
+        this.loadUpgradeHistory(id);
         this.upgradeTags = data.tags || [];
         this.upgradeProfiles = data.profiles || [];
         this.upgradeArrError = data.arrError || '';
@@ -73,6 +78,41 @@ export default {
       } finally {
         if (this.upgradeFor === id) this.upgradeLoading = false;
       }
+    },
+
+    // The form as saved, to tell unsaved changes apart.
+    _upgradeFormKey() {
+      const f = this.upgradeSet || {};
+      const n = (v) => parseInt(v, 10) || 0;
+      return JSON.stringify([String(this.upgradeCountInput || '').trim(), f.mode, f.order, f.monitored, n(f.ageDays),
+        n(f.maxGrabs), n(f.delaySeconds), (f.searchTag || '').trim().toLowerCase(), (f.ignoreTag || '').trim().toLowerCase(),
+        [...(f.tags || [])].sort(), [...(f.qualityProfiles || [])].sort((a, b) => a - b)]);
+    },
+
+    upgradeDirty() {
+      return !!this.upgradeSet && this.upgradeConfigured && this._upgradeFormKey() !== this._upgradeSaved;
+    },
+
+    async loadUpgradeHistory(id) {
+      try {
+        const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/history');
+        if (!resp.ok) return;
+        const list = await resp.json();
+        if (this.upgradeFor === id) this.upgradeHistory = list || [];
+      } catch (e) { /* not essential */ }
+    },
+
+    // One history entry as "what happened" text.
+    upgradeHistoryWhat(e) {
+      const had = (e.oq || e.os !== undefined) ? (e.oq || '?') + ', score ' + this.upgradeScore(e.os) : '';
+      if (e.k === 'search') return 'Searched' + (had ? ' (had ' + had + ')' : '') + ': ' + (e.note || '');
+      if (e.k === 'grab') return 'Grabbed ' + (e.nq || '?') + ', score ' + this.upgradeScore(e.ns) + (had ? ' (had ' + had + ')' : '') + ': ' + (e.to || '');
+      if (e.k === 'upgrade') return 'Imported ' + (e.nq || '?') + ', score ' + this.upgradeScore(e.ns) + (had ? ' (was ' + had + ')' : '') + ': ' + (e.to || '');
+      return e.note || e.k;
+    },
+
+    upgradeHistoryKind(e) {
+      return { search: 'Search', grab: 'Grab', upgrade: 'Upgrade' }[e.k] || e.k;
     },
 
     // --- Runs ---
@@ -101,6 +141,7 @@ export default {
     // about to search.
     async upgradeOpenConfirm() {
       const id = this.upgradeFor;
+      if (this.upgradeDirty()) return;
       await this.loadUpgradePlan();
       if (this.upgradeFor !== id) return;
       if (!this.upgradePlan || this.upgradePlan.skipped || !this.upgradePlan.searching) return;
@@ -159,6 +200,7 @@ export default {
             const bad = run.stopped || run.failed.length;
             this.showToast('Upgrade search finished: ' + msg, bad ? 'error' : 'success', bad ? 12000 : 6000);
             this.loadUpgradeState(id);
+            this.loadUpgradeHistory(id);
             this.loadUpgradePlan();
           }
         } catch (e) { /* next tick */ } finally { busy = false; }
@@ -224,6 +266,7 @@ export default {
         this.upgradeSet = { ...data, tags: data.tags || [], qualityProfiles: data.qualityProfiles || [] };
         this.upgradeConfigured = true;
         this.upgradeCountInput = String(data.count);
+        this._upgradeSaved = this._upgradeFormKey();
         this.showToast('Upgrade search settings saved.', 'success', 3000);
         this.loadUpgradePlan();
       } catch (e) {

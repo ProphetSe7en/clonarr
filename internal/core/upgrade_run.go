@@ -176,10 +176,13 @@ type UpgradeRun struct {
 	// Skipped is why the whole run did nothing.
 	Skipped string `json:"skipped,omitempty"`
 	// Searched are the items searched (names), Grabs what they grabbed.
-	Searched []string      `json:"searched"`
-	Grabs    []UpgradeGrab `json:"grabs"`
-	Failed   []string      `json:"failed"`
-	Held     []string      `json:"held"`
+	Searched []string `json:"searched"`
+	// Results is one line per item searched: what it has and what came of
+	// the search.
+	Results []UpgradeResult `json:"results"`
+	Grabs   []UpgradeGrab   `json:"grabs"`
+	Failed  []string        `json:"failed"`
+	Held    []string        `json:"held"`
 	// Follow-up of earlier runs' grabs.
 	Imported    []UpgradeGrab `json:"imported"`
 	NotImported []UpgradeGrab `json:"notImported"`
@@ -208,6 +211,7 @@ type UpgradeRun struct {
 func (r *UpgradeRun) copy() *UpgradeRun {
 	cp := *r
 	cp.Searched = append([]string{}, r.Searched...)
+	cp.Results = append([]UpgradeResult{}, r.Results...)
 	cp.Grabs = append([]UpgradeGrab{}, r.Grabs...)
 	cp.Failed = append([]string{}, r.Failed...)
 	cp.Held = append([]string{}, r.Held...)
@@ -307,7 +311,7 @@ func (ur *UpgradeRunner) StartRun(shutdown context.Context, instanceID, appType 
 	run := &UpgradeRun{
 		ID: fmt.Sprintf("upgrade-%d", time.Now().UnixNano()), InstanceID: instanceID, AppType: appType,
 		Running: true, Started: ur.now().UTC(),
-		Searched: []string{}, Grabs: []UpgradeGrab{}, Failed: []string{}, Held: []string{},
+		Searched: []string{}, Results: []UpgradeResult{}, Grabs: []UpgradeGrab{}, Failed: []string{}, Held: []string{},
 		Imported: []UpgradeGrab{}, NotImported: []UpgradeGrab{}, Stuck: []UpgradeGrab{},
 	}
 	ur.runs[instanceID] = &upgradeRunState{run: run, cancel: cancel}
@@ -602,7 +606,6 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 		}
 	}
 	since := upgradeSince(sent, queued)
-	r.log(LibraryEvent{Kind: LibraryEventSearch, Item: b.ID, Title: name})
 
 	// From here the search has been sent: an error leaves it for the next
 	// run to finish, rather than going on to the next search while this
@@ -627,6 +630,7 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 		}
 		delete(r.state.Fails, b.ID)
 		r.ur.update(func() { r.run.Searched = append(r.run.Searched, name) })
+		r.result(b.ID, name, before, grabs, "")
 		return "tagged", r.save()
 	case "timeout", "cancelled-wait":
 		seen := make([]string, len(grabs))
@@ -636,6 +640,7 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 		r.state.Searching = &UpgradeUnfinished{ID: b.ID, Title: name, Commands: ids, Since: since,
 			Before: before, Seen: seen, Started: r.now().UTC()}
 		r.ur.update(func() { r.run.StoppedAt = name })
+		r.result(b.ID, name, before, grabs, "still being searched when the run stopped; the next run finishes it")
 		return "stopped", r.save()
 	default:
 		why, tagged, err := r.failed(b.ID, name, status)
@@ -643,11 +648,62 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 			return "", err
 		}
 		r.ur.update(func() { r.run.Failed = append(r.run.Failed, why) })
+		r.result(b.ID, name, before, grabs, "the search ended "+status)
 		if tagged {
 			return "tagged", nil
 		}
 		return "failed", nil
 	}
+}
+
+// Result outcomes.
+const (
+	UpgradeResultNothing = "nothing"  // searched, nothing better found
+	UpgradeResultGrabbed = "grabbed"  // searched, something grabbed
+	UpgradeResultNotDone = "not-done" // failed, or left for the next run
+)
+
+// UpgradeResult is what one search came to, against what the item had.
+type UpgradeResult struct {
+	ItemID  int    `json:"itemId"`
+	Title   string `json:"title"`
+	Outcome string `json:"outcome"`
+	Note    string `json:"note,omitempty"`
+	// What it had before the search: the lowest-scoring file's quality,
+	// score and release, and how many files.
+	Quality string `json:"quality,omitempty"`
+	Score   *int   `json:"score,omitempty"`
+	Release string `json:"release,omitempty"`
+	Files   int    `json:"files"`
+	Grabs   int    `json:"grabs"`
+}
+
+// result records what a search came to, on the run and in the library log.
+// note is "" for a search that finished.
+func (r *upgradeRunner) result(id int, name string, before UpgradeSnapshot, grabs []UpgradeGrab, note string) {
+	var had UpgradeGrab
+	describeOld(&had, before.Files)
+	res := UpgradeResult{ItemID: id, Title: name, Quality: had.OldQuality, Score: had.OldScore,
+		Release: had.OldRelease, Files: len(before.Files), Grabs: len(grabs)}
+	switch {
+	case note != "":
+		res.Outcome, res.Note = UpgradeResultNotDone, note
+	case len(grabs) > 0:
+		res.Outcome = UpgradeResultGrabbed
+		if len(grabs) == 1 {
+			res.Note = "grabbed " + grabs[0].Release
+		} else {
+			res.Note = fmt.Sprintf("grabbed %d releases", len(grabs))
+		}
+	default:
+		res.Outcome, res.Note = UpgradeResultNothing, "nothing better found"
+	}
+	if res.Files == 0 && res.Outcome == UpgradeResultNothing {
+		res.Note = "nothing found"
+	}
+	r.ur.update(func() { r.run.Results = append(r.run.Results, res) })
+	r.log(LibraryEvent{Kind: LibraryEventSearch, Item: id, Title: name, From: res.Release,
+		OldQuality: res.Quality, OldScore: res.Score, Note: res.Note})
 }
 
 // errUpgradeStopping: the run was stopped before the next search was sent.
@@ -677,6 +733,7 @@ func (r *upgradeRunner) leaveUnfinished(id int, name string, ids []int, since ti
 		r.run.StoppedAt = name
 		r.run.Failed = append(r.run.Failed, name+": "+cause.Error()+" (the next run finishes this search)")
 	})
+	r.result(id, name, before, seenGrabs(seen, nil), "could not be followed to the end ("+cause.Error()+"); the next run finishes it")
 	return "stopped", r.save()
 }
 
@@ -785,6 +842,9 @@ func (r *upgradeRunner) finishLast() (bool, error) {
 		r.state.Searching = nil
 		r.ur.update(func() {
 			r.run.FinishedLast = u.Title
+		})
+		r.result(u.ID, u.Title, u.Before, seenGrabs(u.Seen, grabs), "")
+		r.ur.update(func() {
 			r.run.Searched = append(r.run.Searched, u.Title)
 		})
 		return false, r.save()
@@ -800,7 +860,18 @@ func (r *upgradeRunner) finishLast() (bool, error) {
 		return false, err
 	}
 	r.ur.update(func() { r.run.Failed = append(r.run.Failed, why) })
+	r.result(u.ID, u.Title, u.Before, seenGrabs(u.Seen, grabs), "the search ended "+status)
 	return false, nil
+}
+
+// seenGrabs puts the releases an earlier run already reported for a search
+// before the ones read now, so the search's result counts them all.
+func seenGrabs(seen []string, now []UpgradeGrab) []UpgradeGrab {
+	out := make([]UpgradeGrab, 0, len(seen)+len(now))
+	for _, rel := range seen {
+		out = append(out, UpgradeGrab{Release: rel})
+	}
+	return append(out, now...)
 }
 
 // searchTag returns the search tag's id, making it when missing.

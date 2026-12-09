@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"clonarr/internal/core"
@@ -285,3 +286,29 @@ func (s *Server) handleUpgradeState(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, st)
 }
+
+// handleUpgradeHistory returns the Upgrade Search entries of the library
+// log, newest first: what was searched, grabbed and imported.
+func (s *Server) handleUpgradeHistory(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := s.Core.Config.GetInstance(id); !ok {
+		writeError(w, http.StatusNotFound, "Instance not found")
+		return
+	}
+	events, err := s.Core.Library.ListEvents(id, time.Time{}, core.LibraryEventSearch, core.LibraryEventGrab, core.LibraryEventUpgrade)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not read the library log")
+		return
+	}
+	// Only clonarr's own runs: grabs and upgrades the Arr did on its own
+	// are in the log too, from its history.
+	out := make([]core.LibraryEvent, 0, len(events))
+	for i := len(events) - 1; i >= 0 && len(out) < upgradeHistoryMax; i-- {
+		if e := events[i]; e.Source == core.LibrarySourceClonarr && strings.HasPrefix(e.RunID, "upgrade-") {
+			out = append(out, e)
+		}
+	}
+	writeJSON(w, out)
+}
+
+const upgradeHistoryMax = 500

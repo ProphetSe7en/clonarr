@@ -112,6 +112,7 @@
               <div class="up-actions">
                 <button type="button" class="btn btn-sm btn-primary" :disabled="!!upgradeSaving" @click="saveUpgradeSettings()">Save</button>
                 <span class="rn-muted" x-show="!upgradeConfigured">Nothing is searched until this is saved.</span>
+                <span class="up-dirty" x-show="upgradeDirty()">Unsaved changes. Next run and Search now use the saved settings until you save.</span>
               </div>
             </div>
 
@@ -123,7 +124,7 @@
                   <button type="button" class="btn btn-sm" :disabled="!!upgradePlanLoading || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
                           @click="loadUpgradePlan()" x-text="upgradePlan ? 'Refresh' : 'Show next run'"></button>
                   <button type="button" class="btn btn-sm btn-primary" x-show="upgradePlan && !upgradePlan.skipped && upgradePlan.searching > 0"
-                          :disabled="!!(upgradeRun && upgradeRun.running) || !!upgradePlanLoading || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
+                          :disabled="!!(upgradeRun && upgradeRun.running) || !!upgradePlanLoading || upgradeDirty() || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
                           @click="upgradeOpenConfirm()">Search now</button>
                 </div>
               </div>
@@ -132,7 +133,11 @@
                 <span x-show="upgradeState && upgradeState.searching" x-text="upgradeState && upgradeState.searching ? 'The last run stopped while ' + upgradeState.searching.title + ' was still being searched; the next run finishes it first.' : ''"></span>
                 <span x-show="upgradeState && upgradeState.pending && upgradeState.pending.length" x-text="upgradeState && upgradeState.pending ? upgradeState.pending.length + ' earlier ' + (upgradeState.pending.length === 1 ? 'grab is' : 'grabs are') + ' followed until they import; the next run reports them.' : ''"></span>
               </div>
-              <div class="rn-muted" x-show="upgradePlanLoading">Reading the instance…</div>
+              <div class="up-dirty" x-show="upgradeDirty()">You have unsaved changes: save them to see the next run with them and search.</div>
+              <div class="up-loading" x-show="upgradePlanLoading">
+                <span class="up-spinner" aria-hidden="true"></span>
+                <span x-text="upgradeSet && upgradeSet.order === 'score-lowest' ? 'Reading the library and the score of every file. This takes a few seconds.' : 'Reading the library…'"></span>
+              </div>
               <div class="rn-error" x-show="upgradePlanError" x-text="upgradePlanError"></div>
 
               <template x-if="upgradePlan && !upgradePlanLoading">
@@ -220,10 +225,17 @@
                     </template>
                   </div>
 
-                  <details class="up-leftout" x-show="upgradeRun.searched.length" :open="upgradeRun.searched.length <= 10">
-                    <summary x-text="upgradeRun.searched.length + ' searched'"></summary>
-                    <ul><template x-for="(n, ni) in upgradeRun.searched" :key="ni"><li x-text="n"></li></template></ul>
-                  </details>
+                  <div class="up-list-block" x-show="(upgradeRun.results || []).length">
+                    <div class="up-label">Searched</div>
+                    <template x-for="(res, ri) in (upgradeRun.results || [])" :key="'r' + ri">
+                      <div class="up-result" :class="'up-result-' + res.outcome">
+                        <div class="up-grab-title" x-text="res.title"></div>
+                        <div class="up-grab-row" x-show="res.files"><span class="up-old">Has</span><span x-text="(res.quality || '?') + ' · score ' + upgradeScore(res.score) + (res.release ? ' · ' + res.release : '') + (res.files > 1 ? ' (lowest of ' + res.files + ' files)' : '')"></span></div>
+                        <div class="up-grab-row" x-show="!res.files"><span class="up-old">Has</span><span>no file</span></div>
+                        <div class="up-grab-row"><span class="up-old">Result</span><span class="up-result-note" x-text="res.note"></span></div>
+                      </div>
+                    </template>
+                  </div>
                   <div class="up-list-block" x-show="upgradeRun.held.length">
                     <div class="up-label">Held back: a download is in the queue</div>
                     <ul><template x-for="(n, ni) in upgradeRun.held" :key="ni"><li x-text="n"></li></template></ul>
@@ -253,6 +265,26 @@
                   </div>
                 </div>
               </template>
+            </div>
+
+            <!-- Upgrade Search history, from the library log -->
+            <div class="card up-card" x-show="upgradeConfigured">
+              <div class="up-card-head">
+                <div class="up-card-title">History</div>
+                <button type="button" class="btn btn-sm" @click="loadUpgradeHistory(upgradeFor)">Refresh</button>
+              </div>
+              <div class="up-help">What Upgrade Search has searched, grabbed and imported on this instance, newest first.</div>
+              <div class="rn-muted" x-show="!upgradeHistory.length">Nothing yet.</div>
+              <div class="up-history" x-show="upgradeHistory.length">
+                <template x-for="(e, ei) in upgradeHistory" :key="'h' + ei">
+                  <div class="up-history-row">
+                    <span class="up-history-time" x-text="new Date(e.t).toLocaleString()"></span>
+                    <span class="up-history-kind" :class="'up-kind-' + e.k" x-text="upgradeHistoryKind(e)"></span>
+                    <span class="up-history-title" x-text="e.title + (e.note && e.k !== 'search' ? ' ' + e.note : '')"></span>
+                    <span class="up-history-what" x-text="upgradeHistoryWhat(e)"></span>
+                  </div>
+                </template>
+              </div>
             </div>
 
             <!-- Confirm before searching: lists what will be searched. -->
