@@ -144,6 +144,7 @@ func main() {
 		PullUpdateCh:  make(chan string, 1),
 		ApplyUpdateCh: make(chan struct{}, 1),
 		RenameScans:   core.NewRenameScanner(),
+		UpgradeRuns:   core.NewUpgradeRunner(),
 		Library:       core.NewLibraryStore(configDir),
 	}
 

@@ -317,6 +317,9 @@ type UpgradePlanItem struct {
 	// NoUpgrades is set when the item's quality profile does not allow
 	// upgrades: the Arr will only grab something if a file is missing.
 	NoUpgrades bool `json:"noUpgrades,omitempty"`
+	// Wanted are the listed episodes a cutoff or missing search covers
+	// (Sonarr); empty for a whole-series or movie search.
+	Wanted []UpgradeWantedEpisode `json:"-"`
 }
 
 // UpgradePlan is what the next run would do.
@@ -347,6 +350,11 @@ type UpgradePlan struct {
 	// run makes it (a dry run does not).
 	MakesSearchTag bool `json:"makesSearchTag,omitempty"`
 	MakesIgnoreTag bool `json:"makesIgnoreTag,omitempty"`
+	// PoolIDs are the ids of every item that passes the filters, for the
+	// run that ends a turn and takes the search tag off them all.
+	PoolIDs []int `json:"-"`
+	// SearchTagID is the search tag's id; 0 when it does not exist yet.
+	SearchTagID int `json:"-"`
 }
 
 // UpgradeSettingsError is a plan error caused by the saved settings (a tag
@@ -388,6 +396,7 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 	}
 	searchID, hasSearch := tagIDs[s.SearchTag]
 	plan.MakesSearchTag = !hasSearch
+	plan.SearchTagID = searchID
 
 	noUpgrades := map[int]bool{}
 	known := map[int]bool{}
@@ -446,6 +455,10 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 	}
 	sortUpgradePool(pool, s.Order)
 	plan.Pool = len(pool)
+	plan.PoolIDs = make([]int, len(pool))
+	for i, it := range pool {
+		plan.PoolIDs[i] = it.ID
+	}
 
 	var untagged []UpgradeItem
 	for _, it := range pool {
@@ -474,6 +487,7 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 				eps = in.Wanted[it.ID]
 			}
 			pi.Episodes = len(eps)
+			pi.Wanted = eps
 			pi.Searches = upgradeSearchLabels(in.AppType, eps)
 			plan.Searching++
 		}

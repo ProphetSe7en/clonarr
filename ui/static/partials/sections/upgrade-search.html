@@ -119,10 +119,19 @@
             <div class="card up-card" x-show="upgradeConfigured">
               <div class="up-card-head">
                 <div class="up-card-title">Next run</div>
-                <button type="button" class="btn btn-sm" :disabled="!!upgradePlanLoading || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
-                        @click="loadUpgradePlan()" x-text="upgradePlan ? 'Refresh' : 'Show next run'"></button>
+                <div class="up-head-actions">
+                  <button type="button" class="btn btn-sm" :disabled="!!upgradePlanLoading || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
+                          @click="loadUpgradePlan()" x-text="upgradePlan ? 'Refresh' : 'Show next run'"></button>
+                  <button type="button" class="btn btn-sm btn-primary" x-show="upgradePlan && !upgradePlan.skipped && upgradePlan.searching > 0"
+                          :disabled="!!(upgradeRun && upgradeRun.running) || !!upgradePlanLoading || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
+                          @click="upgradeOpenConfirm()">Search now</button>
+                </div>
               </div>
-              <div class="up-help">Only reads: nothing is searched or tagged.</div>
+              <div class="up-help">The list only reads. Search now searches this batch through the instance and tags each one searched.</div>
+              <div class="up-state" x-show="upgradeState && (upgradeState.searching || (upgradeState.pending && upgradeState.pending.length))">
+                <span x-show="upgradeState && upgradeState.searching" x-text="upgradeState && upgradeState.searching ? 'The last run stopped while ' + upgradeState.searching.title + ' was still being searched; the next run finishes it first.' : ''"></span>
+                <span x-show="upgradeState && upgradeState.pending && upgradeState.pending.length" x-text="upgradeState && upgradeState.pending ? upgradeState.pending.length + ' earlier ' + (upgradeState.pending.length === 1 ? 'grab is' : 'grabs are') + ' followed until they import; the next run reports them.' : ''"></span>
+              </div>
               <div class="rn-muted" x-show="upgradePlanLoading">Reading the instance…</div>
               <div class="rn-error" x-show="upgradePlanError" x-text="upgradePlanError"></div>
 
@@ -164,6 +173,106 @@
                   </details>
                 </div>
               </template>
+            </div>
+
+            <!-- The current or last run -->
+            <div class="card up-card" x-show="upgradeRun">
+              <template x-if="upgradeRun">
+                <div>
+                  <div class="up-card-head">
+                    <div class="up-card-title" x-text="upgradeRun.running ? 'Searching…' : 'Last run'"></div>
+                    <button type="button" class="btn btn-sm" x-show="upgradeRun.running" @click="stopUpgradeRun()">Stop</button>
+                  </div>
+                  <template x-if="upgradeRun.running">
+                    <div>
+                      <div class="up-progress-row">
+                        <div class="rn-progress">
+                          <div class="rn-progress-bar" :style="{ width: (upgradeRun.total ? Math.floor(upgradeRun.done / upgradeRun.total * 100) : 0) + '%' }"></div>
+                          <span class="rn-progress-text" x-text="upgradeRun.done + ' of ' + upgradeRun.total + (upgradeRun.current ? ' · ' + upgradeRun.current : '') + (upgradeRun.step ? ' · ' + upgradeRun.step : '')"></span>
+                        </div>
+                      </div>
+                      <div class="up-help">Each search is waited for, then a pause of <span x-text="upgradeSet.delaySeconds"></span> s. Stop leaves a search the instance is doing to finish; the next run tags it.</div>
+                    </div>
+                  </template>
+                  <template x-if="!upgradeRun.running">
+                    <div class="up-summary">
+                      <span x-text="new Date(upgradeRun.finished || upgradeRun.started).toLocaleString() + ': ' + upgradeRunSummary(upgradeRun)"></span>
+                      <span x-show="upgradeRun.finishedLast" x-text="'Finished the last run\'s search of ' + upgradeRun.finishedLast + '.'"></span>
+                      <span x-show="upgradeRun.stoppedAt" x-text="'Stopped at ' + upgradeRun.stoppedAt + ': still being searched. It is tagged once it has finished, and the rest is searched next run.'"></span>
+                      <span x-show="upgradeRun.capped" x-text="'Grab limit reached: ' + upgradeRun.capped + ' of the batch left for the next run.'"></span>
+                      <span x-show="upgradeRun.startedOver">Everything had been searched: this run started a new turn.</span>
+                      <span x-show="upgradeRun.turnDone">That was the last of this turn: the search tag is off them all and the next run starts over.</span>
+                      <span x-show="!upgradeRun.turnDone && !upgradeRun.skipped && upgradeRun.pool" x-text="upgradeRun.remaining.toLocaleString() + ' of ' + upgradeRun.pool.toLocaleString() + ' left in this turn.'"></span>
+                      <template x-for="(n, ni) in (upgradeRun.notes || [])" :key="ni"><span class="rn-muted" x-text="n"></span></template>
+                    </div>
+                  </template>
+
+                  <div class="up-grabs" x-show="upgradeRun.grabs.length">
+                    <div class="up-label">Grabbed</div>
+                    <template x-for="(g, gi) in upgradeRun.grabs" :key="'g' + gi">
+                      <div class="up-grab">
+                        <div class="up-grab-title" x-text="upgradeGrabLine(g)"></div>
+                        <div class="up-grab-row"><span class="up-old">Old</span><span x-text="(g.oldQuality || '?') + ' · score ' + upgradeScore(g.oldScore) + (g.oldRelease ? ' · ' + g.oldRelease : '')"></span></div>
+                        <div class="up-grab-row" x-show="g.oldCfs && g.oldCfs.length"><span class="up-old"></span><span class="rn-muted" x-text="(g.oldCfs || []).join(', ')"></span></div>
+                        <div class="up-grab-row"><span class="up-new">New</span><span x-text="(g.newQuality || '?') + ' · score ' + upgradeScore(g.newScore) + ' · ' + g.release"></span></div>
+                        <div class="up-grab-row" x-show="g.newCfs && g.newCfs.length"><span class="up-new"></span><span class="rn-muted" x-text="(g.newCfs || []).join(', ')"></span></div>
+                      </div>
+                    </template>
+                  </div>
+
+                  <details class="up-leftout" x-show="upgradeRun.searched.length" :open="upgradeRun.searched.length <= 10">
+                    <summary x-text="upgradeRun.searched.length + ' searched'"></summary>
+                    <ul><template x-for="(n, ni) in upgradeRun.searched" :key="ni"><li x-text="n"></li></template></ul>
+                  </details>
+                  <div class="up-list-block" x-show="upgradeRun.held.length">
+                    <div class="up-label">Held back: a download is in the queue</div>
+                    <ul><template x-for="(n, ni) in upgradeRun.held" :key="ni"><li x-text="n"></li></template></ul>
+                  </div>
+                  <div class="up-list-block rn-error" x-show="upgradeRun.failed.length">
+                    <div class="up-label">Failed</div>
+                    <ul><template x-for="(n, ni) in upgradeRun.failed" :key="ni"><li x-text="n"></li></template></ul>
+                  </div>
+
+                  <div class="up-list-block" x-show="upgradeRun.imported.length">
+                    <div class="up-label">Imported since the last run</div>
+                    <ul><template x-for="(g, gi) in upgradeRun.imported" :key="'i' + gi">
+                      <li x-text="upgradeGrabLine(g) + ': score ' + upgradeScore(g.oldScore) + ' → ' + upgradeScore(g.importedScore) + ' (' + g.release + ')'"></li>
+                    </template></ul>
+                  </div>
+                  <div class="up-list-block" x-show="upgradeRun.notImported.length">
+                    <div class="up-label">Did not import</div>
+                    <ul><template x-for="(g, gi) in upgradeRun.notImported" :key="'n' + gi">
+                      <li x-text="upgradeGrabLine(g) + ': ' + g.release + ' (' + g.why + ')'"></li>
+                    </template></ul>
+                  </div>
+                  <div class="up-list-block" x-show="upgradeRun.stuck.length">
+                    <div class="up-label">Stuck in the queue</div>
+                    <ul><template x-for="(g, gi) in upgradeRun.stuck" :key="'s' + gi">
+                      <li x-text="upgradeGrabLine(g) + ': ' + g.release + ': ' + g.why"></li>
+                    </template></ul>
+                  </div>
+                </div>
+              </template>
+            </div>
+
+            <!-- Confirm before searching: lists what will be searched. -->
+            <div class="modal-overlay" x-show="upgradeConfirm" x-cloak @keydown.escape.window="upgradeConfirm = false">
+              <div class="modal up-confirm" role="dialog" aria-modal="true" aria-labelledby="up-confirm-title" x-trap.noscroll.inert="upgradeConfirm">
+                <h2 id="up-confirm-title" class="modal-title">Search now?</h2>
+                <div x-show="upgradePlan">
+                  <p class="up-help" x-text="'Searches ' + (upgradePlan ? upgradePlan.searching : 0) + ' ' + upgradeNoun(true) + ' on ' + ((instances || []).find(i => i.id === upgradeFor) || {}).name + ', one at a time, and tags each one searched with ' + (upgradeSet ? upgradeSet.searchTag : '') + '. Whatever the instance finds better than what you have, it downloads.'"></p>
+                  <ul class="up-confirm-list">
+                    <template x-for="b in (upgradePlan ? upgradePlan.batch.filter(x => !x.held) : [])" :key="b.id">
+                      <li><span x-text="upgradeItemName(b)"></span> <span class="rn-muted" x-text="b.searches.join(', ')"></span></li>
+                    </template>
+                  </ul>
+                  <p class="up-help" x-show="upgradeSet && upgradeSet.maxGrabs > 0" x-text="'Stops after ' + upgradeSet.maxGrabs + ' of the searches have grabbed something.'"></p>
+                </div>
+                <div class="modal-actions">
+                  <button type="button" class="btn btn-sm" @click="upgradeConfirm = false">Cancel</button>
+                  <button type="button" class="btn btn-sm btn-primary" :disabled="!!upgradeStarting" @click="startUpgradeRun()">Search</button>
+                </div>
+              </div>
             </div>
           </div>
         </template>

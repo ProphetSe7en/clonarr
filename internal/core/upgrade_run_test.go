@@ -1,0 +1,612 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"clonarr/internal/arr"
+)
+
+// fakeUpgradeArr is an in-memory Radarr or Sonarr for runs: it keeps tags,
+// answers searches with commands whose outcome the test sets, and adds
+// history records a search "grabs".
+type fakeUpgradeArr struct {
+	mu       sync.Mutex
+	appType  string
+	movies   []arr.ArrMovie
+	series   []arr.ArrSeries
+	tags     []arr.ArrTag
+	nextTag  int
+	profiles []arr.ArrQualityProfile
+	queue    []arr.ArrQueueRecord
+	busy     []arr.ArrCommand
+	wanted   []arr.ArrWantedRecord
+	episodes map[int][]arr.ArrEpisode
+
+	// outcome per item id: "completed" (default), "failed", "running".
+	outcome map[int]string
+	// grab per item id: the release a search of it grabs.
+	grab    map[int]string
+	history []arr.ArrHistoryRecord
+
+	cmds     map[int]*arr.ArrCommand
+	cmdItem  map[int]int
+	nextCmd  int
+	searched []arr.SearchCommand
+	edits    []string
+	getErr   error
+}
+
+func newFakeUpgradeArr(appType string, titles ...string) *fakeUpgradeArr {
+	f := &fakeUpgradeArr{appType: appType, nextTag: 100, nextCmd: 1, outcome: map[int]string{}, grab: map[int]string{},
+		cmds: map[int]*arr.ArrCommand{}, cmdItem: map[int]int{}, episodes: map[int][]arr.ArrEpisode{},
+		profiles: []arr.ArrQualityProfile{{ID: 1, UpgradeAllowed: true}}}
+	for i, t := range titles {
+		id := i + 1
+		if appType == "radarr" {
+			f.movies = append(f.movies, arr.ArrMovie{ID: id, Title: t, Monitored: true, HasFile: true, QualityProfileID: 1, Tags: []int{}})
+		} else {
+			f.series = append(f.series, arr.ArrSeries{ID: id, Title: t, Monitored: true, QualityProfileID: 1, Tags: []int{},
+				Statistics: &arr.ArrSeriesStats{EpisodeFileCount: 1}})
+		}
+	}
+	return f
+}
+
+func (f *fakeUpgradeArr) ListMovies() ([]arr.ArrMovie, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]arr.ArrMovie, len(f.movies))
+	for i, m := range f.movies {
+		m.Tags = append([]int{}, m.Tags...)
+		out[i] = m
+	}
+	return out, nil
+}
+func (f *fakeUpgradeArr) ListSeries() ([]arr.ArrSeries, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]arr.ArrSeries, len(f.series))
+	for i, s := range f.series {
+		s.Tags = append([]int{}, s.Tags...)
+		out[i] = s
+	}
+	return out, nil
+}
+func (f *fakeUpgradeArr) ListTags() ([]arr.ArrTag, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]arr.ArrTag{}, f.tags...), nil
+}
+func (f *fakeUpgradeArr) ListProfiles() ([]arr.ArrQualityProfile, error) { return f.profiles, nil }
+func (f *fakeUpgradeArr) ListWanted(list string, mon bool) ([]arr.ArrWantedRecord, error) {
+	if !mon {
+		return nil, nil
+	}
+	return f.wanted, nil
+}
+func (f *fakeUpgradeArr) ListQueue() ([]arr.ArrQueueRecord, error) { return f.queue, nil }
+func (f *fakeUpgradeArr) ListCommands() ([]arr.ArrCommand, error)  { return f.busy, nil }
+func (f *fakeUpgradeArr) ListMovieFiles(ids []int) ([]arr.ArrMovieFile, error) {
+	var out []arr.ArrMovieFile
+	for _, id := range ids {
+		out = append(out, arr.ArrMovieFile{ID: id * 10, MovieID: id, RelativePath: fmt.Sprintf("Old.%d.mkv", id),
+			SceneName: fmt.Sprintf("Old.Release.%d-GRP", id), CustomFormatScore: -8200,
+			Quality:       &arr.ArrFileQuality{Quality: arr.ArrQualityRef{Name: "WEBDL-1080p"}},
+			CustomFormats: []arr.ArrCFRef{{Name: "WiTH AD"}}})
+	}
+	return out, nil
+}
+func (f *fakeUpgradeArr) ListEpisodeFiles(id int) ([]arr.ArrEpisodeFile, error) {
+	return []arr.ArrEpisodeFile{{ID: id * 10, SeriesID: id, RelativePath: "Season 01/Old.S01E01.mkv", CustomFormatScore: -8200,
+		Quality: &arr.ArrFileQuality{Quality: arr.ArrQualityRef{Name: "WEBDL-1080p"}}}}, nil
+}
+func (f *fakeUpgradeArr) ListEpisodes(id int) ([]arr.ArrEpisode, error) {
+	if eps, ok := f.episodes[id]; ok {
+		return eps, nil
+	}
+	return []arr.ArrEpisode{{ID: id * 100, SeriesID: id, SeasonNumber: 1, EpisodeNumber: 1, EpisodeFileID: id * 10}}, nil
+}
+func (f *fakeUpgradeArr) CreateTag(label string) (*arr.ArrTag, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextTag++
+	t := arr.ArrTag{ID: f.nextTag, Label: label}
+	f.tags = append(f.tags, t)
+	return &t, nil
+}
+func (f *fakeUpgradeArr) EditTag(appType string, ids []int, tagID int, add bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.edits = append(f.edits, fmt.Sprintf("%v %v %d", add, ids, tagID))
+	set := map[int]bool{}
+	for _, id := range ids {
+		set[id] = true
+	}
+	edit := func(tags []int) []int {
+		out := []int{}
+		for _, t := range tags {
+			if t != tagID {
+				out = append(out, t)
+			}
+		}
+		if add {
+			out = append(out, tagID)
+		}
+		return out
+	}
+	for i := range f.movies {
+		if set[f.movies[i].ID] {
+			f.movies[i].Tags = edit(f.movies[i].Tags)
+		}
+	}
+	for i := range f.series {
+		if set[f.series[i].ID] {
+			f.series[i].Tags = edit(f.series[i].Tags)
+		}
+	}
+	return nil
+}
+func (f *fakeUpgradeArr) StartSearch(cmd arr.SearchCommand) (*arr.ArrCommand, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.searched = append(f.searched, cmd)
+	id := 0
+	switch v := cmd["movieIds"].(type) {
+	case []int:
+		id = v[0]
+	}
+	if v, ok := cmd["seriesId"].(int); ok {
+		id = v
+	}
+	if v, ok := cmd["episodeIds"].([]int); ok && id == 0 {
+		id = v[0] / 100
+	}
+	c := &arr.ArrCommand{ID: f.nextCmd, Name: cmd["name"].(string), Status: "started", Queued: time.Now().UTC()}
+	f.cmds[c.ID] = c
+	f.cmdItem[c.ID] = id
+	f.nextCmd++
+	switch f.outcome[id] {
+	case "failed":
+		c.Status = "failed"
+	case "running":
+	default:
+		c.Status = "completed"
+	}
+	if rel, ok := f.grab[id]; ok {
+		h := arr.ArrHistoryRecord{ID: len(f.history) + 1, EventType: arr.HistoryGrabbed, Date: time.Now().UTC(), SourceTitle: rel,
+			DownloadID: "DL" + rel, CustomFormatScore: 1500, Quality: &arr.ArrFileQuality{Quality: arr.ArrQualityRef{Name: "WEBDL-1080p"}},
+			CustomFormats: []arr.ArrCFRef{{Name: "WEB Tier 01"}}}
+		if f.appType == "radarr" {
+			h.MovieID = id
+		} else {
+			h.SeriesID = id
+			h.EpisodeID = id * 100
+		}
+		f.history = append(f.history, h)
+	}
+	cp := *c
+	return &cp, nil
+}
+func (f *fakeUpgradeArr) GetCommand(id int) (*arr.ArrCommand, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
+	c, ok := f.cmds[id]
+	if !ok {
+		return nil, arr.ErrNotFound
+	}
+	cp := *c
+	return &cp, nil
+}
+func (f *fakeUpgradeArr) ListHistorySince(since time.Time, ev string) ([]arr.ArrHistoryRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []arr.ArrHistoryRecord
+	for _, h := range f.history {
+		if h.EventType == ev && !h.Date.Before(since) {
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeUpgradeArr) finish(itemID int, status string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, c := range f.cmds {
+		if f.cmdItem[id] == itemID {
+			c.Status = status
+		}
+	}
+}
+
+func (f *fakeUpgradeArr) tagged(label string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := 0
+	for _, t := range f.tags {
+		if t.Label == label {
+			id = t.ID
+		}
+	}
+	var out []string
+	has := func(tags []int) bool {
+		for _, t := range tags {
+			if t == id {
+				return true
+			}
+		}
+		return false
+	}
+	for _, m := range f.movies {
+		if has(m.Tags) {
+			out = append(out, m.Title)
+		}
+	}
+	for _, s := range f.series {
+		if has(s.Tags) {
+			out = append(out, s.Title)
+		}
+	}
+	return out
+}
+
+type upgradeHarness struct {
+	t      *testing.T
+	ur     *UpgradeRunner
+	store  *LibraryStore
+	events []LibraryEvent
+	mu     sync.Mutex
+}
+
+func newUpgradeHarness(t *testing.T) *upgradeHarness {
+	ur := NewUpgradeRunner()
+	ur.Timing = UpgradeTiming{Poll: time.Millisecond, SearchWait: 30 * time.Millisecond, GiveUp: time.Hour, Follow: 7 * 24 * time.Hour, NoPause: true}
+	return &upgradeHarness{t: t, ur: ur, store: NewLibraryStore(t.TempDir())}
+}
+
+// run does one run to the end and returns it.
+func (h *upgradeHarness) run(f *fakeUpgradeArr, s UpgradeSettings) *UpgradeRun {
+	h.t.Helper()
+	done := make(chan struct{})
+	_, err := h.ur.StartRun(context.Background(), "inst", f.appType, f, s.Normalize(), UpgradeRunDeps{
+		Store: h.store,
+		Record: func(ev []LibraryEvent) {
+			h.mu.Lock()
+			h.events = append(h.events, ev...)
+			h.mu.Unlock()
+		},
+		Done: func() { close(done) },
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		h.t.Fatal("run did not finish")
+	}
+	return h.ur.GetRun("inst")
+}
+
+// Each run searches the next ones and tags them; the run that searches the
+// last one takes the tag off them all; the next starts from the top.
+func TestUpgradeRunRotation(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo", "Charlie")
+	s := UpgradeSettings{Count: 2}
+
+	r1 := h.run(f, s)
+	if strings.Join(r1.Searched, ",") != "Alpha,Bravo" || r1.Remaining != 1 || r1.TurnDone || r1.Stopped != "" {
+		t.Fatalf("run 1: %+v", r1)
+	}
+	if got := strings.Join(f.tagged(UpgradeDefaultSearchTag), ","); got != "Alpha,Bravo" {
+		t.Errorf("tagged after run 1: %s", got)
+	}
+	r2 := h.run(f, s)
+	if strings.Join(r2.Searched, ",") != "Charlie" || !r2.TurnDone || r2.Remaining != 0 {
+		t.Fatalf("run 2: %+v", r2)
+	}
+	if got := f.tagged(UpgradeDefaultSearchTag); len(got) != 0 {
+		t.Errorf("the turn's end should take the tag off all, still: %v", got)
+	}
+	r3 := h.run(f, s)
+	if strings.Join(r3.Searched, ",") != "Alpha,Bravo" {
+		t.Errorf("run 3 should start over: %+v", r3.Searched)
+	}
+	// The tag was made once.
+	n := 0
+	for _, tg := range f.tags {
+		if tg.Label == UpgradeDefaultSearchTag {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("search tag made %d times", n)
+	}
+}
+
+// A grab is reported old against new, kept, and the next run reports its
+// import and logs it as an upgrade.
+func TestUpgradeRunGrabAndImport(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha")
+	f.grab[1] = "Alpha.2020.1080p.WEB-DL-GOOD"
+	r := h.run(f, UpgradeSettings{Count: 1})
+	if len(r.Grabs) != 1 {
+		t.Fatalf("grabs: %+v", r.Grabs)
+	}
+	g := r.Grabs[0]
+	if g.OldRelease != "Old.Release.1-GRP" || g.OldScore == nil || *g.OldScore != -8200 || g.NewScore != 1500 ||
+		g.Release != "Alpha.2020.1080p.WEB-DL-GOOD" || strings.Join(g.OldCFs, ",") != "WiTH AD" {
+		t.Errorf("grab report: %+v", g)
+	}
+	st, _ := h.store.UpgradeStateFor("inst")
+	if len(st.Pending) != 1 {
+		t.Fatalf("grab should be followed: %+v", st)
+	}
+	f.mu.Lock()
+	delete(f.grab, 1)          // the next run's search (a new turn) finds nothing
+	for i := range f.history { // runs are far apart in practice
+		f.history[i].Date = f.history[i].Date.Add(-time.Hour)
+	}
+	f.history = append(f.history, arr.ArrHistoryRecord{EventType: arr.HistoryImported, Date: time.Now().UTC(), MovieID: 1,
+		DownloadID: g.Download, CustomFormatScore: 1500, Quality: &arr.ArrFileQuality{Quality: arr.ArrQualityRef{Name: "WEBDL-1080p"}}})
+	f.mu.Unlock()
+	r2 := h.run(f, UpgradeSettings{Count: 1})
+	if len(r2.Imported) != 1 || r2.Imported[0].ImportedScore == nil || *r2.Imported[0].ImportedScore != 1500 {
+		t.Fatalf("import not followed: %+v", r2.Imported)
+	}
+	st, _ = h.store.UpgradeStateFor("inst")
+	if len(st.Pending) != 0 {
+		t.Errorf("an imported grab is no longer followed: %+v", st.Pending)
+	}
+	var kinds []string
+	for _, e := range h.events {
+		kinds = append(kinds, e.Kind)
+	}
+	if got := strings.Join(kinds, ","); !strings.Contains(got, "search,grab") || !strings.Contains(got, "upgrade") {
+		t.Errorf("library log: %s", got)
+	}
+}
+
+// A grab whose download failed, or that never imports, is let go.
+func TestUpgradeRunFollowFailedAndTooOld(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	old := time.Now().Add(-8 * 24 * time.Hour).UTC()
+	_ = h.store.SetUpgradeState("inst", UpgradeState{Pending: []UpgradeGrab{
+		{ItemID: 1, Title: "Alpha", Release: "A", Download: "DLA", Grabbed: time.Now().Add(-time.Hour).UTC()},
+		{ItemID: 2, Title: "Bravo", Release: "B", Download: "DLB", Grabbed: old},
+	}})
+	f.history = append(f.history, arr.ArrHistoryRecord{EventType: arr.HistoryDownloadFailed, Date: time.Now().UTC(),
+		DownloadID: "DLA", Data: map[string]string{"message": "tracker said no"}})
+	r := h.run(f, UpgradeSettings{Count: 1})
+	if len(r.NotImported) != 2 {
+		t.Fatalf("want both let go: %+v", r.NotImported)
+	}
+	whys := r.NotImported[0].Why + "|" + r.NotImported[1].Why
+	if !strings.Contains(whys, "tracker said no") || !strings.Contains(whys, "not imported after 7 days") {
+		t.Errorf("reasons: %s", whys)
+	}
+}
+
+// A search that fails three runs in a row is tagged anyway, so the turn can
+// end; until then it stays untagged.
+func TestUpgradeRunGivesUpAfterThreeFails(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha")
+	f.outcome[1] = "failed"
+	for i := 1; i <= 2; i++ {
+		r := h.run(f, UpgradeSettings{Count: 1})
+		if len(f.tagged(UpgradeDefaultSearchTag)) != 0 || len(r.Failed) != 1 || !strings.Contains(r.Failed[0], fmt.Sprintf("%d of 3", i)) {
+			t.Fatalf("run %d: %+v", i, r.Failed)
+		}
+	}
+	r := h.run(f, UpgradeSettings{Count: 1})
+	if !strings.Contains(r.Failed[0], "tagged anyway") {
+		t.Fatalf("run 3: %+v", r.Failed)
+	}
+	// Tagged and, as the only one, the turn ends at once.
+	if !r.TurnDone {
+		t.Errorf("the give-up tag should let the turn end: %+v", r)
+	}
+	st, _ := h.store.UpgradeStateFor("inst")
+	if len(st.Fails) != 0 {
+		t.Errorf("fail count should be cleared: %v", st.Fails)
+	}
+}
+
+// A search still going after the wait stops the run; the next run is
+// skipped while it goes on, then tags it once it has finished.
+func TestUpgradeRunUnfinishedSearch(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	f.outcome[1] = "running"
+	r1 := h.run(f, UpgradeSettings{Count: 2})
+	if r1.StoppedAt != "Alpha" || len(r1.Searched) != 0 || len(f.searched) != 1 {
+		t.Fatalf("run 1 should stop at Alpha: %+v", r1)
+	}
+	r2 := h.run(f, UpgradeSettings{Count: 2})
+	if !strings.Contains(r2.Skipped, "still going") || len(f.searched) != 1 {
+		t.Fatalf("run 2 should be skipped: %+v", r2)
+	}
+	f.finish(1, "completed")
+	r3 := h.run(f, UpgradeSettings{Count: 2})
+	if r3.FinishedLast != "Alpha" || strings.Join(r3.Searched, ",") != "Alpha,Bravo" {
+		t.Fatalf("run 3: %+v", r3)
+	}
+	if !r3.TurnDone {
+		t.Errorf("both searched: the turn should end: %+v", r3)
+	}
+}
+
+// Max grabs stops the run once that many searches grabbed something.
+func TestUpgradeRunMaxGrabs(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo", "Charlie")
+	f.grab[1] = "A.GOOD"
+	r := h.run(f, UpgradeSettings{Count: 3, MaxGrabs: 1})
+	if strings.Join(r.Searched, ",") != "Alpha" || r.Capped != 2 || r.Remaining != 2 {
+		t.Fatalf("want a stop after Alpha's grab: %+v", r)
+	}
+}
+
+// Three searches already queued: the run does nothing.
+func TestUpgradeRunSkipsWhenBusy(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha")
+	for i := 0; i < 3; i++ {
+		f.busy = append(f.busy, arr.ArrCommand{Name: "MoviesSearch", Status: "queued"})
+	}
+	r := h.run(f, UpgradeSettings{Count: 1})
+	if r.Skipped == "" || len(f.searched) != 0 {
+		t.Fatalf("want skipped: %+v", r)
+	}
+	if r.Cancelled {
+		t.Error("a skipped run is not cancelled")
+	}
+}
+
+// A held item is listed and not searched; the next one takes its place.
+func TestUpgradeRunHeld(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	now := time.Now().UTC()
+	f.queue = []arr.ArrQueueRecord{{MovieID: 1, Added: &now, TrackedDownloadState: "downloading"}}
+	r := h.run(f, UpgradeSettings{Count: 1})
+	if strings.Join(r.Searched, ",") != "Bravo" || len(r.Held) != 1 || !strings.HasPrefix(r.Held[0], "Alpha: downloading") {
+		t.Fatalf("held: %+v", r)
+	}
+}
+
+// Sonarr cutoff: a season search for a season with several listed episodes,
+// one episode search for the rest.
+func TestUpgradeRunSonarrCommands(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("sonarr", "Show")
+	f.wanted = []arr.ArrWantedRecord{{ID: 101, SeriesID: 1, SeasonNumber: 1}, {ID: 102, SeriesID: 1, SeasonNumber: 1},
+		{ID: 201, SeriesID: 1, SeasonNumber: 2}}
+	r := h.run(f, UpgradeSettings{Count: 1, Mode: UpgradeModeCutoff})
+	if len(r.Searched) != 1 || len(f.searched) != 2 {
+		t.Fatalf("searches: %+v / %v", r, f.searched)
+	}
+	if f.searched[0]["name"] != "SeasonSearch" || f.searched[0]["seasonNumber"] != 1 ||
+		f.searched[1]["name"] != "EpisodeSearch" || fmt.Sprint(f.searched[1]["episodeIds"]) != "[201]" {
+		t.Errorf("commands: %v", f.searched)
+	}
+}
+
+// A Sonarr season pack is one grab, against the files of its episodes.
+func TestUpgradeRunSonarrSeasonPackIsOneGrab(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("sonarr", "Show")
+	f.episodes[1] = []arr.ArrEpisode{
+		{ID: 100, SeriesID: 1, SeasonNumber: 1, EpisodeNumber: 1, EpisodeFileID: 10},
+		{ID: 101, SeriesID: 1, SeasonNumber: 1, EpisodeNumber: 2, EpisodeFileID: 10},
+	}
+	f.grab[1] = "Show.S01.1080p-GOOD"
+	// The fake adds one record (episode 100); add the second episode's.
+	f.history = append(f.history, arr.ArrHistoryRecord{EventType: arr.HistoryGrabbed, Date: time.Now().Add(time.Second).UTC(),
+		SeriesID: 1, EpisodeID: 101, SourceTitle: "Show.S01.1080p-GOOD", DownloadID: "DLShow.S01.1080p-GOOD"})
+	r := h.run(f, UpgradeSettings{Count: 1})
+	if len(r.Grabs) != 1 || r.Grabs[0].Episodes != "S01E01-E02" || len(r.Grabs[0].OldFiles) != 1 {
+		t.Fatalf("season pack: %+v", r.Grabs)
+	}
+}
+
+// Stopping during a search's wait leaves the search for the next run to
+// finish, rather than tagging an item whose search may not be done.
+func TestUpgradeRunStopDuringWait(t *testing.T) {
+	h := newUpgradeHarness(t)
+	h.ur.Timing.SearchWait = time.Minute
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	f.outcome[1] = "running"
+	done := make(chan struct{})
+	_, err := h.ur.StartRun(context.Background(), "inst", "radarr", f, UpgradeSettings{Count: 2}.Normalize(),
+		UpgradeRunDeps{Store: h.store, Done: func() { close(done) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 200 && len(f.searchedCopy()) == 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := h.ur.StartRun(context.Background(), "inst", "radarr", f, UpgradeSettings{Count: 2}.Normalize(),
+		UpgradeRunDeps{Store: h.store}); err != ErrUpgradeBusy {
+		t.Errorf("a second run should be refused: %v", err)
+	}
+	h.ur.StopRun("inst")
+	<-done
+	r := h.ur.GetRun("inst")
+	if !r.Cancelled || r.StoppedAt != "Alpha" {
+		t.Fatalf("stopped run: %+v", r)
+	}
+	st, _ := h.store.UpgradeStateFor("inst")
+	if st.Searching == nil || st.Searching.ID != 1 {
+		t.Errorf("the search should be left for the next run: %+v", st)
+	}
+	if len(f.tagged(UpgradeDefaultSearchTag)) != 0 {
+		t.Error("nothing should be tagged")
+	}
+}
+
+func (f *fakeUpgradeArr) searchedCopy() []arr.SearchCommand {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]arr.SearchCommand{}, f.searched...)
+}
+
+func TestEpisodesText(t *testing.T) {
+	got := episodesText([]UpgradeEpisodeRef{{Season: 2, Episode: 5}, {Season: 1, Episode: 2}, {Season: 1, Episode: 1}, {Season: 1, Episode: 3}})
+	if got != "S01E01-E03, S02E05" {
+		t.Errorf("got %s", got)
+	}
+}
+
+// An error once a search has been sent leaves that search for the next run
+// to finish and stops the run, so no second search runs beside it.
+func TestUpgradeRunErrorAfterSendLeavesItUnfinished(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	f.getErr = fmt.Errorf("HTTP 500")
+	r := h.run(f, UpgradeSettings{Count: 2})
+	if r.StoppedAt != "Alpha" || len(f.searchedCopy()) != 1 || len(r.Failed) != 1 {
+		t.Fatalf("want a stop at Alpha with one search sent: %+v", r)
+	}
+	st, _ := h.store.UpgradeStateFor("inst")
+	if st.Searching == nil || st.Searching.ID != 1 {
+		t.Fatalf("Alpha's search should be left for the next run: %+v", st)
+	}
+	f.mu.Lock()
+	f.getErr = nil
+	f.mu.Unlock()
+	r2 := h.run(f, UpgradeSettings{Count: 2})
+	if r2.FinishedLast != "Alpha" || strings.Join(r2.Searched, ",") != "Alpha,Bravo" {
+		t.Fatalf("run 2: %+v", r2)
+	}
+}
+
+// Once the instance is gone nothing more is saved.
+func TestUpgradeRunSavesNothingOnceTheInstanceIsGone(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha")
+	f.outcome[1] = "failed"
+	done := make(chan struct{})
+	_, err := h.ur.StartRun(context.Background(), "inst", "radarr", f, UpgradeSettings{Count: 1}.Normalize(),
+		UpgradeRunDeps{Store: h.store, Alive: func() bool { return false }, Done: func() { close(done) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	st, _ := h.store.UpgradeStateFor("inst")
+	if len(st.Fails) != 0 {
+		t.Errorf("nothing should be saved: %+v", st)
+	}
+}

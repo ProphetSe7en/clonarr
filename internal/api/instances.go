@@ -208,6 +208,9 @@ func (s *Server) handleDeleteInstance(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Core.RenameScans != nil {
 		s.Core.RenameScans.Forget(id)
+		if s.Core.UpgradeRuns != nil {
+			s.Core.UpgradeRuns.Forget(id)
+		}
 		if s.Core.Library != nil {
 			if err := s.Core.Library.RemoveInstance(id); err != nil {
 				log.Printf("library: could not remove the data of a deleted instance: %v", err)

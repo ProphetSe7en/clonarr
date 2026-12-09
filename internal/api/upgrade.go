@@ -4,6 +4,7 @@ package api
 // search). Read only towards the Arr: nothing here searches or tags.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -138,4 +139,149 @@ func (s *Server) handleUpgradePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, plan)
+}
+
+// --- Runs: these search through the Arr and tag what was searched ---
+
+func (s *Server) handleUpgradeRunStart(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.Core.Config.GetInstance(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "Instance not found")
+		return
+	}
+	set, configured, err := s.Core.Library.UpgradeSettingsFor(inst.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not read the settings")
+		return
+	}
+	if !configured {
+		writeError(w, http.StatusConflict, "Set how many to search each run first")
+		return
+	}
+	if err := set.Validate(); err != nil {
+		writeError(w, http.StatusConflict, "The saved settings are not valid: "+err.Error())
+		return
+	}
+	// A run going already: refuse before touching its library folder.
+	if run := s.Core.UpgradeRuns.GetRun(inst.ID); run != nil && run.Running {
+		writeError(w, http.StatusConflict, core.ErrUpgradeBusy.Error())
+		return
+	}
+	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+	// Searching changes the library: only on an instance that answers now.
+	if _, err := client.TestConnection(); err != nil {
+		writeError(w, http.StatusBadGateway, "The instance does not answer: "+err.Error())
+		return
+	}
+	lib := s.Core.Library
+	if _, err := lib.CheckIdentity(inst.ID, core.LibraryIdentity{AppType: inst.Type, URL: inst.URL}); err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not open the library log: "+err.Error())
+		return
+	}
+	id := inst.ID
+	record := func(events []core.LibraryEvent) {
+		if _, ok := s.Core.Config.GetInstance(id); !ok {
+			return
+		}
+		if _, err := lib.AppendEvents(id, events, time.Time{}); err != nil {
+			log.Printf("upgrade: could not write %d event(s) to the library log: %v", len(events), err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if ch := s.Core.ShutdownCh; ch != nil {
+		go func() {
+			select {
+			case <-ch:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	name := inst.Name
+	run, err := s.Core.UpgradeRuns.StartRun(ctx, inst.ID, inst.Type, client, set, core.UpgradeRunDeps{
+		Store:  lib,
+		Record: record,
+		Alive: func() bool {
+			_, ok := s.Core.Config.GetInstance(id)
+			return ok
+		},
+		Done: func() {
+			cancel()
+			if run := s.Core.UpgradeRuns.GetRun(id); run != nil {
+				log.Printf("upgrade: run %s on %s ended: %d searched, %d grabbed, %d failed%s",
+					run.ID, name, len(run.Searched), len(run.Grabs), len(run.Failed), upgradeEndNote(run))
+			}
+		},
+	})
+	if err != nil {
+		cancel()
+		if errors.Is(err, core.ErrUpgradeBusy) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// The instance may have been deleted while the run was starting.
+	if _, ok := s.Core.Config.GetInstance(inst.ID); !ok {
+		s.Core.UpgradeRuns.Forget(inst.ID)
+		writeError(w, http.StatusNotFound, "Instance not found")
+		return
+	}
+	log.Printf("upgrade: run %s started on %s (%d per run)", run.ID, inst.Name, set.Count)
+	writeJSON(w, run)
+}
+
+func upgradeEndNote(run *core.UpgradeRun) string {
+	switch {
+	case run.Stopped != "":
+		return "; stopped: " + run.Stopped
+	case run.Skipped != "":
+		return "; skipped: " + run.Skipped
+	case run.Cancelled:
+		return "; stopped by the user"
+	}
+	return ""
+}
+
+func (s *Server) handleUpgradeRunGet(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := s.Core.Config.GetInstance(id); !ok {
+		writeError(w, http.StatusNotFound, "Instance not found")
+		return
+	}
+	run := s.Core.UpgradeRuns.GetRun(id)
+	if run == nil {
+		writeJSON(w, map[string]any{"instanceId": id, "running": false, "never": true})
+		return
+	}
+	writeJSON(w, run)
+}
+
+func (s *Server) handleUpgradeRunStop(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := s.Core.Config.GetInstance(id); !ok {
+		writeError(w, http.StatusNotFound, "Instance not found")
+		return
+	}
+	writeJSON(w, map[string]bool{"stopping": s.Core.UpgradeRuns.StopRun(id)})
+}
+
+// handleUpgradeState returns what is left from earlier runs: a search still
+// going, grabs being followed. Read only.
+func (s *Server) handleUpgradeState(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := s.Core.Config.GetInstance(id); !ok {
+		writeError(w, http.StatusNotFound, "Instance not found")
+		return
+	}
+	st, err := s.Core.Library.UpgradeStateFor(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not read the upgrade search state")
+		return
+	}
+	if st.Pending == nil {
+		st.Pending = []core.UpgradeGrab{}
+	}
+	writeJSON(w, st)
 }

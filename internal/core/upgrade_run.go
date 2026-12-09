@@ -1,0 +1,1241 @@
+package core
+
+// upgrade_run.go: an Upgrade Search run. Searches the next batch through the
+// Arr, tags each item once its search has finished, reports what each search
+// grabbed (old file against new) and follows earlier grabs until they
+// import. A port of run() in riyu963's arr_upgrade_search.py: the same order
+// of steps, guards and limits.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"clonarr/internal/arr"
+)
+
+// UpgradeWriter is the part of the Arr client a run uses.
+type UpgradeWriter interface {
+	UpgradeReader
+	CreateTag(label string) (*arr.ArrTag, error)
+	EditTag(appType string, ids []int, tagID int, add bool) error
+	StartSearch(cmd arr.SearchCommand) (*arr.ArrCommand, error)
+	GetCommand(id int) (*arr.ArrCommand, error)
+	ListHistorySince(since time.Time, eventType string) ([]arr.ArrHistoryRecord, error)
+	ListEpisodes(seriesID int) ([]arr.ArrEpisode, error)
+}
+
+// UpgradeTiming sets how a run waits. The defaults are the script's; tests
+// shorten them.
+type UpgradeTiming struct {
+	Poll       time.Duration // between checks on a search
+	SearchWait time.Duration // a search still going after this stops the run
+	GiveUp     time.Duration // a search left going is waited for this long by later runs
+	Follow     time.Duration // a grab is followed this long for its import
+	// NoPause skips the pause between searches (tests).
+	NoPause bool
+}
+
+var defaultUpgradeTiming = UpgradeTiming{
+	Poll: 2 * time.Second, SearchWait: 10 * time.Minute, GiveUp: 6 * time.Hour, Follow: 7 * 24 * time.Hour,
+}
+
+// UpgradeGiveUpFails is how many runs in a row an item's search can fail
+// before it is tagged anyway, so one item cannot keep a turn from ending.
+const UpgradeGiveUpFails = 3
+
+// --- State kept between runs ---
+
+// UpgradeFile is a file as it was before a search, to say what a grab
+// replaces.
+type UpgradeFile struct {
+	ID      int      `json:"id"`
+	Name    string   `json:"name"`
+	Release string   `json:"release,omitempty"` // scene name, when the Arr has it
+	Quality string   `json:"quality,omitempty"`
+	Score   int      `json:"score"`
+	CFs     []string `json:"cfs,omitempty"`
+}
+
+// UpgradeEpisodeRef ties a Sonarr episode to its file.
+type UpgradeEpisodeRef struct {
+	ID      int `json:"id"`
+	Season  int `json:"s"`
+	Episode int `json:"e"`
+	FileID  int `json:"f,omitempty"`
+}
+
+// UpgradeSnapshot is what an item had before its search.
+type UpgradeSnapshot struct {
+	Files    []UpgradeFile       `json:"files"`
+	Episodes []UpgradeEpisodeRef `json:"episodes,omitempty"`
+}
+
+// UpgradeUnfinished is a search a run stopped at while it was still going;
+// the next run finishes it.
+type UpgradeUnfinished struct {
+	ID       int             `json:"id"`
+	Title    string          `json:"title"`
+	Commands []int           `json:"commands"`
+	Since    time.Time       `json:"since"`
+	Before   UpgradeSnapshot `json:"before"`
+	Seen     []string        `json:"seen,omitempty"`
+	Started  time.Time       `json:"started"`
+}
+
+// Grab statuses.
+const (
+	UpgradeGrabbed     = "grabbed"
+	UpgradeImported    = "imported"
+	UpgradeNotImported = "not-imported"
+)
+
+// UpgradeGrab is one release a search grabbed, against what it replaces.
+type UpgradeGrab struct {
+	ItemID     int       `json:"itemId"`
+	Title      string    `json:"title"`
+	Episodes   string    `json:"episodes,omitempty"` // "S01E01-E03", Sonarr
+	Release    string    `json:"release"`
+	OldRelease string    `json:"oldRelease,omitempty"`
+	OldFiles   []string  `json:"oldFiles,omitempty"`
+	OldQuality string    `json:"oldQuality,omitempty"`
+	OldScore   *int      `json:"oldScore,omitempty"`
+	OldCFs     []string  `json:"oldCfs,omitempty"`
+	NewQuality string    `json:"newQuality,omitempty"`
+	NewScore   int       `json:"newScore"`
+	NewCFs     []string  `json:"newCfs,omitempty"`
+	Download   string    `json:"download,omitempty"`
+	Grabbed    time.Time `json:"grabbed"`
+	// Follow-up.
+	Status          string `json:"status"`
+	Why             string `json:"why,omitempty"`
+	ImportedQuality string `json:"importedQuality,omitempty"`
+	ImportedScore   *int   `json:"importedScore,omitempty"`
+}
+
+// UpgradeState is what a run leaves for the next one.
+type UpgradeState struct {
+	Searching *UpgradeUnfinished `json:"searching,omitempty"`
+	// Fails counts, per item id, the runs in a row its search failed.
+	Fails   map[int]int   `json:"fails,omitempty"`
+	Pending []UpgradeGrab `json:"pending,omitempty"`
+}
+
+const upgradeStateFile = "upgrade-state.json"
+
+// UpgradeStateFor returns an instance's run state.
+func (s *LibraryStore) UpgradeStateFor(instanceID string) (UpgradeState, error) {
+	dir, err := s.instanceDir(instanceID)
+	if err != nil {
+		return UpgradeState{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var st UpgradeState
+	if err := libraryReadJSON(filepath.Join(dir, upgradeStateFile), &st); err != nil {
+		return UpgradeState{}, err
+	}
+	if st.Fails == nil {
+		st.Fails = map[int]int{}
+	}
+	return st, nil
+}
+
+// SetUpgradeState saves an instance's run state.
+func (s *LibraryStore) SetUpgradeState(instanceID string, st UpgradeState) error {
+	dir, err := s.instanceDir(instanceID)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return libraryWriteJSON(filepath.Join(dir, upgradeStateFile), st)
+}
+
+// --- The run ---
+
+// UpgradeRun is one run's progress and outcome.
+type UpgradeRun struct {
+	ID         string     `json:"id"`
+	InstanceID string     `json:"instanceId"`
+	AppType    string     `json:"appType"`
+	Running    bool       `json:"running"`
+	Started    time.Time  `json:"started"`
+	Finished   *time.Time `json:"finished,omitempty"`
+	// Total is how many items the run means to search; Done how many it has.
+	Total   int    `json:"total"`
+	Done    int    `json:"done"`
+	Current string `json:"current,omitempty"`
+	Step    string `json:"step,omitempty"`
+	// Skipped is why the whole run did nothing.
+	Skipped string `json:"skipped,omitempty"`
+	// Searched are the items searched (names), Grabs what they grabbed.
+	Searched []string      `json:"searched"`
+	Grabs    []UpgradeGrab `json:"grabs"`
+	Failed   []string      `json:"failed"`
+	Held     []string      `json:"held"`
+	// Follow-up of earlier runs' grabs.
+	Imported    []UpgradeGrab `json:"imported"`
+	NotImported []UpgradeGrab `json:"notImported"`
+	Stuck       []UpgradeGrab `json:"stuck"`
+	// FinishedLast names the last run's unfinished search, finished now.
+	FinishedLast string `json:"finishedLast,omitempty"`
+	// StoppedAt names a search still going after the wait: the run stops
+	// there and the next run finishes it.
+	StoppedAt string `json:"stoppedAt,omitempty"`
+	// Capped is how many of the batch were left because max grabs was hit.
+	Capped int `json:"capped,omitempty"`
+	// StartedOver: every item had been searched; the run started a new turn
+	// (or ended one: TurnDone).
+	StartedOver bool `json:"startedOver,omitempty"`
+	TurnDone    bool `json:"turnDone,omitempty"`
+	// Pool and Remaining: turn progress after the run.
+	Pool      int      `json:"pool"`
+	Remaining int      `json:"remaining"`
+	Notes     []string `json:"notes,omitempty"`
+	// Stopped is set when the run stopped on an error; Cancelled when the
+	// user stopped it.
+	Stopped   string `json:"stopped,omitempty"`
+	Cancelled bool   `json:"cancelled,omitempty"`
+}
+
+func (r *UpgradeRun) copy() *UpgradeRun {
+	cp := *r
+	cp.Searched = append([]string{}, r.Searched...)
+	cp.Grabs = append([]UpgradeGrab{}, r.Grabs...)
+	cp.Failed = append([]string{}, r.Failed...)
+	cp.Held = append([]string{}, r.Held...)
+	cp.Imported = append([]UpgradeGrab{}, r.Imported...)
+	cp.NotImported = append([]UpgradeGrab{}, r.NotImported...)
+	cp.Stuck = append([]UpgradeGrab{}, r.Stuck...)
+	cp.Notes = append([]string{}, r.Notes...)
+	return &cp
+}
+
+// ErrUpgradeBusy is returned when a run is already going for the instance.
+var ErrUpgradeBusy = errors.New("an upgrade search is already running for this instance")
+
+// UpgradeRunner holds the latest run per instance.
+type UpgradeRunner struct {
+	mu     sync.Mutex
+	runs   map[string]*upgradeRunState
+	Timing UpgradeTiming
+	now    func() time.Time
+}
+
+type upgradeRunState struct {
+	run    *UpgradeRun
+	cancel context.CancelFunc
+}
+
+// NewUpgradeRunner makes a runner with the script's timings.
+func NewUpgradeRunner() *UpgradeRunner {
+	return &UpgradeRunner{runs: map[string]*upgradeRunState{}, Timing: defaultUpgradeTiming, now: time.Now}
+}
+
+// GetRun returns a copy of the instance's latest run, or nil.
+func (ur *UpgradeRunner) GetRun(instanceID string) *UpgradeRun {
+	ur.mu.Lock()
+	defer ur.mu.Unlock()
+	if st := ur.runs[instanceID]; st != nil {
+		return st.run.copy()
+	}
+	return nil
+}
+
+// StopRun asks a running run to stop. A search the Arr is doing goes on;
+// the next run finishes it. Returns false when none runs.
+func (ur *UpgradeRunner) StopRun(instanceID string) bool {
+	ur.mu.Lock()
+	defer ur.mu.Unlock()
+	if st := ur.runs[instanceID]; st != nil && st.run.Running {
+		st.cancel()
+		return true
+	}
+	return false
+}
+
+// Forget drops an instance's run (instance deleted).
+func (ur *UpgradeRunner) Forget(instanceID string) {
+	ur.mu.Lock()
+	defer ur.mu.Unlock()
+	if st := ur.runs[instanceID]; st != nil {
+		st.cancel()
+	}
+	delete(ur.runs, instanceID)
+}
+
+func (ur *UpgradeRunner) update(fn func()) {
+	ur.mu.Lock()
+	defer ur.mu.Unlock()
+	fn()
+}
+
+// UpgradeRunDeps is what a run needs besides the Arr client.
+type UpgradeRunDeps struct {
+	Store *LibraryStore
+	// Record, if set, receives library log events (searches, grabs, imports).
+	Record func([]LibraryEvent)
+	// Done, if set, is called when the run ends.
+	Done func()
+	// Alive, if set, reports whether the instance still exists; once it
+	// does not, nothing more is saved (its folder has been removed).
+	Alive func() bool
+}
+
+// StartRun begins a run in the background. shutdown stops it when clonarr
+// shuts down. s must be normalized and valid.
+func (ur *UpgradeRunner) StartRun(shutdown context.Context, instanceID, appType string, w UpgradeWriter, s UpgradeSettings, deps UpgradeRunDeps) (*UpgradeRun, error) {
+	if appType != "radarr" && appType != "sonarr" {
+		return nil, fmt.Errorf("unknown app type %q", appType)
+	}
+	if deps.Store == nil {
+		return nil, errors.New("no library store")
+	}
+	ur.mu.Lock()
+	if st := ur.runs[instanceID]; st != nil && st.run.Running {
+		ur.mu.Unlock()
+		return nil, ErrUpgradeBusy
+	}
+	stopCtx, cancel := context.WithCancel(shutdown)
+	run := &UpgradeRun{
+		ID: fmt.Sprintf("upgrade-%d", time.Now().UnixNano()), InstanceID: instanceID, AppType: appType,
+		Running: true, Started: ur.now().UTC(),
+		Searched: []string{}, Grabs: []UpgradeGrab{}, Failed: []string{}, Held: []string{},
+		Imported: []UpgradeGrab{}, NotImported: []UpgradeGrab{}, Stuck: []UpgradeGrab{},
+	}
+	ur.runs[instanceID] = &upgradeRunState{run: run, cancel: cancel}
+	cp := run.copy()
+	timing := ur.Timing
+	ur.mu.Unlock()
+
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				ur.update(func() { run.Stopped = fmt.Sprintf("the run stopped unexpectedly: %v", p) })
+			}
+			now := ur.now().UTC()
+			ur.update(func() {
+				run.Running = false
+				run.Finished = &now
+				run.Current, run.Step = "", ""
+				if stopCtx.Err() != nil && shutdown.Err() == nil && run.Stopped == "" && run.Skipped == "" {
+					run.Cancelled = true
+				}
+			})
+			cancel()
+			if deps.Done != nil {
+				deps.Done()
+			}
+		}()
+		r := &upgradeRunner{ur: ur, run: run, appType: appType, w: w, s: s, t: timing, ctx: stopCtx,
+			store: deps.Store, record: deps.Record, alive: deps.Alive, instanceID: instanceID, now: ur.now}
+		if err := r.do(); err != nil {
+			ur.update(func() { run.Stopped = err.Error() })
+		}
+	}()
+	return cp, nil
+}
+
+// upgradeRunner does one run.
+type upgradeRunner struct {
+	ur         *UpgradeRunner
+	run        *UpgradeRun
+	appType    string
+	w          UpgradeWriter
+	s          UpgradeSettings
+	t          UpgradeTiming
+	ctx        context.Context
+	store      *LibraryStore
+	record     func([]LibraryEvent)
+	alive      func() bool
+	instanceID string
+	now        func() time.Time
+	state      UpgradeState
+	tagID      int
+}
+
+func (r *upgradeRunner) say(step string) { r.ur.update(func() { r.run.Step = step }) }
+
+func (r *upgradeRunner) save() error {
+	if r.alive != nil && !r.alive() {
+		return nil
+	}
+	if err := r.store.SetUpgradeState(r.instanceID, r.state); err != nil {
+		return fmt.Errorf("could not save the upgrade search state: %w", err)
+	}
+	return nil
+}
+
+func (r *upgradeRunner) log(events ...LibraryEvent) {
+	if r.record == nil || len(events) == 0 {
+		return
+	}
+	for i := range events {
+		events[i].Source = LibrarySourceClonarr
+		events[i].RunID = r.run.ID
+		if events[i].Time.IsZero() {
+			events[i].Time = r.now().UTC()
+		}
+	}
+	r.record(events)
+}
+
+func (r *upgradeRunner) do() error {
+	st, err := r.store.UpgradeStateFor(r.instanceID)
+	if err != nil {
+		return err
+	}
+	r.state = st
+
+	// 1. What became of earlier runs' grabs.
+	r.say("Checking earlier grabs")
+	if err := r.follow(); err != nil {
+		r.ur.update(func() {
+			r.run.Notes = append(r.run.Notes, "Could not check whether earlier grabs imported: "+err.Error())
+		})
+	}
+
+	// 2. A search the last run stopped at, still going then.
+	if r.state.Searching != nil {
+		skip, err := r.finishLast()
+		if err != nil {
+			return err
+		}
+		if skip {
+			return nil
+		}
+	}
+
+	if r.ctx.Err() != nil {
+		return nil
+	}
+
+	// 3. The Arr busy with other searches: next time.
+	r.say("Reading the instance")
+	cmds, err := r.w.ListCommands()
+	if err != nil {
+		return err
+	}
+	busy := 0
+	for _, c := range cmds {
+		if upgradeSearchCommands[c.Name] && (c.Status == "queued" || c.Status == "started") {
+			busy++
+		}
+	}
+	if busy >= UpgradeMaxBusy {
+		r.ur.update(func() {
+			r.run.Skipped = fmt.Sprintf("the Arr already has %d searches queued or running; the next run searches", busy)
+		})
+		return nil
+	}
+
+	// 4. The batch.
+	plan, err := BuildUpgradePlan(r.w, r.appType, r.s, r.now().UTC())
+	if err != nil {
+		return err
+	}
+	if r.ctx.Err() != nil {
+		return nil
+	}
+	if plan.MakesIgnoreTag {
+		if _, err := r.w.CreateTag(r.s.IgnoreTag); err != nil {
+			return fmt.Errorf("could not make the ignore tag %q: %w", r.s.IgnoreTag, err)
+		}
+		r.ur.update(func() {
+			r.run.Notes = append(r.run.Notes, "Made the ignore tag "+r.s.IgnoreTag+" (nothing has it yet).")
+		})
+	}
+	r.tagID = plan.SearchTagID
+	if plan.MakesSearchTag {
+		tag, err := r.w.CreateTag(r.s.SearchTag)
+		if err != nil {
+			return fmt.Errorf("could not make the search tag %q: %w", r.s.SearchTag, err)
+		}
+		r.tagID = tag.ID
+		r.ur.update(func() { r.run.Notes = append(r.run.Notes, "Made the search tag "+r.s.SearchTag+".") })
+	}
+	untagged := plan.Untagged
+	if plan.StartsOver {
+		r.say("Starting a new turn")
+		if err := r.w.EditTag(r.appType, plan.PoolIDs, r.tagID, false); err != nil {
+			return fmt.Errorf("could not take the %s tag off to start a new turn: %w", r.s.SearchTag, err)
+		}
+		untagged = plan.Pool
+		r.ur.update(func() { r.run.StartedOver = true })
+	}
+	r.ur.update(func() { r.run.Total, r.run.Pool = plan.Searching, plan.Pool })
+
+	tagged, problems, started := 0, 0, 0
+	stopped := false
+	for _, b := range plan.Batch {
+		name := upgradeName(b.Title, b.Year)
+		if b.Held != "" {
+			r.ur.update(func() { r.run.Held = append(r.run.Held, name+": "+b.Held) })
+			continue
+		}
+		if r.s.MaxGrabs > 0 && r.grabbedItems() >= r.s.MaxGrabs {
+			left := plan.Searching - started
+			r.ur.update(func() { r.run.Capped = left })
+			break
+		}
+		if r.ctx.Err() != nil {
+			break
+		}
+		if started > 0 && !r.t.NoPause && !r.sleep(time.Duration(r.s.DelaySeconds)*time.Second) {
+			break
+		}
+		started++
+		r.ur.update(func() { r.run.Current = name })
+		outcome, err := r.searchItem(b, name)
+		if errors.Is(err, errUpgradeStopping) {
+			break
+		}
+		if err != nil {
+			problems++
+			r.ur.update(func() { r.run.Done++ })
+			r.ur.update(func() { r.run.Failed = append(r.run.Failed, name+": "+err.Error()) })
+			searched := 0
+			r.ur.update(func() { searched = len(r.run.Searched) })
+			if problems >= 3 && searched == 0 {
+				return errors.New("the Arr is not answering: stopped after 3 failed searches")
+			}
+			continue
+		}
+		switch outcome {
+		case "tagged":
+			tagged++
+		case "stopped":
+			stopped = true
+		}
+		r.ur.update(func() { r.run.Done++ })
+		if stopped {
+			break
+		}
+	}
+
+	// 5. The run that searches the last untagged item ends the turn.
+	remaining := untagged - tagged
+	if remaining < 0 {
+		remaining = 0
+	}
+	r.ur.update(func() { r.run.Remaining = remaining })
+	if plan.Pool > 0 && remaining == 0 && !stopped && r.ctx.Err() == nil {
+		r.say("Ending the turn")
+		if err := r.w.EditTag(r.appType, plan.PoolIDs, r.tagID, false); err != nil {
+			r.ur.update(func() {
+				r.run.Notes = append(r.run.Notes, "Could not take the "+r.s.SearchTag+" tag off them all ("+err.Error()+"); the next run does.")
+			})
+		} else {
+			r.ur.update(func() { r.run.TurnDone = true })
+		}
+	}
+	return nil
+}
+
+// grabbedItems is how many searches this run grabbed something (max grabs
+// counts searches, as the script's --max-add does).
+func (r *upgradeRunner) grabbedItems() int {
+	n := 0
+	seen := map[int]bool{}
+	r.ur.update(func() {
+		for _, g := range r.run.Grabs {
+			if !seen[g.ItemID] {
+				seen[g.ItemID] = true
+				n++
+			}
+		}
+	})
+	return n
+}
+
+func (r *upgradeRunner) sleep(d time.Duration) bool {
+	if d <= 0 {
+		return r.ctx.Err() == nil
+	}
+	select {
+	case <-r.ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+// searchItem searches one item: "tagged" when its search finished and it
+// got the tag, "failed" when the Arr said the search failed, "stopped" when
+// it is still going (the run stops there).
+func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, error) {
+	r.say("Reading the files")
+	before, err := r.snapshot(b.ID)
+	if err != nil {
+		return "", err
+	}
+	// Stopped while the files were read: nothing has been sent yet.
+	if r.ctx.Err() != nil {
+		return "", errUpgradeStopping
+	}
+	r.say("Searching")
+	// Grabs are read from when the search was sent: the Arr's own queued
+	// time when it gives one (its history uses its clock), else ours from
+	// before sending, less 2 s for rounding, as the script does.
+	sent := r.now().UTC()
+	var ids []int
+	var queued []time.Time
+	for _, cmd := range upgradeCommands(r.appType, b.ID, b.Wanted) {
+		c, err := r.w.StartSearch(cmd)
+		if err != nil {
+			if len(ids) == 0 {
+				return "", err
+			}
+			// Part of it was sent: leave that for the next run to finish.
+			return r.leaveUnfinished(b.ID, name, ids, upgradeSince(sent, queued), before, nil, err)
+		}
+		ids = append(ids, c.ID)
+		if !c.Queued.IsZero() {
+			queued = append(queued, c.Queued)
+		}
+	}
+	since := upgradeSince(sent, queued)
+	r.log(LibraryEvent{Kind: LibraryEventSearch, Item: b.ID, Title: name})
+
+	// From here the search has been sent: an error leaves it for the next
+	// run to finish, rather than going on to the next search while this
+	// one may still be running in the Arr.
+	status, err := r.wait(ids, r.t.SearchWait)
+	if err != nil {
+		return r.leaveUnfinished(b.ID, name, ids, since, before, nil, err)
+	}
+	grabs, err := r.grabs(b.ID, name, since, before, nil)
+	if err != nil {
+		return r.leaveUnfinished(b.ID, name, ids, since, before, nil, err)
+	}
+	r.took(grabs)
+	switch status {
+	case "completed":
+		if err := r.w.EditTag(r.appType, []int{b.ID}, r.tagID, true); err != nil {
+			seen := make([]string, len(grabs))
+			for i, g := range grabs {
+				seen[i] = g.Release
+			}
+			return r.leaveUnfinished(b.ID, name, ids, since, before, seen, err)
+		}
+		delete(r.state.Fails, b.ID)
+		r.ur.update(func() { r.run.Searched = append(r.run.Searched, name) })
+		return "tagged", r.save()
+	case "timeout", "cancelled-wait":
+		seen := make([]string, len(grabs))
+		for i, g := range grabs {
+			seen[i] = g.Release
+		}
+		r.state.Searching = &UpgradeUnfinished{ID: b.ID, Title: name, Commands: ids, Since: since,
+			Before: before, Seen: seen, Started: r.now().UTC()}
+		r.ur.update(func() { r.run.StoppedAt = name })
+		return "stopped", r.save()
+	default:
+		why, tagged, err := r.failed(b.ID, name, status)
+		if err != nil {
+			return "", err
+		}
+		r.ur.update(func() { r.run.Failed = append(r.run.Failed, why) })
+		if tagged {
+			return "tagged", nil
+		}
+		return "failed", nil
+	}
+}
+
+// errUpgradeStopping: the run was stopped before the next search was sent.
+var errUpgradeStopping = errors.New("stopping")
+
+// upgradeSince is the time grabs are read from: the earliest queued time the
+// Arr gave, else the local time from before sending; less 2 s.
+func upgradeSince(sent time.Time, queued []time.Time) time.Time {
+	since := sent
+	if len(queued) > 0 {
+		since = queued[0]
+		for _, q := range queued[1:] {
+			if q.Before(since) {
+				since = q
+			}
+		}
+	}
+	return since.Truncate(time.Second).Add(-2 * time.Second)
+}
+
+// leaveUnfinished stores a sent search that could not be seen through (an
+// error reading or tagging) for the next run to finish, and stops the run.
+func (r *upgradeRunner) leaveUnfinished(id int, name string, ids []int, since time.Time, before UpgradeSnapshot, seen []string, cause error) (string, error) {
+	r.state.Searching = &UpgradeUnfinished{ID: id, Title: name, Commands: ids, Since: since,
+		Before: before, Seen: seen, Started: r.now().UTC()}
+	r.ur.update(func() {
+		r.run.StoppedAt = name
+		r.run.Failed = append(r.run.Failed, name+": "+cause.Error()+" (the next run finishes this search)")
+	})
+	return "stopped", r.save()
+}
+
+// failed counts a search the Arr says failed; after UpgradeGiveUpFails runs
+// in a row the item is tagged anyway, so the turn can end.
+func (r *upgradeRunner) failed(id int, name, status string) (string, bool, error) {
+	r.state.Fails[id]++
+	why := fmt.Sprintf("%s: the search ended %s", name, status)
+	tagged := false
+	if r.state.Fails[id] >= UpgradeGiveUpFails {
+		if err := r.w.EditTag(r.appType, []int{id}, r.tagID, true); err != nil {
+			why += fmt.Sprintf(" (could not tag it after %d failed runs: %v)", UpgradeGiveUpFails, err)
+		} else {
+			delete(r.state.Fails, id)
+			tagged = true
+			why += fmt.Sprintf(" (%d runs in a row: tagged anyway so the turn can end; searched again next turn)", UpgradeGiveUpFails)
+		}
+	} else {
+		why += fmt.Sprintf(" (%d of %d runs in a row)", r.state.Fails[id], UpgradeGiveUpFails)
+	}
+	return why, tagged, r.save()
+}
+
+// wait waits for the commands, up to limit: "completed" when all have,
+// else how one ended ("failed", ...), "timeout" while one is still going,
+// or "cancelled-wait" when the user stopped the run during the wait (the
+// search goes on in the Arr). A command the Arr no longer has counts as
+// completed.
+func (r *upgradeRunner) wait(ids []int, limit time.Duration) (string, error) {
+	start := time.Now()
+	ended := map[int]string{}
+	for {
+		for _, id := range ids {
+			if _, ok := ended[id]; ok {
+				continue
+			}
+			c, err := r.w.GetCommand(id)
+			if err != nil {
+				if errors.Is(err, arr.ErrNotFound) || strings.Contains(err.Error(), "HTTP 404") {
+					ended[id] = "completed"
+					continue
+				}
+				return "", err
+			}
+			if c.Finished() {
+				ended[id] = c.Status
+			}
+		}
+		if len(ended) == len(ids) {
+			for _, id := range ids {
+				if ended[id] != "completed" {
+					return ended[id], nil
+				}
+			}
+			return "completed", nil
+		}
+		if limit <= 0 || time.Since(start) >= limit {
+			return "timeout", nil
+		}
+		select {
+		case <-r.ctx.Done():
+			return "cancelled-wait", nil
+		case <-time.After(r.t.Poll):
+		}
+	}
+}
+
+// finishLast handles the search the last run stopped at. Returns true when
+// the run should be skipped (it is still going).
+func (r *upgradeRunner) finishLast() (bool, error) {
+	u := r.state.Searching
+	r.say("Checking the last run's search")
+	status, err := r.wait(u.Commands, 0)
+	if err != nil {
+		return false, err
+	}
+	if status == "timeout" && r.now().Sub(u.Started) < r.t.GiveUp {
+		r.ur.update(func() {
+			r.run.Skipped = "the last run's search of " + u.Title + " is still going; the next run searches once it has finished"
+		})
+		return true, nil
+	}
+	items, err := r.itemIDs()
+	if err != nil {
+		return false, err
+	}
+	if !items[u.ID] {
+		r.state.Searching = nil
+		r.ur.update(func() { r.run.Notes = append(r.run.Notes, u.Title+" is no longer in the Arr; its search is let go.") })
+		return false, r.save()
+	}
+	grabs, err := r.grabs(u.ID, u.Title, u.Since, u.Before, u.Seen)
+	if err != nil {
+		return false, err
+	}
+	r.took(grabs)
+	if status == "completed" || status == "timeout" {
+		tag, err := r.searchTag()
+		if err != nil {
+			return false, err
+		}
+		if err := r.w.EditTag(r.appType, []int{u.ID}, tag, true); err != nil {
+			return false, err
+		}
+		delete(r.state.Fails, u.ID)
+		r.state.Searching = nil
+		r.ur.update(func() {
+			r.run.FinishedLast = u.Title
+			r.run.Searched = append(r.run.Searched, u.Title)
+		})
+		return false, r.save()
+	}
+	r.state.Searching = nil
+	tag, err := r.searchTag()
+	if err != nil {
+		return false, err
+	}
+	r.tagID = tag
+	why, _, err := r.failed(u.ID, u.Title, status)
+	if err != nil {
+		return false, err
+	}
+	r.ur.update(func() { r.run.Failed = append(r.run.Failed, why) })
+	return false, nil
+}
+
+// searchTag returns the search tag's id, making it when missing.
+func (r *upgradeRunner) searchTag() (int, error) {
+	if r.tagID != 0 {
+		return r.tagID, nil
+	}
+	tags, err := r.w.ListTags()
+	if err != nil {
+		return 0, err
+	}
+	for _, t := range tags {
+		if strings.EqualFold(t.Label, r.s.SearchTag) {
+			r.tagID = t.ID
+			return t.ID, nil
+		}
+	}
+	t, err := r.w.CreateTag(r.s.SearchTag)
+	if err != nil {
+		return 0, err
+	}
+	r.tagID = t.ID
+	return t.ID, nil
+}
+
+func (r *upgradeRunner) itemIDs() (map[int]bool, error) {
+	out := map[int]bool{}
+	if r.appType == "radarr" {
+		ms, err := r.w.ListMovies()
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range ms {
+			out[m.ID] = true
+		}
+		return out, nil
+	}
+	ss, err := r.w.ListSeries()
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range ss {
+		out[s.ID] = true
+	}
+	return out, nil
+}
+
+// snapshot reads what an item has before its search.
+func (r *upgradeRunner) snapshot(id int) (UpgradeSnapshot, error) {
+	var snap UpgradeSnapshot
+	if r.appType == "radarr" {
+		files, err := r.w.ListMovieFiles([]int{id})
+		if err != nil {
+			return snap, err
+		}
+		for _, f := range files {
+			snap.Files = append(snap.Files, UpgradeFile{ID: f.ID, Name: path.Base(f.RelativePath), Release: f.SceneName,
+				Quality: qualityName(f.Quality), Score: f.CustomFormatScore, CFs: cfNames(f.CustomFormats)})
+		}
+		return snap, nil
+	}
+	files, err := r.w.ListEpisodeFiles(id)
+	if err != nil {
+		return snap, err
+	}
+	for _, f := range files {
+		snap.Files = append(snap.Files, UpgradeFile{ID: f.ID, Name: path.Base(f.RelativePath), Release: f.SceneName,
+			Quality: qualityName(f.Quality), Score: f.CustomFormatScore, CFs: cfNames(f.CustomFormats)})
+	}
+	eps, err := r.w.ListEpisodes(id)
+	if err != nil {
+		return snap, err
+	}
+	for _, e := range eps {
+		snap.Episodes = append(snap.Episodes, UpgradeEpisodeRef{ID: e.ID, Season: e.SeasonNumber, Episode: e.EpisodeNumber, FileID: e.EpisodeFileID})
+	}
+	return snap, nil
+}
+
+// grabs reads what the Arr grabbed for an item since a time, leaving out
+// releases already reported (seen), each against the files it replaces.
+// A Sonarr season pack is one grab record per episode: grouped by release.
+func (r *upgradeRunner) grabs(id int, name string, since time.Time, before UpgradeSnapshot, seen []string) ([]UpgradeGrab, error) {
+	hist, err := r.w.ListHistorySince(since, arr.HistoryGrabbed)
+	if err != nil {
+		return nil, err
+	}
+	skip := map[string]bool{}
+	for _, s := range seen {
+		skip[s] = true
+	}
+	byRelease := map[string][]arr.ArrHistoryRecord{}
+	var order []string
+	for _, h := range hist {
+		if h.EventType != arr.HistoryGrabbed {
+			continue
+		}
+		mine := h.MovieID == id
+		if r.appType == "sonarr" {
+			mine = h.SeriesID == id
+		}
+		rel := h.SourceTitle
+		if rel == "" {
+			rel = "?"
+		}
+		if !mine || skip[rel] {
+			continue
+		}
+		if _, ok := byRelease[rel]; !ok {
+			order = append(order, rel)
+		}
+		byRelease[rel] = append(byRelease[rel], h)
+	}
+	files := map[int]UpgradeFile{}
+	for _, f := range before.Files {
+		files[f.ID] = f
+	}
+	eps := map[int]UpgradeEpisodeRef{}
+	for _, e := range before.Episodes {
+		eps[e.ID] = e
+	}
+	var out []UpgradeGrab
+	for _, rel := range order {
+		hs := byRelease[rel]
+		g := hs[0]
+		var old []UpgradeFile
+		var mine []UpgradeEpisodeRef
+		if r.appType == "radarr" {
+			old = before.Files
+		} else {
+			seenFile := map[int]bool{}
+			for _, h := range hs {
+				e, ok := eps[h.EpisodeID]
+				if !ok {
+					continue
+				}
+				mine = append(mine, e)
+				if f, ok := files[e.FileID]; ok && e.FileID != 0 && !seenFile[e.FileID] {
+					seenFile[e.FileID] = true
+					old = append(old, f)
+				}
+			}
+		}
+		grab := UpgradeGrab{ItemID: id, Title: name, Release: rel, Episodes: episodesText(mine),
+			NewQuality: qualityName(g.Quality), NewScore: g.CustomFormatScore, NewCFs: cfNames(g.CustomFormats),
+			Download: g.DownloadID, Grabbed: g.Date, Status: UpgradeGrabbed}
+		describeOld(&grab, old)
+		out = append(out, grab)
+	}
+	return out, nil
+}
+
+// describeOld fills what a grab replaces: the lowest-scoring file's quality
+// and score (one file for a movie or an episode), all file names, and the
+// release they came from when there is one.
+func describeOld(g *UpgradeGrab, old []UpgradeFile) {
+	if len(old) == 0 {
+		return
+	}
+	worst := old[0]
+	cfs := map[string]bool{}
+	for _, f := range old {
+		g.OldFiles = append(g.OldFiles, f.Name)
+		if f.Score < worst.Score {
+			worst = f
+		}
+		for _, c := range f.CFs {
+			cfs[c] = true
+		}
+	}
+	sort.Strings(g.OldFiles)
+	score := worst.Score
+	g.OldScore = &score
+	g.OldQuality = worst.Quality
+	g.OldRelease = worst.Release
+	if g.OldRelease == "" {
+		g.OldRelease = worst.Name
+	}
+	for c := range cfs {
+		g.OldCFs = append(g.OldCFs, c)
+	}
+	sort.Strings(g.OldCFs)
+}
+
+// took reports a search's grabs and keeps the ones with a download id to
+// follow on later runs.
+func (r *upgradeRunner) took(grabs []UpgradeGrab) {
+	if len(grabs) == 0 {
+		return
+	}
+	var events []LibraryEvent
+	for _, g := range grabs {
+		if g.Download != "" && !r.following(g.Download) {
+			r.state.Pending = append(r.state.Pending, g)
+		}
+		ns := g.NewScore
+		events = append(events, LibraryEvent{Kind: LibraryEventGrab, Item: g.ItemID, Title: g.Title,
+			From: g.OldRelease, To: g.Release, OldQuality: g.OldQuality, NewQuality: g.NewQuality,
+			OldScore: g.OldScore, NewScore: &ns, Note: g.Episodes, Key: "grab:" + upgradeKeyPart(g.Download, r.run.ID) + ":" + g.Release})
+	}
+	r.ur.update(func() { r.run.Grabs = append(r.run.Grabs, grabs...) })
+	r.log(events...)
+}
+
+// following reports whether a download is already being followed.
+func (r *upgradeRunner) following(download string) bool {
+	for _, p := range r.state.Pending {
+		if p.Download == download {
+			return true
+		}
+	}
+	return false
+}
+
+// follow checks earlier runs' grabs: imported, failed, stuck in the queue,
+// or let go after the follow time.
+func (r *upgradeRunner) follow() error {
+	if len(r.state.Pending) == 0 {
+		return nil
+	}
+	since := r.state.Pending[0].Grabbed
+	for _, p := range r.state.Pending {
+		if p.Grabbed.Before(since) {
+			since = p.Grabbed
+		}
+	}
+	since = since.Add(-time.Minute)
+	found := map[string]map[string]arr.ArrHistoryRecord{}
+	for _, ev := range []string{arr.HistoryImported, arr.HistoryDownloadFailed} {
+		hist, err := r.w.ListHistorySince(since, ev)
+		if err != nil {
+			return err
+		}
+		found[ev] = map[string]arr.ArrHistoryRecord{}
+		for _, h := range hist {
+			if h.EventType == ev && h.DownloadID != "" {
+				if _, ok := found[ev][h.DownloadID]; !ok {
+					found[ev][h.DownloadID] = h
+				}
+			}
+		}
+	}
+	var still, imported, notImported, stuck []UpgradeGrab
+	var events []LibraryEvent
+	now := r.now()
+	for _, p := range r.state.Pending {
+		if h, ok := found[arr.HistoryImported][p.Download]; ok {
+			p.Status = UpgradeImported
+			p.ImportedQuality = qualityName(h.Quality)
+			sc := h.CustomFormatScore
+			p.ImportedScore = &sc
+			imported = append(imported, p)
+			events = append(events, LibraryEvent{Time: h.Date, Kind: LibraryEventUpgrade, Item: p.ItemID, Title: p.Title,
+				From: p.OldRelease, To: p.Release, OldQuality: p.OldQuality, NewQuality: p.ImportedQuality,
+				OldScore: p.OldScore, NewScore: &sc, Note: p.Episodes, Key: "import:" + p.Download})
+			continue
+		}
+		if h, ok := found[arr.HistoryDownloadFailed][p.Download]; ok {
+			p.Status = UpgradeNotImported
+			p.Why = h.Data["message"]
+			if p.Why == "" {
+				p.Why = "the download failed"
+			}
+			if len(p.Why) > 200 {
+				p.Why = p.Why[:200]
+			}
+			notImported = append(notImported, p)
+			continue
+		}
+		if now.Sub(p.Grabbed) > r.t.Follow {
+			p.Status = UpgradeNotImported
+			p.Why = fmt.Sprintf("not imported after %d days", int(r.t.Follow.Hours()/24))
+			notImported = append(notImported, p)
+			continue
+		}
+		still = append(still, p)
+	}
+	// Still followed: stuck in the queue, with the Arr's reasons.
+	if len(still) > 0 {
+		if queue, err := r.w.ListQueue(); err == nil {
+			for _, p := range still {
+				if why := stuckReason(queue, p.Download); why != "" {
+					p.Why = why
+					stuck = append(stuck, p)
+				}
+			}
+		}
+	}
+	r.state.Pending = still
+	r.ur.update(func() {
+		r.run.Imported = append(r.run.Imported, imported...)
+		r.run.NotImported = append(r.run.NotImported, notImported...)
+		r.run.Stuck = append(r.run.Stuck, stuck...)
+	})
+	r.log(events...)
+	return r.save()
+}
+
+// stuckReason returns the Arr's messages for a download stuck in its queue,
+// or "" when it is not stuck.
+func stuckReason(queue []arr.ArrQueueRecord, download string) string {
+	if download == "" {
+		return ""
+	}
+	var reasons []string
+	seen := map[string]bool{}
+	for _, q := range queue {
+		if q.DownloadID != download {
+			continue
+		}
+		bad := q.TrackedDownloadStatus == "warning" || q.TrackedDownloadStatus == "error" ||
+			q.TrackedDownloadState == "importBlocked" || q.TrackedDownloadState == "importFailed" || q.TrackedDownloadState == "failedPending"
+		if !bad {
+			continue
+		}
+		var said []string
+		for _, sm := range q.StatusMessages {
+			for _, m := range sm.Messages {
+				if m != "" {
+					said = append(said, m)
+				}
+			}
+		}
+		if len(said) == 0 {
+			switch {
+			case q.ErrorMessage != "":
+				said = []string{q.ErrorMessage}
+			case q.TrackedDownloadState == "importBlocked":
+				said = []string{"blocked from importing"}
+			case q.TrackedDownloadState == "importFailed":
+				said = []string{"import failed"}
+			case q.TrackedDownloadState == "failedPending":
+				said = []string{"failed, waiting to be removed"}
+			default:
+				said = []string{"stuck in the queue"}
+			}
+		}
+		for _, m := range said {
+			if !seen[m] {
+				seen[m] = true
+				reasons = append(reasons, m)
+			}
+		}
+	}
+	return strings.Join(reasons, "; ")
+}
+
+// upgradeCommands are the searches for one item: a movie search, a whole
+// series search, or for listed Sonarr episodes a season search per season
+// with two or more and one episode search for the rest.
+func upgradeCommands(appType string, id int, eps []UpgradeWantedEpisode) []arr.SearchCommand {
+	if appType == "radarr" {
+		return []arr.SearchCommand{arr.MovieSearch(id)}
+	}
+	if len(eps) == 0 {
+		return []arr.SearchCommand{arr.SeriesSearch(id)}
+	}
+	seasons := map[int][]int{}
+	for _, e := range eps {
+		seasons[e.Season] = append(seasons[e.Season], e.ID)
+	}
+	nums := make([]int, 0, len(seasons))
+	for n := range seasons {
+		nums = append(nums, n)
+	}
+	sort.Ints(nums)
+	var out []arr.SearchCommand
+	var singles []int
+	for _, n := range nums {
+		if len(seasons[n]) > 1 {
+			out = append(out, arr.SeasonSearch(id, n))
+		} else {
+			singles = append(singles, seasons[n][0])
+		}
+	}
+	if len(singles) > 0 {
+		out = append(out, arr.EpisodeSearch(singles))
+	}
+	return out
+}
+
+func upgradeKeyPart(download, runID string) string {
+	if download != "" {
+		return download
+	}
+	return runID
+}
+
+func upgradeName(title string, year int) string {
+	if year > 0 && !strings.HasSuffix(title, fmt.Sprintf("(%d)", year)) {
+		return fmt.Sprintf("%s (%d)", title, year)
+	}
+	return title
+}
+
+func qualityName(q *arr.ArrFileQuality) string {
+	if q == nil {
+		return ""
+	}
+	return q.Quality.Name
+}
+
+func cfNames(cfs []arr.ArrCFRef) []string {
+	out := make([]string, 0, len(cfs))
+	for _, c := range cfs {
+		out = append(out, c.Name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// episodesText is "S01E01", "S01E01-E03" or "S01E01, S02E05" for a grab's
+// episodes.
+func episodesText(eps []UpgradeEpisodeRef) string {
+	if len(eps) == 0 {
+		return ""
+	}
+	sort.Slice(eps, func(i, j int) bool {
+		if eps[i].Season != eps[j].Season {
+			return eps[i].Season < eps[j].Season
+		}
+		return eps[i].Episode < eps[j].Episode
+	})
+	var parts []string
+	for i := 0; i < len(eps); {
+		j := i
+		for j+1 < len(eps) && eps[j+1].Season == eps[i].Season && eps[j+1].Episode == eps[j].Episode+1 {
+			j++
+		}
+		if j > i {
+			parts = append(parts, fmt.Sprintf("S%02dE%02d-E%02d", eps[i].Season, eps[i].Episode, eps[j].Episode))
+		} else {
+			parts = append(parts, fmt.Sprintf("S%02dE%02d", eps[i].Season, eps[i].Episode))
+		}
+		i = j + 1
+	}
+	return strings.Join(parts, ", ")
+}

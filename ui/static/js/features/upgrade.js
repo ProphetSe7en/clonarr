@@ -29,6 +29,11 @@ export default {
     upgradePlanLoading: false,
     upgradePlanError: '',
     _upgradePlanReq: 0,
+    upgradeRun: null,
+    upgradeConfirm: false,
+    upgradeStarting: false,
+    upgradeState: null,
+    _upgradeRunPoll: null,
   },
   methods: {
     // Loads the settings when the tab shows a different instance.
@@ -56,6 +61,10 @@ export default {
         this.upgradeProfiles = data.profiles || [];
         this.upgradeArrError = data.arrError || '';
         this.upgradeLimits = data.limits || this.upgradeLimits;
+        this.upgradeRun = null;
+        this.upgradeState = null;
+        this.loadUpgradeRun(id);
+        this.loadUpgradeState(id);
       } catch (e) {
         if (this.upgradeFor === id) {
           this.upgradeSet = null;
@@ -64,6 +73,117 @@ export default {
       } finally {
         if (this.upgradeFor === id) this.upgradeLoading = false;
       }
+    },
+
+    // --- Runs ---
+
+    async loadUpgradeRun(id) {
+      try {
+        const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/run');
+        if (!resp.ok) return;
+        const run = await resp.json();
+        if (this.upgradeFor !== id) return;
+        this.upgradeRun = run.never ? null : run;
+        if (run.running) this._upgradeFollowRun(id);
+      } catch (e) { /* shown on the next poll */ }
+    },
+
+    async loadUpgradeState(id) {
+      try {
+        const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/state');
+        if (!resp.ok) return;
+        const st = await resp.json();
+        if (this.upgradeFor === id) this.upgradeState = st;
+      } catch (e) { /* not essential */ }
+    },
+
+    // The list in the confirm is read fresh, so it is what the run is
+    // about to search.
+    async upgradeOpenConfirm() {
+      const id = this.upgradeFor;
+      await this.loadUpgradePlan();
+      if (this.upgradeFor !== id) return;
+      if (!this.upgradePlan || this.upgradePlan.skipped || !this.upgradePlan.searching) return;
+      this.upgradeConfirm = true;
+    },
+
+    async startUpgradeRun() {
+      const id = this.upgradeFor;
+      if (!id || this.upgradeStarting) return;
+      this.upgradeStarting = true;
+      try {
+        const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/run', { method: 'POST' });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || resp.statusText);
+        this.upgradeConfirm = false;
+        if (this.upgradeFor !== id) return;
+        this.upgradeRun = data;
+        this._upgradeFollowRun(id);
+      } catch (e) {
+        this.showToast('Could not start the search: ' + e.message, 'error', 8000);
+      } finally {
+        this.upgradeStarting = false;
+      }
+    },
+
+    async stopUpgradeRun() {
+      const id = this.upgradeFor;
+      if (!id) return;
+      await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/run/stop', { method: 'POST' }).catch(() => {});
+    },
+
+    _upgradeFollowRun(id) {
+      if (this._upgradeRunPoll) clearInterval(this._upgradeRunPoll);
+      const poll = this._upgradeRunPoll = setInterval(() => tick(), 2000);
+      let busy = false;
+      const end = () => {
+        clearInterval(poll);
+        if (this._upgradeRunPoll === poll) this._upgradeRunPoll = null;
+      };
+      const tick = async () => {
+        if (busy || this._upgradeRunPoll !== poll) return;
+        if (this.upgradeFor !== id) { end(); return; }
+        busy = true;
+        try {
+          const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/run');
+          if (resp.status === 404) { end(); return; }
+          if (!resp.ok) return;
+          const run = await resp.json();
+          if (this.upgradeFor !== id || this._upgradeRunPoll !== poll) return;
+          // clonarr restarted mid-run: the run is gone.
+          if (run.never) { this.upgradeRun = null; end(); this.loadUpgradeState(id); return; }
+          this.upgradeRun = run;
+          if (!run.running) {
+            end();
+            const msg = this.upgradeRunSummary(run);
+            const bad = run.stopped || run.failed.length;
+            this.showToast('Upgrade search finished: ' + msg, bad ? 'error' : 'success', bad ? 12000 : 6000);
+            this.loadUpgradeState(id);
+            this.loadUpgradePlan();
+          }
+        } catch (e) { /* next tick */ } finally { busy = false; }
+      };
+      tick();
+    },
+
+    upgradeRunSummary(run) {
+      if (!run) return '';
+      if (run.skipped) return 'skipped: ' + run.skipped + '.';
+      const parts = [run.searched.length + ' searched', run.grabs.length + (run.grabs.length === 1 ? ' grab' : ' grabs')];
+      if (run.failed.length) parts.push(run.failed.length + ' failed');
+      let out = parts.join(', ') + '.';
+      if (run.stopped) out += ' Stopped: ' + run.stopped;
+      else if (run.cancelled) out += ' Stopped by you.';
+      return out;
+    },
+
+    upgradeScore(n) {
+      if (n === null || n === undefined) return '?';
+      return (n > 0 ? '+' : '') + n.toLocaleString();
+    },
+
+    upgradeGrabLine(g) {
+      return g.title + (g.episodes ? ' ' + g.episodes : '');
     },
 
     upgradeToggleTag(label) {
