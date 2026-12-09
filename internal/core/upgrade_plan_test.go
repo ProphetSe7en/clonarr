@@ -1,0 +1,292 @@
+package core
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"clonarr/internal/arr"
+)
+
+var planNow = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+
+func day(y, m, d int) *time.Time {
+	t := time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)
+	return &t
+}
+
+func planSettings(count int) UpgradeSettings {
+	return UpgradeSettings{Count: count}.Normalize()
+}
+
+// item makes a monitored, out item with a release date long ago.
+func item(id int, title string, tags ...int) UpgradeItem {
+	return UpgradeItem{ID: id, Title: title, Monitored: true, Out: true, Tags: tags,
+		QualityProfileID: 1, Released: day(2000, 1, 1)}
+}
+
+func planInput(items ...UpgradeItem) UpgradeInput {
+	return UpgradeInput{
+		AppType:  "radarr",
+		Items:    items,
+		Profiles: []arr.ArrQualityProfile{{ID: 1, Name: "HD", UpgradeAllowed: true}, {ID: 2, Name: "Frozen"}},
+		Now:      planNow,
+	}
+}
+
+func batchTitles(p *UpgradePlan) string {
+	var out []string
+	for _, b := range p.Batch {
+		t := b.Title
+		if b.Held != "" {
+			t += "(held)"
+		}
+		out = append(out, t)
+	}
+	return strings.Join(out, ",")
+}
+
+func mustPlan(t *testing.T, s UpgradeSettings, in UpgradeInput) *UpgradePlan {
+	t.Helper()
+	p, err := PlanUpgrade(s, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// The batch is the next untagged items in title order; already searched
+// ones (search tag) are skipped, and the progress counts what is left.
+func TestPlanUpgradeTakesTheNextUntaggedInTitleOrder(t *testing.T) {
+	in := planInput(item(1, "Delta"), item(2, "Alpha", 9), item(3, "Charlie"), item(4, "Bravo"), item(5, "Echo"))
+	in.Tags = []arr.ArrTag{{ID: 9, Label: UpgradeDefaultSearchTag}}
+	p := mustPlan(t, planSettings(2), in)
+	if got := batchTitles(p); got != "Bravo,Charlie" {
+		t.Errorf("batch = %s", got)
+	}
+	if p.Pool != 5 || p.Untagged != 4 || p.Searching != 2 || p.LeftAfter != 2 || p.RunsLeft != 1 || p.StartsOver {
+		t.Errorf("counts wrong: %+v", p)
+	}
+	if p.MakesSearchTag {
+		t.Error("the search tag exists")
+	}
+}
+
+// When every item has been searched, the run starts a new turn from the top.
+func TestPlanUpgradeStartsOverWhenAllAreSearched(t *testing.T) {
+	in := planInput(item(1, "Bravo", 9), item(2, "Alpha", 9))
+	in.Tags = []arr.ArrTag{{ID: 9, Label: UpgradeDefaultSearchTag}}
+	p := mustPlan(t, planSettings(1), in)
+	if !p.StartsOver || batchTitles(p) != "Alpha" || p.Untagged != 0 || p.LeftAfter != 1 {
+		t.Errorf("want a new turn starting at Alpha: %+v", p)
+	}
+}
+
+// A missing search tag means nothing has been searched yet; the plan says the
+// run will make it.
+func TestPlanUpgradeWithoutTheSearchTag(t *testing.T) {
+	p := mustPlan(t, planSettings(10), planInput(item(1, "A"), item(2, "B")))
+	if !p.MakesSearchTag || p.Untagged != 2 || p.Searching != 2 || p.LeftAfter != 0 || p.RunsLeft != 0 {
+		t.Errorf("unexpected: %+v", p)
+	}
+}
+
+// A held item is listed but does not take a slot: the next one takes it.
+func TestPlanUpgradeHeldItemsDoNotTakeASlot(t *testing.T) {
+	in := planInput(item(1, "A"), item(2, "B"), item(3, "C"))
+	in.Queue = []arr.ArrQueueRecord{
+		{MovieID: 1, Added: ptrTime(planNow.Add(-5 * time.Hour)), TrackedDownloadState: "importPending"},
+		{MovieID: 3, Added: ptrTime(planNow.Add(-100 * time.Hour)), TrackedDownloadState: "downloading"}, // too old to hold
+	}
+	p := mustPlan(t, planSettings(2), in)
+	if got := batchTitles(p); got != "A(held),B,C" {
+		t.Errorf("batch = %s", got)
+	}
+	if p.Batch[0].Held != "waiting to import, 5h" {
+		t.Errorf("held reason = %q", p.Batch[0].Held)
+	}
+	if p.Searching != 2 {
+		t.Errorf("searching = %d", p.Searching)
+	}
+}
+
+// Each filter counts what it left out, once, by the first filter failed.
+func TestPlanUpgradeFiltersAndCounts(t *testing.T) {
+	unmonitored := item(1, "Unmonitored")
+	unmonitored.Monitored = false
+	notOut := item(2, "Not out")
+	notOut.Out = false
+	ignored := item(3, "Ignored", 5, 6)
+	untagged := item(4, "No wanted tag")
+	otherProfile := item(5, "Other profile", 6)
+	otherProfile.QualityProfileID = 2
+	tooNew := item(6, "Too new", 6)
+	tooNew.Released = day(2026, 12, 1)
+	noDate := item(7, "No date", 6)
+	noDate.Released = nil
+	ok := item(8, "Fine", 6)
+
+	in := planInput(unmonitored, notOut, ignored, untagged, otherProfile, tooNew, noDate, ok)
+	in.Tags = []arr.ArrTag{{ID: 5, Label: "keep"}, {ID: 6, Label: "upgrade-me"}}
+	s := UpgradeSettings{Count: 10, IgnoreTag: "Keep", Tags: []string{"upgrade-me"},
+		QualityProfiles: []int{1}, AgeDays: 30}.Normalize()
+	p := mustPlan(t, s, in)
+	want := UpgradeLeftOut{Monitored: 1, NotOut: 1, IgnoreTag: 1, Tags: 1, Profile: 1, TooNew: 1, NoDate: 1}
+	if p.LeftOut != want {
+		t.Errorf("left out = %+v, want %+v", p.LeftOut, want)
+	}
+	if batchTitles(p) != "Fine" {
+		t.Errorf("batch = %s", batchTitles(p))
+	}
+}
+
+// Mode missing does not need the item to be out yet, but it must be on the
+// Wanted list.
+func TestPlanUpgradeMissingMode(t *testing.T) {
+	notOut := item(1, "Upcoming")
+	notOut.Out = false
+	in := planInput(notOut, item(2, "Not listed"))
+	in.Wanted = UpgradeWanted{1: nil}
+	s := UpgradeSettings{Count: 5, Mode: UpgradeModeMissing}.Normalize()
+	p := mustPlan(t, s, in)
+	if batchTitles(p) != "Upcoming" || p.LeftOut.NotWanted != 1 {
+		t.Errorf("unexpected: %s %+v", batchTitles(p), p.LeftOut)
+	}
+}
+
+// Sonarr cutoff: a season search per season with several listed episodes,
+// one episode search for the rest.
+func TestPlanUpgradeSonarrSearchesListedEpisodes(t *testing.T) {
+	in := planInput(item(7, "Show"))
+	in.AppType = "sonarr"
+	in.Wanted = UpgradeWantedFrom("sonarr", []arr.ArrWantedRecord{
+		{ID: 1, SeriesID: 7, SeasonNumber: 1}, {ID: 2, SeriesID: 7, SeasonNumber: 1},
+		{ID: 3, SeriesID: 7, SeasonNumber: 2}, {ID: 4, SeriesID: 7, SeasonNumber: 3},
+		{ID: 5, SeriesID: 0, SeasonNumber: 1}, // no series: ignored
+	})
+	s := UpgradeSettings{Count: 5, Mode: UpgradeModeCutoff}.Normalize()
+	p := mustPlan(t, s, in)
+	if len(p.Batch) != 1 {
+		t.Fatalf("batch = %s", batchTitles(p))
+	}
+	b := p.Batch[0]
+	if b.Episodes != 4 || strings.Join(b.Searches, "|") != "season 1 search|2 episode search" {
+		t.Errorf("searches = %v, episodes %d", b.Searches, b.Episodes)
+	}
+}
+
+func TestPlanUpgradeWholeSeriesAndMovieSearches(t *testing.T) {
+	in := planInput(item(1, "Show"))
+	in.AppType = "sonarr"
+	p := mustPlan(t, planSettings(1), in)
+	if strings.Join(p.Batch[0].Searches, "|") != "series search" {
+		t.Errorf("sonarr all = %v", p.Batch[0].Searches)
+	}
+	in.AppType = "radarr"
+	p = mustPlan(t, planSettings(1), in)
+	if strings.Join(p.Batch[0].Searches, "|") != "movie search" {
+		t.Errorf("radarr = %v", p.Batch[0].Searches)
+	}
+}
+
+// Three or more searches already queued or running skip the run; finished
+// ones and other commands do not count.
+func TestPlanUpgradeSkipsWhenTheArrIsBusy(t *testing.T) {
+	in := planInput(item(1, "A"))
+	in.Commands = []arr.ArrCommand{
+		{Name: "MoviesSearch", Status: "queued"}, {Name: "MoviesSearch", Status: "started"},
+		{Name: "RefreshMovie", Status: "started"}, {Name: "MoviesSearch", Status: "completed"},
+	}
+	if p := mustPlan(t, planSettings(1), in); p.Skipped != "" || p.Busy != 2 {
+		t.Errorf("two searches should not skip: %+v", p)
+	}
+	in.Commands = append(in.Commands, arr.ArrCommand{Name: "CutoffUnmetMoviesSearch", Status: "queued"})
+	if p := mustPlan(t, planSettings(1), in); p.Skipped == "" || p.Busy != 3 {
+		t.Errorf("three searches should skip: %+v", p)
+	}
+}
+
+// A profile that does not allow upgrades is flagged on the item.
+func TestPlanUpgradeFlagsProfilesWithoutUpgrades(t *testing.T) {
+	frozen := item(1, "Frozen")
+	frozen.QualityProfileID = 2
+	p := mustPlan(t, planSettings(1), planInput(frozen))
+	if !p.Batch[0].NoUpgrades {
+		t.Error("want NoUpgrades on a profile that does not allow upgrades")
+	}
+}
+
+func TestPlanUpgradeUnknownTagOrProfile(t *testing.T) {
+	s := UpgradeSettings{Count: 1, Tags: []string{"nope"}}.Normalize()
+	if _, err := PlanUpgrade(s, planInput(item(1, "A"))); err == nil {
+		t.Error("want an error for a tag the Arr does not have")
+	}
+	s = UpgradeSettings{Count: 1, QualityProfiles: []int{42}}.Normalize()
+	if _, err := PlanUpgrade(s, planInput(item(1, "A"))); err == nil {
+		t.Error("want an error for a profile the Arr does not have")
+	}
+	// A missing ignore tag is not an error: nothing has it yet.
+	s = UpgradeSettings{Count: 1, IgnoreTag: "skip-me"}.Normalize()
+	p, err := PlanUpgrade(s, planInput(item(1, "A")))
+	if err != nil || !p.MakesIgnoreTag || p.Searching != 1 {
+		t.Errorf("missing ignore tag: %v %+v", err, p)
+	}
+}
+
+func TestUpgradeSettingsValidate(t *testing.T) {
+	good := UpgradeSettings{Count: 10}.Normalize()
+	if err := good.Validate(); err != nil {
+		t.Fatalf("defaults should be valid: %v", err)
+	}
+	if good.DelaySeconds != UpgradeDefaultDelay || good.Mode != UpgradeModeAll || good.Monitored != UpgradeMonitoredYes {
+		t.Errorf("defaults not filled: %+v", good)
+	}
+	bad := []UpgradeSettings{
+		{Count: 0},
+		{Count: UpgradeMaxCount + 1},
+		{Count: 1, Mode: "everything"},
+		{Count: 1, Monitored: "maybe"},
+		{Count: 1, SearchTag: "has space"},
+		{Count: 1, IgnoreTag: "Same", SearchTag: "same"},
+		{Count: 1, Tags: []string{UpgradeDefaultSearchTag}},
+		{Count: 1, AgeDays: -1},
+		{Count: 1, DelaySeconds: -1},
+	}
+	for i, s := range bad {
+		if err := s.Normalize().Validate(); err == nil {
+			t.Errorf("case %d should fail: %+v", i, s)
+		}
+	}
+	if err := (UpgradeSettings{Count: 1, SearchTag: "rename-checked"}).Normalize().Validate("rename-checked"); err == nil {
+		t.Error("the search tag may not be a rename tag")
+	}
+}
+
+func TestUpgradeItemsReleaseDates(t *testing.T) {
+	movies := []arr.ArrMovie{
+		{ID: 1, InCinemas: day(2020, 5, 1), DigitalRelease: day(2020, 3, 1), HasFile: true},
+		{ID: 2, Year: 1999},
+		{ID: 3},
+	}
+	items := UpgradeItemsFromMovies(movies, planNow)
+	if !items[0].Released.Equal(*day(2020, 3, 1)) || !items[0].Out {
+		t.Errorf("earliest date not used: %+v", items[0])
+	}
+	if !items[1].Released.Equal(*day(1999, 1, 1)) || items[1].Out {
+		t.Errorf("year fallback: %+v", items[1])
+	}
+	if items[2].Released != nil {
+		t.Errorf("no date: %+v", items[2])
+	}
+	series := []arr.ArrSeries{
+		{ID: 1, FirstAired: day(2027, 1, 1)},
+		{ID: 2, FirstAired: day(2020, 1, 1)},
+		{ID: 3, FirstAired: day(2027, 1, 1), Statistics: &arr.ArrSeriesStats{EpisodeFileCount: 1}},
+	}
+	si := UpgradeItemsFromSeries(series, planNow)
+	if si[0].Out || !si[1].Out || !si[2].Out {
+		t.Errorf("out wrong: %v %v %v", si[0].Out, si[1].Out, si[2].Out)
+	}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }

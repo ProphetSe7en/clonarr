@@ -1,0 +1,545 @@
+package core
+
+// upgrade_plan.go: which movies or series the next Upgrade Search run would
+// search, and why the rest are left out. Pure: it works on what the Arr
+// answered (items, tags, Wanted lists, queue, commands) and changes nothing.
+// The rotation works as in riyu963's arr_upgrade_search.py: each searched
+// item gets the search tag, and the run that searches the last untagged one
+// takes the tag off them all, so the whole library is searched in turn.
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"clonarr/internal/arr"
+)
+
+// Upgrade Search modes.
+const (
+	UpgradeModeAll     = "all"     // every item that is out
+	UpgradeModeCutoff  = "cutoff"  // only items on Wanted > Cutoff Unmet
+	UpgradeModeMissing = "missing" // only items on Wanted > Missing
+)
+
+// Monitored filter values.
+const (
+	UpgradeMonitoredYes = "yes"
+	UpgradeMonitoredAny = "any"
+	UpgradeMonitoredNo  = "no"
+)
+
+const (
+	// UpgradeMaxCount is the most items one run may search.
+	UpgradeMaxCount = 500
+	// UpgradeDefaultSearchTag marks an item searched in the current turn.
+	UpgradeDefaultSearchTag = "clonarr-upgrade-searched"
+	// UpgradeHeldHours: an item with a download in the queue added less
+	// than this long ago is left alone, so a search cannot grab a second copy.
+	UpgradeHeldHours = 72
+	// UpgradeMaxBusy: a run is skipped while the Arr already has this many
+	// searches queued or running.
+	UpgradeMaxBusy = 3
+	// UpgradeDefaultDelay is the pause between two searches, in seconds,
+	// after the first has finished. UpgradeMinDelay is the least allowed.
+	UpgradeMinDelay     = 1
+	UpgradeDefaultDelay = 5
+)
+
+// upgradeSearchCommands are the Arr commands that count as a search when
+// deciding whether the Arr is busy.
+var upgradeSearchCommands = map[string]bool{
+	"SeriesSearch": true, "SeasonSearch": true, "EpisodeSearch": true,
+	"MissingEpisodeSearch": true, "CutoffUnmetEpisodeSearch": true,
+	"MoviesSearch": true, "MissingMoviesSearch": true, "CutoffUnmetMoviesSearch": true,
+}
+
+// tagLabelRe is what the Arr accepts as a tag label.
+var tagLabelRe = regexp.MustCompile(`^[a-z0-9-]+$`)
+
+// UpgradeSettings are one instance's Upgrade Search settings.
+type UpgradeSettings struct {
+	// Count is how many items one run searches, 1 to UpgradeMaxCount.
+	Count int `json:"count"`
+	// Mode is all, cutoff or missing.
+	Mode string `json:"mode"`
+	// Monitored is yes, any or no.
+	Monitored string `json:"monitored"`
+	// Tags: only items with any of these Arr tags (labels). Empty: all.
+	Tags []string `json:"tags,omitempty"`
+	// QualityProfiles: only items with one of these profile ids. Empty: all.
+	QualityProfiles []int `json:"qualityProfiles,omitempty"`
+	// IgnoreTag: items with this Arr tag are never searched.
+	IgnoreTag string `json:"ignoreTag,omitempty"`
+	// SearchTag marks an item searched in the current turn.
+	SearchTag string `json:"searchTag,omitempty"`
+	// AgeDays: only items released at least this many days ago. 0: off.
+	AgeDays int `json:"ageDays,omitempty"`
+	// MaxGrabs: a run stops once this many searches grabbed something.
+	// 0: no limit.
+	MaxGrabs int `json:"maxGrabs,omitempty"`
+	// DelaySeconds is the pause between searches, at least UpgradeMinDelay.
+	DelaySeconds int `json:"delaySeconds,omitempty"`
+}
+
+// Normalize fills the defaults for fields left empty.
+func (s UpgradeSettings) Normalize() UpgradeSettings {
+	if s.Mode == "" {
+		s.Mode = UpgradeModeAll
+	}
+	if s.Monitored == "" {
+		s.Monitored = UpgradeMonitoredYes
+	}
+	s.SearchTag = strings.ToLower(strings.TrimSpace(s.SearchTag))
+	if s.SearchTag == "" {
+		s.SearchTag = UpgradeDefaultSearchTag
+	}
+	s.IgnoreTag = strings.ToLower(strings.TrimSpace(s.IgnoreTag))
+	tags := make([]string, 0, len(s.Tags))
+	for _, t := range s.Tags {
+		if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
+			tags = append(tags, t)
+		}
+	}
+	s.Tags = tags
+	if s.DelaySeconds == 0 {
+		s.DelaySeconds = UpgradeDefaultDelay
+	}
+	return s
+}
+
+// Validate checks normalized settings. renameTags are tag labels the rename
+// feature uses on the same instance, which the search tag may not be.
+func (s UpgradeSettings) Validate(renameTags ...string) error {
+	if s.Count < 1 || s.Count > UpgradeMaxCount {
+		return fmt.Errorf("searches per run must be 1 to %d", UpgradeMaxCount)
+	}
+	switch s.Mode {
+	case UpgradeModeAll, UpgradeModeCutoff, UpgradeModeMissing:
+	default:
+		return fmt.Errorf("unknown mode %q", s.Mode)
+	}
+	switch s.Monitored {
+	case UpgradeMonitoredYes, UpgradeMonitoredAny, UpgradeMonitoredNo:
+	default:
+		return fmt.Errorf("unknown monitored value %q", s.Monitored)
+	}
+	if !tagLabelRe.MatchString(s.SearchTag) {
+		return fmt.Errorf("the search tag can only have letters, digits and -")
+	}
+	if s.IgnoreTag != "" && !tagLabelRe.MatchString(s.IgnoreTag) {
+		return fmt.Errorf("the ignore tag can only have letters, digits and -")
+	}
+	if s.IgnoreTag == s.SearchTag {
+		return fmt.Errorf("the search tag cannot also be the ignore tag: every item searched would be ignored from then on")
+	}
+	for _, t := range s.Tags {
+		if t == s.SearchTag {
+			return fmt.Errorf("the search tag cannot also be one of the tags to search: each turn would only search what the last one did")
+		}
+	}
+	for _, t := range renameTags {
+		if t != "" && strings.EqualFold(t, s.SearchTag) {
+			return fmt.Errorf("the search tag %q is already used for renaming", s.SearchTag)
+		}
+	}
+	if s.AgeDays < 0 || s.MaxGrabs < 0 {
+		return fmt.Errorf("age and max grabs cannot be negative")
+	}
+	if s.DelaySeconds < UpgradeMinDelay {
+		return fmt.Errorf("the pause between searches must be at least %d seconds", UpgradeMinDelay)
+	}
+	return nil
+}
+
+// UpgradeItem is one movie or series as the plan sees it.
+type UpgradeItem struct {
+	ID               int
+	Title            string
+	SortTitle        string
+	Year             int
+	Monitored        bool
+	Tags             []int
+	QualityProfileID int
+	// Out: a search can find something. It has files, or Radarr counts the
+	// movie as available, or the series' first episode has aired.
+	Out bool
+	// Released is when the movie came out (earliest of cinema, digital and
+	// disc) or the series first aired; else 1 January of its year; nil if
+	// neither is known.
+	Released *time.Time
+}
+
+// UpgradeItemsFromMovies turns Radarr's movies into plan items.
+func UpgradeItemsFromMovies(movies []arr.ArrMovie, now time.Time) []UpgradeItem {
+	out := make([]UpgradeItem, 0, len(movies))
+	for _, m := range movies {
+		var released *time.Time
+		for _, d := range []*time.Time{m.InCinemas, m.DigitalRelease, m.PhysicalRelease} {
+			if d != nil && !d.IsZero() && (released == nil || d.Before(*released)) {
+				t := *d
+				released = &t
+			}
+		}
+		out = append(out, UpgradeItem{
+			ID: m.ID, Title: m.Title, SortTitle: m.SortTitle, Year: m.Year, Monitored: m.Monitored,
+			Tags: m.Tags, QualityProfileID: m.QualityProfileID,
+			// isAvailable is Radarr's own judgement (minimum availability
+			// reached); it is always in the answer.
+			Out:      m.HasFile || m.IsAvailable,
+			Released: yearFallback(released, m.Year),
+		})
+	}
+	return out
+}
+
+// UpgradeItemsFromSeries turns Sonarr's series into plan items.
+func UpgradeItemsFromSeries(series []arr.ArrSeries, now time.Time) []UpgradeItem {
+	out := make([]UpgradeItem, 0, len(series))
+	for _, s := range series {
+		hasFiles := s.Statistics != nil && s.Statistics.EpisodeFileCount > 0
+		aired := s.FirstAired != nil && !s.FirstAired.IsZero() && !s.FirstAired.After(now)
+		var released *time.Time
+		if s.FirstAired != nil && !s.FirstAired.IsZero() {
+			t := *s.FirstAired
+			released = &t
+		}
+		out = append(out, UpgradeItem{
+			ID: s.ID, Title: s.Title, SortTitle: s.SortTitle, Year: s.Year, Monitored: s.Monitored,
+			Tags: s.Tags, QualityProfileID: s.QualityProfileID,
+			Out:      hasFiles || aired,
+			Released: yearFallback(released, s.Year),
+		})
+	}
+	return out
+}
+
+func yearFallback(t *time.Time, year int) *time.Time {
+	if t != nil || year <= 0 {
+		return t
+	}
+	d := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
+	return &d
+}
+
+// UpgradeWantedEpisode is one episode on a Sonarr Wanted list.
+type UpgradeWantedEpisode struct {
+	ID     int `json:"id"`
+	Season int `json:"season"`
+}
+
+// UpgradeWanted maps an item id to its episodes on the Wanted list (Sonarr)
+// or to nothing (Radarr). nil means mode all: no Wanted filter.
+type UpgradeWanted map[int][]UpgradeWantedEpisode
+
+// UpgradeWantedFrom builds the Wanted map from the Arr's records.
+func UpgradeWantedFrom(appType string, records []arr.ArrWantedRecord) UpgradeWanted {
+	out := UpgradeWanted{}
+	for _, r := range records {
+		if appType == "sonarr" {
+			if r.SeriesID == 0 {
+				continue
+			}
+			out[r.SeriesID] = append(out[r.SeriesID], UpgradeWantedEpisode{ID: r.ID, Season: r.SeasonNumber})
+		} else if _, ok := out[r.ID]; !ok {
+			out[r.ID] = nil
+		}
+	}
+	return out
+}
+
+// UpgradeInput is everything the plan needs, read from the Arr.
+type UpgradeInput struct {
+	AppType  string
+	Items    []UpgradeItem
+	Tags     []arr.ArrTag
+	Profiles []arr.ArrQualityProfile
+	// Wanted is nil for mode all.
+	Wanted   UpgradeWanted
+	Queue    []arr.ArrQueueRecord
+	Commands []arr.ArrCommand
+	Now      time.Time
+}
+
+// UpgradeLeftOut counts the items each filter left out, in the order the
+// filters run: an item is counted once, by the first filter it fails.
+type UpgradeLeftOut struct {
+	Monitored int `json:"monitored"`
+	NotWanted int `json:"notWanted"`
+	NotOut    int `json:"notOut"`
+	Tags      int `json:"tags"`
+	IgnoreTag int `json:"ignoreTag"`
+	Profile   int `json:"profile"`
+	TooNew    int `json:"tooNew"`
+	NoDate    int `json:"noDate"`
+}
+
+// UpgradePlanItem is one item in the next batch.
+type UpgradePlanItem struct {
+	ID    int    `json:"id"`
+	Title string `json:"title"`
+	Year  int    `json:"year,omitempty"`
+	// Held is why the item is left for a later run (a download in the
+	// queue); empty when it would be searched.
+	Held string `json:"held,omitempty"`
+	// Episodes is how many listed episodes a cutoff or missing search on
+	// Sonarr covers; 0 for a whole-series or movie search.
+	Episodes int `json:"episodes,omitempty"`
+	// Searches says what the Arr is asked to do, e.g. "series search",
+	// "season 2 search", "1 episode search".
+	Searches []string `json:"searches"`
+	// NoUpgrades is set when the item's quality profile does not allow
+	// upgrades: the Arr will only grab something if a file is missing.
+	NoUpgrades bool `json:"noUpgrades,omitempty"`
+}
+
+// UpgradePlan is what the next run would do.
+type UpgradePlan struct {
+	// Skipped is why the whole run would be skipped; empty when it runs.
+	Skipped string `json:"skipped,omitempty"`
+	// Busy is how many searches the Arr has queued or running.
+	Busy int `json:"busy"`
+	// Pool is how many items pass every filter.
+	Pool int `json:"pool"`
+	// Untagged is how many of them are not yet searched in this turn
+	// (before a rotation).
+	Untagged int `json:"untagged"`
+	// StartsOver is true when every item in the pool is already searched:
+	// the run takes the search tag off them all and starts a new turn.
+	StartsOver bool `json:"startsOver"`
+	// Batch is the next items in title order: those that would be searched,
+	// with held items among them (a held item does not take a slot).
+	Batch []UpgradePlanItem `json:"batch"`
+	// Searching is how many of Batch would be searched.
+	Searching int `json:"searching"`
+	// LeftAfter is how many untagged items are left after this run, and
+	// RunsLeft how many more runs that takes at Count a run.
+	LeftAfter int            `json:"leftAfter"`
+	RunsLeft  int            `json:"runsLeft"`
+	LeftOut   UpgradeLeftOut `json:"leftOut"`
+	// MakesSearchTag / MakesIgnoreTag: the tag does not exist yet; a real
+	// run makes it (a dry run does not).
+	MakesSearchTag bool `json:"makesSearchTag,omitempty"`
+	MakesIgnoreTag bool `json:"makesIgnoreTag,omitempty"`
+}
+
+// PlanUpgrade works out the next run. s must be normalized and valid. It
+// fails for a tag or quality profile in the settings the Arr does not have.
+func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
+	plan := &UpgradePlan{Batch: []UpgradePlanItem{}}
+
+	for _, c := range in.Commands {
+		if upgradeSearchCommands[c.Name] && (c.Status == "queued" || c.Status == "started") {
+			plan.Busy++
+		}
+	}
+	if plan.Busy >= UpgradeMaxBusy {
+		plan.Skipped = fmt.Sprintf("the Arr already has %d searches queued or running", plan.Busy)
+	}
+
+	tagIDs := map[string]int{}
+	for _, t := range in.Tags {
+		tagIDs[strings.ToLower(t.Label)] = t.ID
+	}
+	want := map[int]bool{}
+	for _, label := range s.Tags {
+		id, ok := tagIDs[label]
+		if !ok {
+			return nil, fmt.Errorf("the Arr has no tag %q", label)
+		}
+		want[id] = true
+	}
+	ignoreID, hasIgnore := 0, false
+	if s.IgnoreTag != "" {
+		ignoreID, hasIgnore = tagIDs[s.IgnoreTag]
+		plan.MakesIgnoreTag = !hasIgnore
+	}
+	searchID, hasSearch := tagIDs[s.SearchTag]
+	plan.MakesSearchTag = !hasSearch
+
+	noUpgrades := map[int]bool{}
+	known := map[int]bool{}
+	for _, p := range in.Profiles {
+		known[p.ID] = true
+		noUpgrades[p.ID] = !p.UpgradeAllowed
+	}
+	profiles := map[int]bool{}
+	for _, id := range s.QualityProfiles {
+		if !known[id] {
+			return nil, fmt.Errorf("the Arr has no quality profile with id %d", id)
+		}
+		profiles[id] = true
+	}
+
+	latest := in.Now.AddDate(0, 0, -s.AgeDays)
+	var pool []UpgradeItem
+	for _, it := range in.Items {
+		tags := map[int]bool{}
+		for _, t := range it.Tags {
+			tags[t] = true
+		}
+		switch {
+		case s.Monitored != UpgradeMonitoredAny && it.Monitored != (s.Monitored == UpgradeMonitoredYes):
+			plan.LeftOut.Monitored++
+		case in.Wanted != nil && !hasKey(in.Wanted, it.ID):
+			plan.LeftOut.NotWanted++
+		case !it.Out && s.Mode != UpgradeModeMissing:
+			plan.LeftOut.NotOut++
+		case len(want) > 0 && !anyOf(tags, want):
+			plan.LeftOut.Tags++
+		case hasIgnore && tags[ignoreID]:
+			plan.LeftOut.IgnoreTag++
+		case len(profiles) > 0 && !profiles[it.QualityProfileID]:
+			plan.LeftOut.Profile++
+		case s.AgeDays > 0 && it.Released == nil:
+			plan.LeftOut.NoDate++
+		case s.AgeDays > 0 && it.Released.After(latest):
+			plan.LeftOut.TooNew++
+		default:
+			pool = append(pool, it)
+		}
+	}
+	sort.SliceStable(pool, func(i, j int) bool { return sortKey(pool[i]) < sortKey(pool[j]) })
+	plan.Pool = len(pool)
+
+	var untagged []UpgradeItem
+	for _, it := range pool {
+		if !hasSearch || !containsInt(it.Tags, searchID) {
+			untagged = append(untagged, it)
+		}
+	}
+	plan.Untagged = len(untagged)
+	if len(pool) > 0 && len(untagged) == 0 {
+		plan.StartsOver = true
+		untagged = pool
+	}
+
+	held := upgradeHeld(in.AppType, in.Queue, in.Now)
+	for _, it := range untagged {
+		if plan.Searching == s.Count {
+			break
+		}
+		pi := UpgradePlanItem{ID: it.ID, Title: it.Title, Year: it.Year, NoUpgrades: noUpgrades[it.QualityProfileID]}
+		if why, ok := held[it.ID]; ok {
+			pi.Held = why
+			pi.Searches = []string{}
+		} else {
+			var eps []UpgradeWantedEpisode
+			if in.Wanted != nil {
+				eps = in.Wanted[it.ID]
+			}
+			pi.Episodes = len(eps)
+			pi.Searches = upgradeSearchLabels(in.AppType, eps)
+			plan.Searching++
+		}
+		plan.Batch = append(plan.Batch, pi)
+	}
+	plan.LeftAfter = len(untagged) - plan.Searching
+	if plan.LeftAfter < 0 {
+		plan.LeftAfter = 0
+	}
+	if s.Count > 0 {
+		plan.RunsLeft = (plan.LeftAfter + s.Count - 1) / s.Count
+	}
+	return plan, nil
+}
+
+// upgradeHeld returns the items with a download in the queue added less than
+// UpgradeHeldHours ago, each with why ("downloading, 5h").
+func upgradeHeld(appType string, queue []arr.ArrQueueRecord, now time.Time) map[int]string {
+	out := map[int]string{}
+	for _, q := range queue {
+		id := q.MovieID
+		if appType == "sonarr" {
+			id = q.SeriesID
+		}
+		if id == 0 {
+			continue
+		}
+		age := 0.0
+		if q.Added != nil {
+			age = now.Sub(*q.Added).Hours()
+		}
+		if age > UpgradeHeldHours {
+			continue
+		}
+		if _, ok := out[id]; ok {
+			continue
+		}
+		state := q.TrackedDownloadState
+		if state == "" {
+			state = q.Status
+		}
+		what := "downloading"
+		switch state {
+		case "importPending":
+			what = "waiting to import"
+		case "importing":
+			what = "importing"
+		case "importBlocked", "importFailed", "failedPending":
+			what = "stuck importing"
+		}
+		out[id] = fmt.Sprintf("%s, %.0fh", what, age)
+	}
+	return out
+}
+
+// upgradeSearchLabels says which searches an item gets: a movie search, a
+// whole-series search, or for listed Sonarr episodes a season search per
+// season with two or more of them and one episode search for the rest (as
+// Sonarr's own Wanted search does).
+func upgradeSearchLabels(appType string, eps []UpgradeWantedEpisode) []string {
+	if appType == "radarr" {
+		return []string{"movie search"}
+	}
+	if len(eps) == 0 {
+		return []string{"series search"}
+	}
+	seasons := map[int]int{}
+	for _, e := range eps {
+		seasons[e.Season]++
+	}
+	nums := make([]int, 0, len(seasons))
+	for n := range seasons {
+		nums = append(nums, n)
+	}
+	sort.Ints(nums)
+	var out []string
+	singles := 0
+	for _, n := range nums {
+		if seasons[n] > 1 {
+			out = append(out, fmt.Sprintf("season %d search", n))
+		} else {
+			singles++
+		}
+	}
+	if singles == 1 {
+		out = append(out, "1 episode search")
+	} else if singles > 1 {
+		out = append(out, fmt.Sprintf("%d episode search", singles))
+	}
+	return out
+}
+
+func sortKey(it UpgradeItem) string {
+	if it.SortTitle != "" {
+		return strings.ToLower(it.SortTitle)
+	}
+	return strings.ToLower(it.Title)
+}
+
+func hasKey(m UpgradeWanted, id int) bool {
+	_, ok := m[id]
+	return ok
+}
+
+func anyOf(have, want map[int]bool) bool {
+	for id := range want {
+		if have[id] {
+			return true
+		}
+	}
+	return false
+}
