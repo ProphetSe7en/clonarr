@@ -127,6 +127,8 @@
         <a class="sidebar-subnav-item" :class="{ active: getMediaTab(activeAppType) === 'naming' }"
            :href="navHref('media-management', { mediaTab: 'naming' })"
            x-text="activeAppType === 'sonarr' ? 'Episode Naming' : 'Movie Naming'"></a>
+        <a class="sidebar-subnav-item" :class="{ active: getMediaTab(activeAppType) === 'upgrade' }"
+           :href="navHref('media-management', { mediaTab: 'upgrade' })">Upgrade Search</a>
       </div>
 
       <div class="sidebar-section-label" x-show="!sidebarCollapsed">Tools</div>
@@ -478,6 +480,8 @@
         <a class="sidebar-subnav-popup-item" :class="{ active: getMediaTab(activeAppType) === 'naming' }"
            :href="navHref('media-management', { mediaTab: 'naming' })" @click="sidebarSubnavPopup = ''"
            x-text="activeAppType === 'sonarr' ? 'Episode Naming' : 'Movie Naming'"></a>
+        <a class="sidebar-subnav-popup-item" :class="{ active: getMediaTab(activeAppType) === 'upgrade' }"
+           :href="navHref('media-management', { mediaTab: 'upgrade' })" @click="sidebarSubnavPopup = ''">Upgrade Search</a>
       </div>
     </template>
     <template x-if="sidebarSubnavPopup === 'maintenance'">

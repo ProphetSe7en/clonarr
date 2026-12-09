@@ -1,0 +1,31 @@
+/* Upgrade Search (Media Management > Upgrade Search). Reuses the rename
+   check's list, progress and message classes (rename.css). */
+.up-intro { font-size: 13px; color: var(--text-muted); margin-bottom: 16px; line-height: 1.5; max-width: 900px; }
+.up-card { padding: 16px; margin-bottom: 14px; }
+.up-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.up-card-title { font-size: 14px; font-weight: 600; color: var(--text-primary); margin-bottom: 10px; }
+.up-card-head .up-card-title { margin-bottom: 0; }
+.up-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px 18px; }
+.up-field { display: flex; flex-direction: column; gap: 4px; }
+.up-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.up-help { font-size: 12px; color: var(--text-muted); line-height: 1.4; }
+.up-num { width: 110px; padding: 4px 8px; font-size: 13px; }
+.up-text { width: 100%; max-width: 260px; padding: 4px 8px; font-size: 13px; }
+.up-select { width: 100%; max-width: 320px; padding: 4px 8px; font-size: 13px; }
+.up-picks { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.up-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.up-chip { padding: 3px 10px; font-size: 12px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-page); color: var(--text-body); cursor: pointer; }
+.up-chip.on { background: var(--accent-blue-strong); border-color: var(--accent-blue-strong); color: var(--text-on-accent); }
+.up-chip:disabled { opacity: .45; cursor: not-allowed; }
+.up-actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+.up-progress-row { display: flex; margin: 12px 0 8px; }
+.up-summary { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-body); margin: 8px 0 12px; }
+.up-list { margin-bottom: 12px; }
+.up-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 7px 10px; font-size: 13px; }
+.up-item-title { color: var(--text-primary); font-weight: 500; }
+.up-item-what { color: var(--text-muted); font-size: 12px; }
+.up-item-held { color: var(--accent-orange); font-size: 12px; }
+.up-item-note { color: var(--text-muted); font-size: 12px; font-style: italic; }
+.up-leftout { font-size: 13px; color: var(--text-muted); }
+.up-leftout summary { cursor: pointer; }
+.up-leftout ul { margin: 6px 0 0 18px; padding: 0; line-height: 1.6; }

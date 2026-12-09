@@ -1,0 +1,171 @@
+{{define "sections/upgrade-search"}}
+      <!-- ===== Upgrade Search sub-tab (under Media Management). Settings per
+           instance and a preview of what the next run would search. ===== -->
+      <div class="page" x-show="currentSection === 'media-management' && getMediaTab(activeAppType) === 'upgrade'"
+           x-effect="if (currentSection === 'media-management' && getMediaTab(activeAppType) === 'upgrade') upgradeEnsure(mediaInstanceId[activeAppType])">
+        <div style="font-size:18px;font-weight:600;margin-bottom:4px">Upgrade Search</div>
+        <div class="up-intro">Searches your library for better releases a few at a time, until everything has been searched, then starts over. Each searched <span x-text="upgradeNoun(false)"></span> gets a tag in <span x-text="activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span>, so the rotation survives a restart. Based on riyu963's upgrade search script.</div>
+
+        {{template "layout/media-management-header" .}}
+
+        <template x-if="!mediaInstanceId[activeAppType]">
+          <div class="card up-card rn-muted">Select an instance above.</div>
+        </template>
+
+        <template x-if="mediaInstanceId[activeAppType] && upgradeLoading && !upgradeSet">
+          <div class="card up-card rn-muted">Loading…</div>
+        </template>
+
+        <template x-if="mediaInstanceId[activeAppType] && upgradeSet && upgradeFor === mediaInstanceId[activeAppType]">
+          <div>
+            <div class="rn-error" x-show="upgradeArrError" x-text="'Could not read tags and quality profiles from the instance: ' + upgradeArrError"></div>
+
+            <!-- Settings -->
+            <div class="card up-card">
+              <div class="up-card-title">Settings</div>
+              <div class="up-grid">
+                <label class="up-field">
+                  <span class="up-label">Searches per run</span>
+                  <input type="number" class="input up-num" min="1" :max="upgradeLimits.maxCount" placeholder="required"
+                         x-model="upgradeCountInput">
+                  <span class="up-help" x-text="'How many ' + upgradeNoun(true) + ' one run searches, 1 to ' + upgradeLimits.maxCount + '. Keep it small: every search hits your indexers.'"></span>
+                </label>
+                <label class="up-field">
+                  <span class="up-label">What to search</span>
+                  <select class="input up-select" x-model="upgradeSet.mode">
+                    <option value="all" x-text="activeAppType === 'sonarr' ? 'All series that have aired' : 'All available movies'"></option>
+                    <option value="cutoff">Below cutoff (Wanted > Cutoff Unmet)</option>
+                    <option value="missing">Missing (Wanted > Missing)</option>
+                  </select>
+                  <span class="up-help" x-show="activeAppType === 'sonarr' && upgradeSet.mode !== 'all'">Searches only the listed episodes, not the whole series.</span>
+                </label>
+                <label class="up-field">
+                  <span class="up-label">Order</span>
+                  <select class="input up-select" x-model="upgradeSet.order">
+                    <option value="title">By name</option>
+                    <option value="added-oldest">Date added, oldest first</option>
+                    <option value="added-newest">Date added, newest first</option>
+                    <option value="score-lowest">Lowest custom format score first</option>
+                  </select>
+                  <span class="up-help" x-show="upgradeSet.order === 'score-lowest'" x-text="activeAppType === 'sonarr' ? 'A series counts by its lowest episode score. Reads every episode file, which takes a few seconds on a large library.' : 'Reads the score of every movie file.'"></span>
+                </label>
+                <label class="up-field">
+                  <span class="up-label">Monitored</span>
+                  <select class="input up-select" x-model="upgradeSet.monitored">
+                    <option value="yes">Only monitored</option>
+                    <option value="any">Monitored or not</option>
+                    <option value="no">Only unmonitored</option>
+                  </select>
+                </label>
+                <label class="up-field">
+                  <span class="up-label">Released at least (days ago)</span>
+                  <input type="number" class="input up-num" min="0" x-model="upgradeSet.ageDays" placeholder="0">
+                  <span class="up-help">0 = off. Leaves out what came out recently, while better releases are still appearing.</span>
+                </label>
+                <label class="up-field">
+                  <span class="up-label">Stop after this many grabs</span>
+                  <input type="number" class="input up-num" min="0" x-model="upgradeSet.maxGrabs" placeholder="0">
+                  <span class="up-help">0 = no limit. The rest of the batch is searched next run.</span>
+                </label>
+                <label class="up-field">
+                  <span class="up-label">Pause between searches (seconds)</span>
+                  <input type="number" class="input up-num" :min="upgradeLimits.minDelay" x-model="upgradeSet.delaySeconds">
+                  <span class="up-help">After each search has finished.</span>
+                </label>
+                <label class="up-field">
+                  <span class="up-label">Search tag</span>
+                  <input type="text" class="input up-text" x-model="upgradeSet.searchTag" maxlength="100">
+                  <span class="up-help">Marks what has been searched this turn. Letters, digits and - only.</span>
+                </label>
+                <label class="up-field">
+                  <span class="up-label">Ignore tag</span>
+                  <input type="text" class="input up-text" x-model="upgradeSet.ignoreTag" maxlength="100" placeholder="none">
+                  <span class="up-help">Anything with this tag is never searched.</span>
+                </label>
+              </div>
+
+              <div class="up-picks">
+                <div class="up-pick-group">
+                  <div class="up-label">Only with these tags <span class="rn-muted" x-show="!upgradeSet.tags.length">(all)</span></div>
+                  <div class="up-chips">
+                    <template x-for="t in upgradeTags" :key="t">
+                      <button type="button" class="up-chip" :class="{ on: upgradeSet.tags.includes(t) }"
+                              :disabled="t === upgradeSet.searchTag" @click="upgradeToggleTag(t)" x-text="t"></button>
+                    </template>
+                    <span class="rn-muted" x-show="!upgradeTags.length">No tags on this instance.</span>
+                  </div>
+                </div>
+                <div class="up-pick-group">
+                  <div class="up-label">Only in these quality profiles <span class="rn-muted" x-show="!upgradeSet.qualityProfiles.length">(all)</span></div>
+                  <div class="up-chips">
+                    <template x-for="p in upgradeProfiles" :key="p.id">
+                      <button type="button" class="up-chip" :class="{ on: upgradeSet.qualityProfiles.includes(p.id) }"
+                              @click="upgradeToggleProfile(p.id)"
+                              x-tt="p.upgradeAllowed ? '' : 'Upgrades are off in this profile: a search only grabs when a file is missing'">
+                        <span x-text="p.name"></span><span x-show="!p.upgradeAllowed"> (no upgrades)</span>
+                      </button>
+                    </template>
+                  </div>
+                </div>
+              </div>
+
+              <div class="up-actions">
+                <button type="button" class="btn btn-sm btn-primary" :disabled="!!upgradeSaving" @click="saveUpgradeSettings()">Save</button>
+                <span class="rn-muted" x-show="!upgradeConfigured">Nothing is searched until this is saved.</span>
+              </div>
+            </div>
+
+            <!-- Preview of the next run -->
+            <div class="card up-card" x-show="upgradeConfigured">
+              <div class="up-card-head">
+                <div class="up-card-title">Next run</div>
+                <button type="button" class="btn btn-sm" :disabled="!!upgradePlanLoading || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
+                        @click="loadUpgradePlan()" x-text="upgradePlan ? 'Refresh' : 'Show next run'"></button>
+              </div>
+              <div class="up-help">Only reads: nothing is searched or tagged.</div>
+              <div class="rn-muted" x-show="upgradePlanLoading">Reading the instance…</div>
+              <div class="rn-error" x-show="upgradePlanError" x-text="upgradePlanError"></div>
+
+              <template x-if="upgradePlan && !upgradePlanLoading">
+                <div>
+                  <div class="rn-error" x-show="upgradePlan.skipped" x-text="'A run now would be skipped: ' + upgradePlan.skipped + '.'"></div>
+
+                  <div class="up-progress-row" x-show="upgradePlan.pool > 0">
+                    <div class="rn-progress">
+                      <div class="rn-progress-bar" :style="{ width: upgradeProgress(upgradePlan).pct + '%' }"></div>
+                      <span class="rn-progress-text" x-text="upgradeProgress(upgradePlan).searched.toLocaleString() + ' of ' + upgradePlan.pool.toLocaleString() + ' searched this turn (' + upgradeProgress(upgradePlan).pct + '%)'"></span>
+                    </div>
+                  </div>
+                  <div class="up-summary">
+                    <span x-show="upgradePlan.pool === 0" x-text="'No ' + upgradeNoun(true) + ' match the settings.'"></span>
+                    <span x-show="upgradePlan.startsOver">Everything has been searched: the next run starts a new turn from the top.</span>
+                    <span x-show="upgradePlan.pool > 0" x-text="'This run: ' + upgradePlan.searching + ' to search. After it, ' + upgradePlan.leftAfter.toLocaleString() + ' left' + (upgradePlan.leftAfter ? ', ' + upgradePlan.runsLeft + ' more ' + (upgradePlan.runsLeft === 1 ? 'run' : 'runs') + ' at this size' : '; the turn is done') + '.'"></span>
+                    <span x-show="upgradePlan.makesSearchTag" x-text="'The tag ' + upgradeSet.searchTag + ' does not exist yet; the first real run makes it.'"></span>
+                  </div>
+
+                  <div class="rn-list up-list" x-show="upgradePlan.batch.length">
+                    <template x-for="b in upgradePlan.batch" :key="b.id">
+                      <div class="rn-item up-item" :class="{ 'rn-item-held': b.held }">
+                        <span class="up-item-title" x-text="upgradeItemName(b)"></span>
+                        <span class="up-item-what" x-show="!b.held" x-text="b.searches.join(', ') + (b.episodes ? ' (' + b.episodes + (b.episodes === 1 ? ' episode' : ' episodes') + ' listed)' : '')"></span>
+                        <span class="up-item-held" x-show="b.held" x-text="'Held back: ' + b.held"></span>
+                        <span class="up-item-note" x-show="b.noUpgrades">profile has upgrades off</span>
+                      </div>
+                    </template>
+                  </div>
+
+                  <details class="up-leftout" x-show="upgradeLeftOutTotal(upgradePlan) > 0">
+                    <summary x-text="upgradeLeftOutTotal(upgradePlan).toLocaleString() + ' ' + upgradeNoun(true) + ' left out by the settings'"></summary>
+                    <ul>
+                      <template x-for="line in upgradeLeftOutLines(upgradePlan)" :key="line">
+                        <li x-text="line"></li>
+                      </template>
+                    </ul>
+                  </details>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
+      </div>
+{{end}}
