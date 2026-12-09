@@ -290,3 +290,54 @@ func TestUpgradeItemsReleaseDates(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+func scored(it UpgradeItem, score int) UpgradeItem {
+	it.Score = &score
+	return it
+}
+
+func added(it UpgradeItem, t *time.Time) UpgradeItem {
+	it.Added = *t
+	return it
+}
+
+// The order decides which untagged items go first; ties and missing values
+// fall back to title order, and items without a score or date go last.
+func TestPlanUpgradeOrders(t *testing.T) {
+	in := planInput(
+		added(scored(item(1, "Alpha"), 50), day(2022, 1, 1)),
+		added(scored(item(2, "Bravo"), -200), day(2020, 1, 1)),
+		item(3, "Charlie"), // no score, no added date
+		added(scored(item(4, "Delta"), -200), day(2024, 1, 1)),
+	)
+	cases := map[string]string{
+		UpgradeOrderTitle:       "Alpha,Bravo,Charlie,Delta",
+		UpgradeOrderAddedOldest: "Bravo,Alpha,Delta,Charlie",
+		UpgradeOrderAddedNewest: "Delta,Alpha,Bravo,Charlie",
+		UpgradeOrderScoreLowest: "Bravo,Delta,Alpha,Charlie",
+	}
+	for order, want := range cases {
+		s := UpgradeSettings{Count: 10, Order: order}.Normalize()
+		if got := batchTitles(mustPlan(t, s, in)); got != want {
+			t.Errorf("%s: got %s, want %s", order, got, want)
+		}
+	}
+	if err := (UpgradeSettings{Count: 1, Order: "random"}).Normalize().Validate(); err == nil {
+		t.Error("an unknown order should fail")
+	}
+}
+
+func TestUpgradeLowestScoresPerSeries(t *testing.T) {
+	scores := UpgradeLowestScores([]arr.ArrEpisodeFile{
+		{SeriesID: 1, CustomFormatScore: 100}, {SeriesID: 1, CustomFormatScore: -8200},
+		{SeriesID: 2, CustomFormatScore: 0},
+	})
+	if scores[1] != -8200 || scores[2] != 0 || len(scores) != 2 {
+		t.Errorf("scores = %v", scores)
+	}
+	items := []UpgradeItem{{ID: 1}, {ID: 3}}
+	UpgradeSetScores(items, scores)
+	if items[0].Score == nil || *items[0].Score != -8200 || items[1].Score != nil {
+		t.Errorf("set scores wrong: %+v", items)
+	}
+}

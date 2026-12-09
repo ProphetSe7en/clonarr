@@ -24,6 +24,14 @@ const (
 	UpgradeModeMissing = "missing" // only items on Wanted > Missing
 )
 
+// Orders the untagged items are searched in within a turn.
+const (
+	UpgradeOrderTitle       = "title"        // by sort title, as the script
+	UpgradeOrderAddedOldest = "added-oldest" // added to the Arr longest ago first
+	UpgradeOrderAddedNewest = "added-newest" // added most recently first
+	UpgradeOrderScoreLowest = "score-lowest" // lowest custom format score first
+)
+
 // Monitored filter values.
 const (
 	UpgradeMonitoredYes = "yes"
@@ -80,6 +88,9 @@ type UpgradeSettings struct {
 	// MaxGrabs: a run stops once this many searches grabbed something.
 	// 0: no limit.
 	MaxGrabs int `json:"maxGrabs,omitempty"`
+	// Order is the order untagged items are searched in. The rotation still
+	// covers every item each turn; the order only decides which go first.
+	Order string `json:"order,omitempty"`
 	// DelaySeconds is the pause between searches, at least UpgradeMinDelay.
 	DelaySeconds int `json:"delaySeconds,omitempty"`
 }
@@ -107,6 +118,9 @@ func (s UpgradeSettings) Normalize() UpgradeSettings {
 	if s.DelaySeconds == 0 {
 		s.DelaySeconds = UpgradeDefaultDelay
 	}
+	if s.Order == "" {
+		s.Order = UpgradeOrderTitle
+	}
 	return s
 }
 
@@ -120,6 +134,11 @@ func (s UpgradeSettings) Validate(renameTags ...string) error {
 	case UpgradeModeAll, UpgradeModeCutoff, UpgradeModeMissing:
 	default:
 		return fmt.Errorf("unknown mode %q", s.Mode)
+	}
+	switch s.Order {
+	case UpgradeOrderTitle, UpgradeOrderAddedOldest, UpgradeOrderAddedNewest, UpgradeOrderScoreLowest:
+	default:
+		return fmt.Errorf("unknown order %q", s.Order)
 	}
 	switch s.Monitored {
 	case UpgradeMonitoredYes, UpgradeMonitoredAny, UpgradeMonitoredNo:
@@ -170,6 +189,11 @@ type UpgradeItem struct {
 	// disc) or the series first aired; else 1 January of its year; nil if
 	// neither is known.
 	Released *time.Time
+	// Added is when the item was added to the Arr.
+	Added time.Time
+	// Score is the custom format score of its file (Radarr) or the lowest of
+	// its episode files (Sonarr); nil when it has no file or it was not read.
+	Score *int
 }
 
 // UpgradeItemsFromMovies turns Radarr's movies into plan items.
@@ -190,6 +214,7 @@ func UpgradeItemsFromMovies(movies []arr.ArrMovie, now time.Time) []UpgradeItem 
 			// reached); it is always in the answer.
 			Out:      m.HasFile || m.IsAvailable,
 			Released: yearFallback(released, m.Year),
+			Added:    m.Added,
 		})
 	}
 	return out
@@ -211,6 +236,7 @@ func UpgradeItemsFromSeries(series []arr.ArrSeries, now time.Time) []UpgradeItem
 			Tags: s.Tags, QualityProfileID: s.QualityProfileID,
 			Out:      hasFiles || aired,
 			Released: yearFallback(released, s.Year),
+			Added:    s.Added,
 		})
 	}
 	return out
@@ -401,7 +427,7 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 			pool = append(pool, it)
 		}
 	}
-	sort.SliceStable(pool, func(i, j int) bool { return sortKey(pool[i]) < sortKey(pool[j]) })
+	sortUpgradePool(pool, s.Order)
 	plan.Pool = len(pool)
 
 	var untagged []UpgradeItem
@@ -521,6 +547,57 @@ func upgradeSearchLabels(appType string, eps []UpgradeWantedEpisode) []string {
 		out = append(out, fmt.Sprintf("%d episode search", singles))
 	}
 	return out
+}
+
+// sortUpgradePool puts the pool in the order untagged items are searched in.
+// Ties, and items without the value (no score, no added date), fall back to
+// title order; items without a score go after those with one.
+func sortUpgradePool(pool []UpgradeItem, order string) {
+	sort.SliceStable(pool, func(i, j int) bool {
+		a, b := pool[i], pool[j]
+		switch order {
+		case UpgradeOrderAddedOldest, UpgradeOrderAddedNewest:
+			if !a.Added.Equal(b.Added) {
+				if a.Added.IsZero() || b.Added.IsZero() {
+					return !a.Added.IsZero()
+				}
+				if order == UpgradeOrderAddedOldest {
+					return a.Added.Before(b.Added)
+				}
+				return a.Added.After(b.Added)
+			}
+		case UpgradeOrderScoreLowest:
+			switch {
+			case a.Score != nil && b.Score != nil && *a.Score != *b.Score:
+				return *a.Score < *b.Score
+			case (a.Score == nil) != (b.Score == nil):
+				return a.Score != nil
+			}
+		}
+		return sortKey(a) < sortKey(b)
+	})
+}
+
+// UpgradeLowestScores returns the lowest custom format score per series
+// from its episode files, for the score-lowest order.
+func UpgradeLowestScores(files []arr.ArrEpisodeFile) map[int]int {
+	out := map[int]int{}
+	for _, f := range files {
+		if cur, ok := out[f.SeriesID]; !ok || f.CustomFormatScore < cur {
+			out[f.SeriesID] = f.CustomFormatScore
+		}
+	}
+	return out
+}
+
+// UpgradeSetScores fills Score on the items from a map of item id to score.
+func UpgradeSetScores(items []UpgradeItem, scores map[int]int) {
+	for i := range items {
+		if v, ok := scores[items[i].ID]; ok {
+			v := v
+			items[i].Score = &v
+		}
+	}
 }
 
 func sortKey(it UpgradeItem) string {
