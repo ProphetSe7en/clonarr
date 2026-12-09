@@ -5,6 +5,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"sort"
@@ -128,6 +129,11 @@ func (s *Server) handleUpgradePlan(w http.ResponseWriter, r *http.Request) {
 	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
 	plan, err := core.BuildUpgradePlan(client, inst.Type, set, time.Now().UTC())
 	if err != nil {
+		var se *core.UpgradeSettingsError
+		if errors.As(err, &se) {
+			writeError(w, http.StatusConflict, "Check the settings: "+se.Error())
+			return
+		}
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}

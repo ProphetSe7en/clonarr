@@ -56,7 +56,7 @@ func TestListWantedRefusesAnUnknownList(t *testing.T) {
 	}
 }
 
-// A paging answer that never ends is cut off with an error, not read for ever.
+// A paging answer that never ends is cut off at the cap, not read for ever.
 func TestListPagesStopsAtTheCap(t *testing.T) {
 	f, c := newFakeArr(t, nil)
 	full := make([]string, pageSize)
@@ -68,8 +68,12 @@ func TestListPagesStopsAtTheCap(t *testing.T) {
 		_, _ = w.Write([]byte(body))
 		return true
 	}
-	if _, err := c.ListQueue(); err == nil {
-		t.Fatal("want an error past the page cap")
+	got, err := c.ListQueue()
+	if err != nil {
+		t.Fatalf("past the cap the records read are used, as the script does: %v", err)
+	}
+	if len(got) != maxPages*pageSize {
+		t.Errorf("want %d records, got %d", maxPages*pageSize, len(got))
 	}
 	if len(f.requests) != maxPages {
 		t.Errorf("want %d calls, got %d", maxPages, len(f.requests))

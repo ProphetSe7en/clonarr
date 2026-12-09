@@ -1,12 +1,15 @@
 package core
 
 import (
+	"sync"
 	"testing"
+	"time"
 
 	"clonarr/internal/arr"
 )
 
 type fakeUpgradeReader struct {
+	mu           sync.Mutex
 	movies       []arr.ArrMovie
 	series       []arr.ArrSeries
 	tags         []arr.ArrTag
@@ -28,6 +31,8 @@ func (f *fakeUpgradeReader) ListMovieFiles(ids []int) ([]arr.ArrMovieFile, error
 	return f.movieFiles, nil
 }
 func (f *fakeUpgradeReader) ListEpisodeFiles(id int) ([]arr.ArrEpisodeFile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.episodeCalls++
 	return f.episodeFiles[id], nil
 }
@@ -107,5 +112,35 @@ func TestUpgradeSettingsStore(t *testing.T) {
 	}
 	if _, _, err := st.UpgradeSettingsFor("../x"); err == nil {
 		t.Error("a bad instance id should fail")
+	}
+}
+
+// Scores are read only for series that pass the filters.
+func TestBuildUpgradePlanScoresOnlyThePool(t *testing.T) {
+	stats := &arr.ArrSeriesStats{EpisodeFileCount: 1}
+	f := &fakeUpgradeReader{
+		series: []arr.ArrSeries{
+			{ID: 1, Title: "In", Monitored: true, QualityProfileID: 1, Statistics: stats},
+			{ID: 2, Title: "Out", Monitored: false, QualityProfileID: 1, Statistics: stats},
+		},
+		profiles:     []arr.ArrQualityProfile{{ID: 1, UpgradeAllowed: true}},
+		episodeFiles: map[int][]arr.ArrEpisodeFile{1: {{SeriesID: 1}}, 2: {{SeriesID: 2}}},
+	}
+	s := UpgradeSettings{Count: 5, Order: UpgradeOrderScoreLowest}.Normalize()
+	if _, err := BuildUpgradePlan(f, "sonarr", s, planNow); err != nil {
+		t.Fatal(err)
+	}
+	if f.episodeCalls != 1 {
+		t.Errorf("episode files read for %d series, want 1 (the unmonitored one is filtered out)", f.episodeCalls)
+	}
+}
+
+// Past the deadline the score read gives up with an error instead of
+// outliving the request.
+func TestUpgradeEpisodeFilesDeadline(t *testing.T) {
+	f := &fakeUpgradeReader{}
+	_, err := upgradeEpisodeFiles(f, []int{1, 2, 3}, time.Now().Add(-time.Second))
+	if err == nil || f.episodeCalls != 0 {
+		t.Errorf("want an error and no reads past the deadline: %v, %d calls", err, f.episodeCalls)
 	}
 }

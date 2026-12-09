@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -257,9 +258,6 @@ func TestUpgradeSettingsValidate(t *testing.T) {
 			t.Errorf("case %d should fail: %+v", i, s)
 		}
 	}
-	if err := (UpgradeSettings{Count: 1, SearchTag: "rename-checked"}).Normalize().Validate("rename-checked"); err == nil {
-		t.Error("the search tag may not be a rename tag")
-	}
 }
 
 func TestUpgradeItemsReleaseDates(t *testing.T) {
@@ -339,5 +337,33 @@ func TestUpgradeLowestScoresPerSeries(t *testing.T) {
 	UpgradeSetScores(items, scores)
 	if items[0].Score == nil || *items[0].Score != -8200 || items[1].Score != nil {
 		t.Errorf("set scores wrong: %+v", items)
+	}
+}
+
+// The age limit and "has aired" compare calendar days, as the script does:
+// released exactly AgeDays ago counts, whatever the time of day.
+func TestPlanUpgradeAgeUsesCalendarDays(t *testing.T) {
+	edge := item(1, "Edge")
+	late := time.Date(2026, 12, 4, 23, 30, 0, 0, time.UTC) // planNow is the 9th, 12:00
+	edge.Released = &late
+	s := UpgradeSettings{Count: 5, AgeDays: 5}.Normalize()
+	if p := mustPlan(t, s, planInput(edge)); p.Searching != 1 {
+		t.Errorf("released 5 calendar days ago should pass: %+v", p.LeftOut)
+	}
+	later := time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+	si := UpgradeItemsFromSeries([]arr.ArrSeries{{ID: 1, FirstAired: &later}}, planNow)
+	if !si[0].Out {
+		t.Error("a series airing later today counts as out, as in the script")
+	}
+}
+
+// A tag or profile missing from the Arr is a settings error, so the API can
+// tell it from a failed read.
+func TestPlanUpgradeSettingsErrorType(t *testing.T) {
+	s := UpgradeSettings{Count: 1, Tags: []string{"gone"}}.Normalize()
+	_, err := PlanUpgrade(s, planInput(item(1, "A")))
+	var se *UpgradeSettingsError
+	if !errors.As(err, &se) {
+		t.Fatalf("want an UpgradeSettingsError, got %v", err)
 	}
 }

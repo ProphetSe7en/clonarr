@@ -28,6 +28,7 @@ export default {
     upgradePlan: null,
     upgradePlanLoading: false,
     upgradePlanError: '',
+    _upgradePlanReq: 0,
   },
   methods: {
     // Loads the settings when the tab shows a different instance.
@@ -41,6 +42,8 @@ export default {
       this.upgradeLoading = true;
       this.upgradePlan = null;
       this.upgradePlanError = '';
+      this.upgradePlanLoading = false;
+      this._upgradePlanReq = (this._upgradePlanReq || 0) + 1;
       try {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/settings');
         if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || resp.statusText);
@@ -113,20 +116,24 @@ export default {
     async loadUpgradePlan() {
       const id = this.upgradeFor;
       if (!id) return;
+      // A newer request (or an instance switch) makes this one stale.
+      const req = (this._upgradePlanReq || 0) + 1;
+      this._upgradePlanReq = req;
+      const current = () => this._upgradePlanReq === req && this.upgradeFor === id;
       this.upgradePlanLoading = true;
       this.upgradePlanError = '';
       try {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/plan');
         const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(data.error || resp.statusText);
-        if (this.upgradeFor === id) this.upgradePlan = data;
+        if (!resp.ok) throw new Error(data.error || ('The instance did not answer in time (' + resp.status + ')'));
+        if (current()) this.upgradePlan = data;
       } catch (e) {
-        if (this.upgradeFor === id) {
+        if (current()) {
           this.upgradePlan = null;
           this.upgradePlanError = e.message;
         }
       } finally {
-        if (this.upgradeFor === id) this.upgradePlanLoading = false;
+        if (current()) this.upgradePlanLoading = false;
       }
     },
 

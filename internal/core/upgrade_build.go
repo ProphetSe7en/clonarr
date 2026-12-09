@@ -6,6 +6,7 @@ package core
 import (
 	"fmt"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"clonarr/internal/arr"
@@ -36,13 +37,7 @@ func BuildUpgradePlan(c UpgradeReader, appType string, s UpgradeSettings, now ti
 			return nil, err
 		}
 		in.Items = UpgradeItemsFromMovies(movies, now)
-		if s.Order == UpgradeOrderScoreLowest {
-			var ids []int
-			for _, m := range movies {
-				if m.HasFile {
-					ids = append(ids, m.ID)
-				}
-			}
+		in.Scores = func(ids []int) (map[int]int, error) {
 			files, err := c.ListMovieFiles(ids)
 			if err != nil {
 				return nil, err
@@ -51,7 +46,7 @@ func BuildUpgradePlan(c UpgradeReader, appType string, s UpgradeSettings, now ti
 			for _, f := range files {
 				scores[f.MovieID] = f.CustomFormatScore
 			}
-			UpgradeSetScores(in.Items, scores)
+			return scores, nil
 		}
 	case "sonarr":
 		series, err := c.ListSeries()
@@ -59,19 +54,22 @@ func BuildUpgradePlan(c UpgradeReader, appType string, s UpgradeSettings, now ti
 			return nil, err
 		}
 		in.Items = UpgradeItemsFromSeries(series, now)
-		if s.Order == UpgradeOrderScoreLowest {
-			var files []arr.ArrEpisodeFile
-			for _, se := range series {
-				if se.Statistics == nil || se.Statistics.EpisodeFileCount == 0 {
-					continue
+		withFiles := map[int]bool{}
+		for _, se := range series {
+			withFiles[se.ID] = se.Statistics != nil && se.Statistics.EpisodeFileCount > 0
+		}
+		in.Scores = func(ids []int) (map[int]int, error) {
+			var want []int
+			for _, id := range ids {
+				if withFiles[id] {
+					want = append(want, id)
 				}
-				f, err := c.ListEpisodeFiles(se.ID)
-				if err != nil {
-					return nil, err
-				}
-				files = append(files, f...)
 			}
-			UpgradeSetScores(in.Items, UpgradeLowestScores(files))
+			files, err := upgradeEpisodeFiles(c, want, time.Now().Add(upgradeScoreBudget))
+			if err != nil {
+				return nil, err
+			}
+			return UpgradeLowestScores(files), nil
 		}
 	default:
 		return nil, fmt.Errorf("unknown app type %q", appType)
@@ -104,6 +102,64 @@ func BuildUpgradePlan(c UpgradeReader, appType string, s UpgradeSettings, now ti
 		return nil, err
 	}
 	return PlanUpgrade(s, in)
+}
+
+// upgradeScoreBudget is how long reading episode files for the score order
+// may take, kept under the server's 30 s write timeout with room for the
+// other reads.
+const upgradeScoreBudget = 20 * time.Second
+
+// upgradeScoreWorkers is how many series' episode files are read at once.
+const upgradeScoreWorkers = 4
+
+// upgradeEpisodeFiles reads the episode files of the given series, a few at
+// a time, and gives up past deadline rather than outlive the request.
+func upgradeEpisodeFiles(c UpgradeReader, ids []int, deadline time.Time) ([]arr.ArrEpisodeFile, error) {
+	var (
+		mu    sync.Mutex
+		out   []arr.ArrEpisodeFile
+		first error
+		wg    sync.WaitGroup
+	)
+	jobs := make(chan int)
+	for w := 0; w < upgradeScoreWorkers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for id := range jobs {
+				mu.Lock()
+				stop := first != nil
+				mu.Unlock()
+				if stop {
+					continue
+				}
+				f, err := c.ListEpisodeFiles(id)
+				mu.Lock()
+				if err != nil && first == nil {
+					first = err
+				}
+				out = append(out, f...)
+				mu.Unlock()
+			}
+		}()
+	}
+	for _, id := range ids {
+		if time.Now().After(deadline) {
+			mu.Lock()
+			if first == nil {
+				first = fmt.Errorf("reading the episode scores of %d series took too long; try another order or narrow the settings", len(ids))
+			}
+			mu.Unlock()
+			break
+		}
+		jobs <- id
+	}
+	close(jobs)
+	wg.Wait()
+	if first != nil {
+		return nil, first
+	}
+	return out, nil
 }
 
 // upgradeMonitoredValues is which Wanted lists to read for a monitored

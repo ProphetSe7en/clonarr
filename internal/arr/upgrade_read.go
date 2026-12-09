@@ -14,7 +14,8 @@ import (
 const pageSize = 500
 
 // maxPages caps how many pages of one list are read, so a broken paging
-// answer cannot loop for ever. 100 pages of 500 is 50,000 records.
+// answer cannot loop for ever. 100 pages of 500 is 50,000 records; past
+// that the records read so far are used, as the script does.
 const maxPages = 100
 
 // pagedList is the envelope of the Arr's paged lists.
@@ -45,7 +46,8 @@ func listPages[T any](c *ArrClient, path, what string, q url.Values) ([]T, error
 			return out, nil
 		}
 	}
-	return nil, fmt.Errorf("%s: more than %d records", what, maxPages*pageSize)
+	// As the script does: past the cap, go on with what was read.
+	return out, nil
 }
 
 // --- Wanted ---

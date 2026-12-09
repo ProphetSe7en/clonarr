@@ -124,9 +124,8 @@ func (s UpgradeSettings) Normalize() UpgradeSettings {
 	return s
 }
 
-// Validate checks normalized settings. renameTags are tag labels the rename
-// feature uses on the same instance, which the search tag may not be.
-func (s UpgradeSettings) Validate(renameTags ...string) error {
+// Validate checks normalized settings.
+func (s UpgradeSettings) Validate() error {
 	if s.Count < 1 || s.Count > UpgradeMaxCount {
 		return fmt.Errorf("searches per run must be 1 to %d", UpgradeMaxCount)
 	}
@@ -157,11 +156,6 @@ func (s UpgradeSettings) Validate(renameTags ...string) error {
 	for _, t := range s.Tags {
 		if t == s.SearchTag {
 			return fmt.Errorf("the search tag cannot also be one of the tags to search: each turn would only search what the last one did")
-		}
-	}
-	for _, t := range renameTags {
-		if t != "" && strings.EqualFold(t, s.SearchTag) {
-			return fmt.Errorf("the search tag %q is already used for renaming", s.SearchTag)
 		}
 	}
 	if s.AgeDays < 0 || s.MaxGrabs < 0 {
@@ -225,7 +219,7 @@ func UpgradeItemsFromSeries(series []arr.ArrSeries, now time.Time) []UpgradeItem
 	out := make([]UpgradeItem, 0, len(series))
 	for _, s := range series {
 		hasFiles := s.Statistics != nil && s.Statistics.EpisodeFileCount > 0
-		aired := s.FirstAired != nil && !s.FirstAired.IsZero() && !s.FirstAired.After(now)
+		aired := s.FirstAired != nil && !s.FirstAired.IsZero() && !utcDay(*s.FirstAired).After(utcDay(now))
 		var released *time.Time
 		if s.FirstAired != nil && !s.FirstAired.IsZero() {
 			t := *s.FirstAired
@@ -287,6 +281,10 @@ type UpgradeInput struct {
 	Queue    []arr.ArrQueueRecord
 	Commands []arr.ArrCommand
 	Now      time.Time
+	// Scores, for the score-lowest order, returns the score of each of the
+	// given item ids (see UpgradeItem.Score). Called once, with only the
+	// items that pass every filter.
+	Scores func(ids []int) (map[int]int, error)
 }
 
 // UpgradeLeftOut counts the items each filter left out, in the order the
@@ -351,6 +349,12 @@ type UpgradePlan struct {
 	MakesIgnoreTag bool `json:"makesIgnoreTag,omitempty"`
 }
 
+// UpgradeSettingsError is a plan error caused by the saved settings (a tag
+// or quality profile the Arr no longer has), as opposed to a failed read.
+type UpgradeSettingsError struct{ Msg string }
+
+func (e *UpgradeSettingsError) Error() string { return e.Msg }
+
 // PlanUpgrade works out the next run. s must be normalized and valid. It
 // fails for a tag or quality profile in the settings the Arr does not have.
 func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
@@ -373,7 +377,7 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 	for _, label := range s.Tags {
 		id, ok := tagIDs[label]
 		if !ok {
-			return nil, fmt.Errorf("the Arr has no tag %q", label)
+			return nil, &UpgradeSettingsError{fmt.Sprintf("the Arr has no tag %q", label)}
 		}
 		want[id] = true
 	}
@@ -394,12 +398,14 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 	profiles := map[int]bool{}
 	for _, id := range s.QualityProfiles {
 		if !known[id] {
-			return nil, fmt.Errorf("the Arr has no quality profile with id %d", id)
+			return nil, &UpgradeSettingsError{fmt.Sprintf("the Arr has no quality profile with id %d; was it removed after the settings were saved?", id)}
 		}
 		profiles[id] = true
 	}
 
-	latest := in.Now.AddDate(0, 0, -s.AgeDays)
+	// Calendar days, as the script compares them: with 5 days on the 20th,
+	// released on the 15th or before.
+	latest := utcDay(in.Now).AddDate(0, 0, -s.AgeDays)
 	var pool []UpgradeItem
 	for _, it := range in.Items {
 		tags := map[int]bool{}
@@ -421,11 +427,22 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 			plan.LeftOut.Profile++
 		case s.AgeDays > 0 && it.Released == nil:
 			plan.LeftOut.NoDate++
-		case s.AgeDays > 0 && it.Released.After(latest):
+		case s.AgeDays > 0 && utcDay(*it.Released).After(latest):
 			plan.LeftOut.TooNew++
 		default:
 			pool = append(pool, it)
 		}
+	}
+	if s.Order == UpgradeOrderScoreLowest && in.Scores != nil && len(pool) > 0 {
+		ids := make([]int, len(pool))
+		for i, it := range pool {
+			ids[i] = it.ID
+		}
+		scores, err := in.Scores(ids)
+		if err != nil {
+			return nil, err
+		}
+		UpgradeSetScores(pool, scores)
 	}
 	sortUpgradePool(pool, s.Order)
 	plan.Pool = len(pool)
@@ -598,6 +615,12 @@ func UpgradeSetScores(items []UpgradeItem, scores map[int]int) {
 			items[i].Score = &v
 		}
 	}
+}
+
+// utcDay is the calendar day of t in UTC, at midnight.
+func utcDay(t time.Time) time.Time {
+	t = t.UTC()
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 func sortKey(it UpgradeItem) string {
