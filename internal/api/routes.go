@@ -167,6 +167,9 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/instances/{id}/rename/run", s.handleRenameRunStart)
 	mux.HandleFunc("GET /api/instances/{id}/rename/run", s.handleRenameRunGet)
 	mux.HandleFunc("POST /api/instances/{id}/rename/run/stop", s.handleRenameRunStop)
+	mux.HandleFunc("GET /api/instances/{id}/upgrade/settings", s.handleUpgradeSettingsGet)
+	mux.HandleFunc("PUT /api/instances/{id}/upgrade/settings", s.handleUpgradeSettingsPut)
+	mux.HandleFunc("GET /api/instances/{id}/upgrade/plan", s.handleUpgradePlan)
 
 	// Scoring Sandbox
 	mux.HandleFunc("POST /api/prowlarr/test", s.handleTestProwlarr)
