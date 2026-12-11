@@ -1368,6 +1368,7 @@ func markGrabs(run, found *UpgradeRun, waiting []UpgradeGrab) {
 		if f, ok := by[g.Download]; ok && g.Download != "" {
 			run.Grabs[i].Status, run.Grabs[i].Why = f.Status, f.Why
 			run.Grabs[i].ImportedQuality, run.Grabs[i].ImportedScore = f.ImportedQuality, f.ImportedScore
+			run.Grabs[i].ImportedScored = f.ImportedScored
 		}
 	}
 }

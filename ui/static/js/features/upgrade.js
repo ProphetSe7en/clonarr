@@ -453,24 +453,33 @@ export default {
       const bySearch = {};
       const byDl = {};
       const row = (e) => { const r = { key: (e.key || e.t + e.k) + ':' + e.i, title: e.title, events: [] }; rows.push(r); return r; };
-      for (const { e } of evs) {
-        let r;
-        const sk = e.run + ':' + e.i;
-        if (e.k === 'search') {
-          r = row(e);
-          bySearch[sk] = r;
-        } else if (e.k === 'grab') {
-          r = bySearch[sk] || row(e);
-          bySearch[sk] = r;
-          const d = dl(e);
-          if (d) byDl[d] = r;
-        } else {
-          const d = dl(e);
-          r = (d && byDl[d]) || row(e);
+      // Searches first, then grabs, then what came of them: a run logs a
+      // grab a moment before its search, so time order alone would split them.
+      for (const pass of ['search', 'grab', 'rest']) {
+        for (const { e } of evs) {
+          const k = e.k === 'search' || e.k === 'grab' ? e.k : 'rest';
+          if (k !== pass) continue;
+          let r;
+          const sk = e.run + ':' + e.i;
+          if (e.k === 'search') {
+            r = row(e);
+            bySearch[sk] = r;
+          } else if (e.k === 'grab') {
+            r = bySearch[sk] || row(e);
+            bySearch[sk] = r;
+            const d = dl(e);
+            if (d) byDl[d] = r;
+          } else {
+            const d = dl(e);
+            r = (d && byDl[d]) || row(e);
+          }
+          r.events.push(e);
         }
-        r.events.push(e);
       }
-      for (const r of rows) Object.assign(r, this._upgradeRowSummary(r.events));
+      for (const r of rows) {
+        r.events.sort((a, b) => ((rank[a.k] || 0) - (rank[b.k] || 0)) || ((Date.parse(a.t) || 0) - (Date.parse(b.t) || 0)));
+        Object.assign(r, this._upgradeRowSummary(r.events));
+      }
       rows.sort((a, b) => b.at - a.at);
       this._upgradeHistSrc = this.upgradeHistory;
       this._upgradeHistRows = rows;
@@ -483,12 +492,12 @@ export default {
       const of = (k) => evs.filter(e => e.k === k);
       const search = of('search')[0];
       const grabs = of('grab'), ups = of('upgrade'), fails = of('grab-failed');
-      const last = evs[evs.length - 1];
+      const last = evs.reduce((a, e) => ((Date.parse(e.t) || 0) >= (Date.parse(a.t) || 0) ? e : a), evs[0]);
       const first = search || evs[0];
       let status = 'search';
       if (grabs.length || ups.length || fails.length) {
         const n = Math.max(grabs.length, 1);
-        if (ups.length >= n) status = 'upgrade';
+        if (ups.length >= n || (ups.length && ups.length + fails.length >= n)) status = 'upgrade';
         else if (fails.length && ups.length + fails.length >= n) status = 'grab-failed';
         else status = 'grab';
       }
