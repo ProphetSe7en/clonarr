@@ -151,6 +151,10 @@ Always run a **Dry-run** first when you try something new, and keep backups of y
 
 Clonarr is developed with active AI assistance (Claude, Anthropic) under human direction. Design decisions, code review, testing against real Radarr and Sonarr instances, and releases are done by ProphetSe7en. Issues and pull requests are reviewed by a person. See [Development notes](docs/DEVELOPMENT.md) for working on the code.
 
+## Sponsoring
+
+Clonarr is free and open source. If you like it and want to support its development, you can sponsor it on [GitHub Sponsors](https://github.com/sponsors/ProphetSe7en) or [Ko-fi](https://ko-fi.com/prophetse7en), once or monthly. Thank you either way.
+
 ## License
 
 [MIT](LICENSE)

@@ -613,3 +613,17 @@ body:has(.sidebar.collapsed) .sidebar-trash-popover {
 .up-nav-run:hover { text-decoration: underline; }
 @keyframes up-nav-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .up-nav-dot { animation: none; } }
+
+/* Support: quieter than the other items; the heart takes colour on hover. */
+.sidebar-support { color: var(--text-muted); font-size: 12.5px; }
+.sidebar-support .sidebar-nav-icon { opacity: 0.7; }
+.sidebar-support:hover .sidebar-nav-icon { opacity: 1; color: var(--accent-red); }
+
+/* Support card at the top of About. */
+.about-support { padding: 20px; margin-bottom: 16px; }
+.about-support-title { font-weight: 600; font-size: 15px; color: var(--text-primary); margin-bottom: 8px; }
+.about-support-text { font-size: 13px; color: var(--text-muted); line-height: 1.6; }
+.about-support-links { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+.about-support-btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.about-support-btn:hover svg { color: var(--accent-red); }
+.about-support-note { margin-top: 10px; font-size: 12px; color: var(--text-muted); }

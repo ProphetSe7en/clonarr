@@ -29,8 +29,8 @@ https://github.com/prophetse7en/clonarr/blob/main/CHANGELOG.md
   </Changes>
   <ExtraParams/>
   <PostArgs/>
-  <DonateText/>
-  <DonateLink/>
+  <DonateText>Clonarr is free and open source. If you like it, you can support its development on Ko-fi.</DonateText>
+  <DonateLink>https://ko-fi.com/prophetse7en</DonateLink>
   <Requires>Radarr or Sonarr instance with API access. See project page for setup instructions.</Requires>
   <Config Name="WebUI" Target="6060" Default="6060" Mode="tcp" Description="Web UI port" Type="Port" Display="always" Required="true" Mask="false">6060</Config>
   <Config Name="Config Path" Target="/config" Default="/mnt/user/appdata/clonarr" Mode="rw" Description="Configuration, profiles, sync history, and TRaSH Guides cache" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/clonarr</Config>
