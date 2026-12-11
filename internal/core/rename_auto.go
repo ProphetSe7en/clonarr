@@ -154,16 +154,18 @@ type RenameAutoResult struct {
 	Error string
 	// Checked items with something to rename (errors left out).
 	Found int
-	Run   *RenameRun
-	Later int
-	Look  int
+	// Errors: items the check could not read.
+	Errors int
+	Run    *RenameRun
+	Later  int
+	Look   int
 }
 
 // RenameAutoNotice describes an automatic run for the notification agents.
 func RenameAutoNotice(res RenameAutoResult, instanceName string) UpgradeRunNotice {
 	n := UpgradeRunNotice{Title: "Rename (automatic) · " + instanceName, Color: upgradeColorBlue, Severity: NotificationSeverityInfo}
 	var b strings.Builder
-	renamed, files, folders, failed := 0, 0, 0, 0
+	renamed, files, folders, failed, skipped := 0, 0, 0, 0, 0
 	var lines []string
 	if res.Run != nil {
 		for _, it := range res.Run.Items {
@@ -172,10 +174,14 @@ func RenameAutoNotice(res RenameAutoResult, instanceName string) UpgradeRunNotic
 				renamed++
 			case RenameFailed:
 				failed++
+			default:
+				skipped++
 			}
-			files += len(it.Files)
-			if it.Folder != nil {
-				folders++
+			if it.Status == RenameRenamed {
+				files += len(it.Files)
+				if it.Folder != nil {
+					folders++
+				}
 			}
 			what := []string{}
 			if it.Folder != nil {
@@ -203,8 +209,10 @@ func RenameAutoNotice(res RenameAutoResult, instanceName string) UpgradeRunNotic
 	switch {
 	case res.Error != "":
 		fmt.Fprintf(&b, "**Could not run:** %s\n", res.Error)
-	case res.Found == 0:
+	case res.Found == 0 && res.Errors == 0:
 		b.WriteString("Every file and folder already has the name the instance gives it.\n")
+	case res.Found == 0:
+		fmt.Fprintf(&b, "Nothing renamed: %d %s could not be checked.\n", res.Errors, pick(res.Errors, "item", "items"))
 	default:
 		fmt.Fprintf(&b, "%d renamed (%d %s, %d %s).", renamed, files, pick(files, "file", "files"), folders, pick(folders, "folder", "folders"))
 		if res.Later > 0 {
@@ -213,10 +221,19 @@ func RenameAutoNotice(res RenameAutoResult, instanceName string) UpgradeRunNotic
 		if res.Look > 0 {
 			fmt.Fprintf(&b, " %d to look at first: open Check files in clonarr.", res.Look)
 		}
+		if skipped > 0 {
+			fmt.Fprintf(&b, " %d not done (see below).", skipped)
+		}
+		if res.Errors > 0 {
+			fmt.Fprintf(&b, " %d could not be checked.", res.Errors)
+		}
 		b.WriteString("\n")
 	}
+	stopped := res.Run != nil && (res.Run.Stopped != "" || res.Run.Cancelled)
 	if res.Run != nil && res.Run.Stopped != "" {
 		fmt.Fprintf(&b, "\n**Stopped:** %s\n", res.Run.Stopped)
+	} else if res.Run != nil && res.Run.Cancelled {
+		b.WriteString("\n**Stopped** by the user.\n")
 	}
 	head := b.String()
 	if len(lines) > 0 {
@@ -230,11 +247,11 @@ func RenameAutoNotice(res RenameAutoResult, instanceName string) UpgradeRunNotic
 		b.WriteString(l + "\n")
 	}
 	switch {
-	case res.Error != "" || failed > 0 || (res.Run != nil && res.Run.Stopped != ""):
+	case res.Error != "" || failed > 0 || stopped || res.Errors > 0:
 		n.Color, n.Severity = upgradeColorRed, NotificationSeverityWarning
 	case renamed > 0:
 		n.Color = upgradeColorGreen
-	case res.Look == 0:
+	case res.Look == 0 && skipped == 0:
 		n.Quiet = true
 	}
 	n.Message = strings.TrimSpace(b.String())

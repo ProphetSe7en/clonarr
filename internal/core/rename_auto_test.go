@@ -68,4 +68,12 @@ func TestRenameAutoNotice(t *testing.T) {
 	if look.Quiet {
 		t.Error("items to look at sent as quiet")
 	}
+	bad := RenameAutoNotice(RenameAutoResult{Errors: 3}, "Radarr")
+	if bad.Quiet || !strings.Contains(bad.Message, "3 items could not be checked") {
+		t.Errorf("unreadable items: %+v", bad)
+	}
+	stop := RenameAutoNotice(RenameAutoResult{Found: 1, Run: &RenameRun{Cancelled: true}}, "Radarr")
+	if stop.Color != upgradeColorRed || !strings.Contains(stop.Message, "Stopped** by the user") {
+		t.Errorf("user stop: %+v", stop)
+	}
 }

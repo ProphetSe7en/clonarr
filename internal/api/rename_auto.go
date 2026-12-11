@@ -157,9 +157,23 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	}
 	res := core.RenameAutoResult{AppType: inst.Type}
 	report := func() {
-		if ctx.Err() == nil {
+		if _, ok := s.Core.Config.GetInstance(inst.ID); ok && ctx.Err() == nil {
 			s.Core.NotifyRenameAuto(res, inst.Name)
 		}
+	}
+	// A check the user ran a moment ago may still be open in their window:
+	// the automatic one would replace it. Try again in an hour.
+	if last := s.Core.RenameScans.Get(inst.ID); last != nil && !last.Running && last.Finished != nil &&
+		time.Since(*last.Finished) < 15*time.Minute {
+		renameSchedMu.Lock()
+		if cur, err := s.Core.Library.RenameAutoFor(inst.ID); err == nil && cur.Interval() > 0 {
+			t := time.Now().Add(time.Hour).UTC()
+			cur.Next = &t
+			_ = s.Core.Library.SetRenameAuto(inst.ID, cur)
+		}
+		renameSchedMu.Unlock()
+		log.Printf("rename: automatic run on %s put off an hour: a check was run there a moment ago", inst.Name)
+		return
 	}
 	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
 	if _, err := client.TestConnection(); err != nil {
@@ -182,6 +196,9 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 		report()
 		return
 	}
+	// Get returns the instance's latest check: stop following if it is no
+	// longer ours (the user started one), never pick from someone else's.
+	started := scan.Started
 	for scan != nil && scan.Running {
 		select {
 		case <-ctx.Done():
@@ -189,6 +206,10 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 		case <-time.After(2 * time.Second):
 		}
 		scan = s.Core.RenameScans.Get(inst.ID)
+	}
+	if scan != nil && !scan.Started.Equal(started) {
+		log.Printf("rename: automatic run on %s left off: another check was started", inst.Name)
+		return
 	}
 	if scan == nil || scan.Cancelled {
 		log.Printf("rename: automatic run on %s: the check was stopped", inst.Name)
@@ -203,6 +224,8 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	for _, it := range scan.Items {
 		if it.Error == "" {
 			res.Found++
+		} else {
+			res.Errors++
 		}
 	}
 	picks, later, look := core.RenameAutoPicks(scan, a.Max)
@@ -231,7 +254,8 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 		return
 	}
 	log.Printf("rename: automatic run %s on %s: renaming %d item(s)", run.ID, inst.Name, len(picks))
-	for run != nil && run.Running {
+	runID := run.ID
+	for run != nil && run.Running && run.ID == runID {
 		select {
 		case <-ctx.Done():
 			return
@@ -239,8 +263,15 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 		}
 		run = s.Core.RenameScans.GetRun(inst.ID)
 	}
+	if run != nil && run.ID != runID {
+		run = nil
+	}
 	res.Run = run
 	if run != nil {
+		// Picks the run never reached (stopped early) wait for the next.
+		if n := len(picks) - len(run.Items); n > 0 {
+			res.Later += n
+		}
 		log.Printf("rename: automatic run %s on %s ended: %d item(s) done%s", run.ID, inst.Name, run.Done, renameStopNote(run))
 	}
 	report()
