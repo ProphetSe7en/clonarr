@@ -737,6 +737,7 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 			break
 		}
 		st, err := r.wait([]int{c.ID}, r.t.SearchWait)
+		r.say("Searching")
 		if err != nil {
 			return r.leaveUnfinished(b.ID, name, ids, upgradeSince(sent, queued), before, nil, err)
 		}
@@ -750,6 +751,7 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 	// run to finish, rather than going on to the next search while this
 	// one may still be running in the Arr.
 	status, err := r.wait(ids, r.t.SearchWait)
+	r.say("Reading the grabs")
 	if err != nil {
 		return r.leaveUnfinished(b.ID, name, ids, since, before, nil, err)
 	}
@@ -953,6 +955,7 @@ func (r *upgradeRunner) finishLast() (bool, error) {
 	u := r.state.Searching
 	r.say("Checking the last run's search")
 	status, err := r.wait(u.Commands, 0)
+	r.say("Reading the grabs")
 	if err != nil {
 		return false, err
 	}
