@@ -58,6 +58,14 @@
 
       <div class="sidebar-section-label" x-show="!sidebarCollapsed">Library</div>
 
+      <a class="sidebar-nav-item" :class="{ active: currentSection === 'overview' }"
+         :href="navHref('overview')"
+         :aria-current="currentSection === 'overview' ? 'page' : null"
+         x-tt="sidebarCollapsed ? 'Overview' : null">
+        <span class="sidebar-nav-icon"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 16v-4"/><path d="M11 16V8"/><path d="M15 16v-6"/><path d="M19 16V5"/></svg></span>
+        <span class="sidebar-nav-label" x-show="!sidebarCollapsed">Overview</span>
+      </a>
+
       <!-- Profiles. Collapsed sidebar: hover opens a sub-nav flyout (VS Code
            activity-bar pattern). Click on the icon itself still navigates
            normally to the default sub-tab — popup is purely additive for

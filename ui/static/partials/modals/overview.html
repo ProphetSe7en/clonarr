@@ -1,0 +1,212 @@
+{{define "modals/overview"}}
+  <!-- Overview: Add card -->
+  <template x-if="ovPickerOpen">
+    <div class="modal-overlay" @keydown.escape.window="ovPickerOpen = false">
+      <div class="modal ov-picker" role="dialog" aria-modal="true" aria-label="Add card" x-trap.noscroll.inert="ovPickerOpen">
+        <div class="modal-title">Add card</div>
+        <p class="ov-hint ov-picker-hint">Pick a ready-made card, or make your own from what the files are and your tags.</p>
+        <div class="ov-preset-list">
+          <template x-for="p in ovPresetList()" :key="p.id">
+            <div class="ov-preset" :style="{ '--ov-c': p.color }">
+              <i class="ov-preset-dot"></i>
+              <div class="ov-preset-text">
+                <div class="ov-preset-name" x-text="p.title"></div>
+                <div class="ov-preset-desc" x-text="p.desc"></div>
+              </div>
+              <span class="ov-preset-on" x-show="p.onPage">On the page</span>
+              <button type="button" class="btn btn-sm" x-show="!p.onPage" @click="ovAddPreset(p)">Add</button>
+            </div>
+          </template>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn" @click="ovPickerOpen = false">Close</button>
+          <button type="button" class="btn btn-primary" @click="ovMakeOwn()">Make your own</button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Overview: add or change a card -->
+  <template x-if="ovEditorOpen">
+    <div class="modal-overlay" @keydown.escape.window="ovEditorOpen = false">
+      <div class="modal ov-editor" role="dialog" aria-modal="true" aria-label="Card" x-trap.noscroll.inert="ovEditorOpen">
+        <div class="modal-title" x-text="ovEditor.index == null ? 'Add card' : 'Change card'"></div>
+        <div class="ov-ed-section">
+          <div class="ov-ed-head"><span class="ov-ed-title">Card type</span></div>
+          <div class="ov-seg ov-seg-wrap">
+            <button type="button" :class="ovEditor.card.kind === 'pct' && 'is-on'" @click="ovEditorSetKind('pct')">Percentage</button>
+            <button type="button" :class="ovEditor.card.kind === 'num' && 'is-on'" @click="ovEditorSetKind('num')">Number</button>
+            <button type="button" :class="ovEditor.card.kind === 'bars' && 'is-on'" @click="ovEditorSetKind('bars')">Breakdown bars</button>
+            <button type="button" :class="ovEditor.card.kind === 'profiles' && 'is-on'" @click="ovEditorSetKind('profiles')">Per profile</button>
+          </div>
+        </div>
+
+        <div x-show="ovEditor.card.kind === 'num'">
+          <div class="ov-ed-section">
+            <div class="ov-ed-head"><span class="ov-ed-title">What to count</span></div>
+            <div class="ov-seg ov-seg-wrap">
+              <template x-for="st in ovNumSets()" :key="st.key">
+                <button type="button" :class="ovEditor.card.set === st.key && 'is-on'" @click="ovEditorSetNumSet(st.key)" x-text="st.label"></button>
+              </template>
+            </div>
+          </div>
+          <div class="ov-ed-section">
+            <div class="ov-ed-head"><span class="ov-ed-title">Show</span></div>
+            <div class="ov-seg">
+              <button type="button" :class="ovEditor.card.show !== 'size' && 'is-on'" @click="ovEditor.card.show = 'count'">How many</button>
+              <button type="button" :class="ovEditor.card.show === 'size' && 'is-on'" :disabled="ovEditorNoFile()" @click="ovEditor.card.show = 'size'">Size on disk</button>
+            </div>
+          </div>
+          <div class="ov-ed-sub ov-ed-note">Optional: narrow it down with the picks below, for example 4K or a tag. With no picks the card counts all of them.</div>
+        </div>
+
+        <div class="ov-ed-section" x-show="ovEditor.card.kind === 'bars'">
+          <div class="ov-ed-head">
+            <span class="ov-ed-title">Bars to show</span>
+            <span class="ov-ed-sub" x-text="'How the ' + (ovIsSonarr() ? 'episodes' : 'movies') + ' on disk split up'"></span>
+          </div>
+          <div class="ov-picks">
+            <template x-for="b in ovBarKeys()" :key="b.key">
+              <button type="button" class="ov-pick" :class="(ovEditor.card.bars || []).includes(b.key) && 'is-on'" :aria-pressed="(ovEditor.card.bars || []).includes(b.key) ? 'true' : 'false'" :style="{ '--pick-c': 'var(--app-color)' }"
+                      @click="ovToggle(ovEditor.card.bars, b.key)"><i></i><span x-text="b.label"></span></button>
+            </template>
+          </div>
+        </div>
+
+        <div class="ov-ed-section" x-show="ovEditor.card.kind === 'profiles'">
+          <div class="ov-ed-head"><span class="ov-ed-title">Show per profile</span></div>
+          <div class="ov-seg">
+            <button type="button" :class="ovEditor.card.metric !== 'cutoff' && 'is-on'" @click="ovEditor.card.metric = 'disk'">On disk and missing</button>
+            <button type="button" :class="ovEditor.card.metric === 'cutoff' && 'is-on'" @click="ovEditor.card.metric = 'cutoff'">Cutoff</button>
+          </div>
+          <div class="ov-ed-sub ov-ed-note-top" x-show="ovEditor.card.metric === 'cutoff'">Files at the profile's cutoff, and files the Arr would still upgrade because the quality or the score is under the cutoff.</div>
+        </div>
+
+        <div x-show="ovEditor.card.kind === 'pct' || ovEditor.card.kind === 'num'">
+          <div class="ov-ed-section" x-show="!ovEditorNoFile()">
+            <div class="ov-ed-head">
+              <span class="ov-ed-title">What the file is</span>
+              <span class="ov-ed-sub">Resolution, source, and the score against the profile</span>
+            </div>
+            <div class="ov-picks">
+              <template x-for="p in ovPropList()" :key="p.key">
+                <button type="button" class="ov-pick" :class="ovEditor.card.props.includes(p.key) && 'is-on'" :style="{ '--pick-c': p.color }"
+                        @click="ovToggle(ovEditor.card.props, p.key, ovEditor.card.notProps)"><i></i><span x-text="p.label"></span></button>
+              </template>
+            </div>
+          </div>
+
+          <div class="ov-ed-section">
+            <button type="button" class="ov-adv-toggle" :aria-expanded="ovEditor.tagsOpen ? 'true' : 'false'" @click="ovEditor.tagsOpen = !ovEditor.tagsOpen">
+              <span x-text="ovEditor.tagsOpen ? '▾' : '▸'"></span> Tags
+              <span class="ov-ed-sub ov-tag-sum" x-text="ovTagSummary()"></span>
+            </button>
+            <div x-show="ovEditor.tagsOpen" class="ov-adv">
+              <input class="input ov-tag-search" type="search" x-show="ovAllTags().length > 12" x-model="ovEditor.tagQuery" placeholder="Find a tag" aria-label="Find a tag">
+              <div class="ov-picks">
+                <template x-for="t in ovEditorTags()" :key="t">
+                  <button type="button" class="ov-pick is-tag" :class="ovEditor.card.tags.includes(t) && 'is-on'" :style="{ '--pick-c': ovTagColor() }"
+                          @click="ovToggle(ovEditor.card.tags, t, ovEditor.card.notTags)"><i></i><span x-text="t"></span></button>
+                </template>
+                <span class="ov-ed-sub" x-show="!ovAllTags().length">No tags in this library</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="ov-ed-section" x-show="ovPickCount(ovEditor.card) > 1">
+            <div class="ov-ed-head"><span class="ov-ed-title">A title counts when it has</span></div>
+            <div class="ov-seg">
+              <button type="button" :class="ovEditor.card.match !== 'any' && 'is-on'" @click="ovEditor.card.match = 'all'">All of them</button>
+              <button type="button" :class="ovEditor.card.match === 'any' && 'is-on'" @click="ovEditor.card.match = 'any'">Any of them</button>
+            </div>
+          </div>
+
+          <div class="ov-ed-section">
+            <button type="button" class="ov-adv-toggle" :aria-expanded="ovEditor.advanced ? 'true' : 'false'" @click="ovEditor.advanced = !ovEditor.advanced">
+              <span x-text="ovEditor.advanced ? '▾' : '▸'"></span> Leave out titles <span class="ov-ed-sub">(advanced)</span>
+            </button>
+            <div x-show="ovEditor.advanced" class="ov-adv">
+              <div class="ov-ed-sub ov-ed-note-top">A title with any of these is not counted, even when it matches the picks above.</div>
+              <div class="ov-picks">
+                <template x-for="p in ovPropList()" :key="'n' + p.key">
+                  <button type="button" class="ov-pick is-not" :class="ovEditor.card.notProps.includes(p.key) && 'is-on'" :style="{ '--pick-c': p.color }"
+                          @click="ovToggle(ovEditor.card.notProps, p.key, ovEditor.card.props)"><i></i><span x-text="p.label"></span></button>
+                </template>
+                <template x-for="t in ovEditorTags()" :key="'n' + t">
+                  <button type="button" class="ov-pick is-not is-tag" :class="ovEditor.card.notTags.includes(t) && 'is-on'" :style="{ '--pick-c': ovTagColor() }"
+                          @click="ovToggle(ovEditor.card.notTags, t, ovEditor.card.tags)"><i></i><span x-text="t"></span></button>
+                </template>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ov-ed-fields">
+          <label class="ov-ed-label" x-show="ovEditor.card.kind === 'pct'">Compared with</label>
+          <select class="input" x-show="ovEditor.card.kind === 'pct'" x-model="ovEditor.card.base">
+            <template x-for="b in ovBaseList()" :key="b.key">
+              <option :value="b.key" x-text="b.label" :selected="b.key === ovEditor.card.base"></option>
+            </template>
+          </select>
+          <label class="ov-ed-label">Name</label>
+          <input type="text" class="input" maxlength="80" x-model="ovEditor.card.name" :placeholder="ovEditorName()">
+          <label class="ov-ed-label" x-show="ovEditor.card.kind === 'pct' || ovEditor.card.kind === 'num'">Colour</label>
+          <div class="ov-swatches" x-show="ovEditor.card.kind === 'pct' || ovEditor.card.kind === 'num'">
+            <template x-for="c in ovColorList()" :key="c">
+              <button type="button" class="ov-swatch" :class="ovEditor.card.color === c && 'is-on'" :style="{ background: ovColorVar(c) }" @click="ovEditor.card.color = c" :aria-label="c"></button>
+            </template>
+          </div>
+        </div>
+        <div class="ov-editor-preview" x-show="ovEditor.card.kind === 'pct' && ovEditorValid()" :style="{ '--ov-c': ovColorVar(ovEditor.card.color) }">
+          <strong x-text="ovPctText(ovStats(ovEditor.card).pct) + '%'"></strong>
+          <span><span x-text="ovOfText(ovEditor.card)"></span><span class="ov-ed-rule" x-text="ovRuleText(ovEditor.card)"></span></span>
+        </div>
+        <div class="ov-editor-preview" x-show="ovEditor.card.kind === 'num'" :style="{ '--ov-c': ovColorVar(ovEditor.card.color) }">
+          <strong x-text="ovNumValue(ovEditor.card)"></strong>
+          <span x-text="ovNumLabel(ovEditor.card)"></span>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn" @click="ovEditorOpen = false">Cancel</button>
+          <button type="button" class="btn btn-primary" @click="ovEditorSave()" :disabled="!ovEditorValid()" x-text="ovEditor.index == null ? 'Add' : 'Save'"></button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Overview: the titles behind a card -->
+  <template x-if="ovListOpen">
+    <div class="modal-overlay" @click.self="ovListOpen = false" @keydown.escape.window="ovListOpen = false">
+      <div class="modal ov-list" role="dialog" aria-modal="true" aria-label="Titles" x-trap.noscroll.inert="ovListOpen">
+        <div class="ov-list-head">
+          <div>
+            <div class="modal-title" x-text="ovListTitle(ovList.card)"></div>
+            <div class="ov-hint" x-text="ovListSub(ovList.card)"></div>
+          </div>
+          <input type="search" class="input" x-model="ovList.query" placeholder="Search titles" aria-label="Search titles">
+        </div>
+        <div class="ov-list-body">
+          <table class="ov-table">
+            <thead><tr><th>Title</th><th x-show="ovIsSonarr()" x-text="ovList.card.kind === 'num' && ovList.card.set === 'missing' ? 'Missing' : 'Episodes'"></th><th>Profile</th><th>Resolution</th><th>Source</th><th>Score</th><th>Tags</th></tr></thead>
+            <tbody>
+              <template x-for="it in ovListRows()" :key="it.id">
+                <tr>
+                  <td x-text="it.title"></td>
+                  <td x-show="ovIsSonarr()" x-text="ovListEpisodes(it)"></td>
+                  <td x-text="ovProfileName(it)"></td>
+                  <td x-text="ovResLabel(it)"></td>
+                  <td x-text="it.source"></td>
+                  <td x-text="ovBandLabel(it)"></td>
+                  <td><template x-for="t in it.tags" :key="t"><span class="ov-tag" x-text="t"></span></template></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+          <p class="ov-hint" x-show="ovList.rows.length > 300" x-text="'Showing the first 300 of ' + ovFmt(ovList.rows.length) + '. Search to narrow it down.'"></p>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn" @click="ovListOpen = false">Close</button>
+        </div>
+      </div>
+    </div>
+  </template>
+{{end}}

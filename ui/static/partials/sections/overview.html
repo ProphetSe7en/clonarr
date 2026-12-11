@@ -1,0 +1,201 @@
+{{define "sections/overview"}}
+      <!-- ===== Overview: cards about the library of the active app. The
+           user picks, changes, moves and removes the cards. ===== -->
+      <div class="page ov" x-show="currentSection === 'overview'" x-cloak
+           x-effect="if (currentSection === 'overview') { activeAppType; ovInstanceId(); ovOnShow(); }">
+        <div class="ov-head">
+          <div>
+            <div class="ov-title">Overview</div>
+            <div class="ov-desc" x-text="'What your ' + ovAppName() + ' library holds and what clonarr is doing with it. Click a card to see what is behind it.'"></div>
+          </div>
+          <div class="ov-actions">
+            <span class="ov-updated" x-text="ovUpdatedText()"></span>
+            <button class="btn btn-sm" @click="ovRefresh()" :disabled="ovIsLoading()" x-tt="'Read the library again'">Refresh</button>
+            <button class="btn btn-sm" :class="ovEditing && 'btn-primary'" :disabled="!ovServerLoaded" @click="ovEditing = !ovEditing" x-text="ovEditing ? 'Done' : 'Customize'"></button>
+          </div>
+        </div>
+
+        <div class="ov-meta" x-show="ovInstances().length > 1">
+          <span x-text="ovAppName() + ':'"></span>
+          <template x-if="ovInstanceButtons()">
+            <div class="ov-seg ov-inst" role="group" aria-label="Instance">
+              <template x-for="inst in ovInstances()" :key="inst.id">
+                <button type="button" :class="ovInstanceId() === inst.id && 'is-on'" :aria-pressed="ovInstanceId() === inst.id ? 'true' : 'false'" @click="ovSetInstance(inst.id)" x-text="inst.name"></button>
+              </template>
+              <button type="button" :class="ovInstanceId() === '' && 'is-on'" :aria-pressed="ovInstanceId() === '' ? 'true' : 'false'" @click="ovSetInstance('')" x-text="ovAllLabel()"></button>
+            </div>
+          </template>
+          <template x-if="ovInstances().length > 4">
+            <select class="input" @change="ovSetInstance($event.target.value)">
+              <option value="" :selected="ovInstanceId() === ''" x-text="'All ' + ovAppName() + ' instances'"></option>
+              <template x-for="inst in ovInstances()" :key="inst.id">
+                <option :value="inst.id" x-text="inst.name" :selected="inst.id === ovInstanceId()"></option>
+              </template>
+            </select>
+          </template>
+        </div>
+
+        <template x-for="e in ovErrorList()" :key="e.id">
+          <div class="ov-error"><strong x-text="e.name"></strong>: <span x-text="e.msg"></span></div>
+        </template>
+        <div class="ov-warn" x-show="ovFailedText()" x-text="ovFailedText()"></div>
+
+        <div class="ov-loading" x-show="ovIsLoading() && !ovHasData()">
+          <span class="ov-spinner" aria-hidden="true"></span>
+          <span x-text="'Reading your ' + (ovIsSonarr() ? 'Sonarr library. Every series is read for its episode files, so a big library takes a while.' : 'Radarr library…')"></span>
+        </div>
+        <div class="ov-empty" x-show="!ovInstances().length">
+          <span x-text="'Add a ' + ovAppName() + ' instance under Settings to see your library here.'"></span>
+        </div>
+
+        <div x-show="ovHasData()">
+          <!-- Row along the top: numbers, Upgrade Search, sync, rename -->
+          <div class="ov-hero" x-show="ovHeroCards().length">
+            <template x-for="card in ovHeroCards()" :key="card.id">
+              <div class="ov-hero-item" :class="[ovEditing ? 'is-editing' : (ovClickable(card) ? 'is-clickable' : ''), ovDragIndex === ovIdx(card) && 'is-dragging', ovDropIndex === ovIdx(card) && ovDragIndex !== ovIdx(card) && 'is-drop']"
+                   :style="{ '--ov-c': ovColorVar(card.color) }"
+                   :draggable="ovEditing ? 'true' : 'false'" @dragstart="ovEditing && ovDragStart(ovIdx(card), $event)" @dragover.prevent="ovDragOver(ovIdx(card))" @drop.prevent="ovDrop(ovIdx(card))" @dragend="ovDragEnd()"
+                   @click="ovCardClick(card)" :role="ovEditing ? null : 'button'" :tabindex="ovEditing ? -1 : 0" @keydown.enter="ovCardClick(card)">
+                <div class="ov-card-tools" x-show="ovEditing">
+                  <button type="button" class="ov-tool" @click.stop="ovMove(ovIdx(card), -1)" :disabled="ovMoveTarget(ovIdx(card), -1) < 0" title="Move left">&lsaquo;</button>
+                  <button type="button" class="ov-tool" @click.stop="ovMove(ovIdx(card), 1)" :disabled="ovMoveTarget(ovIdx(card), 1) < 0" title="Move right">&rsaquo;</button>
+                  <button type="button" class="ov-tool" x-show="ovCanEdit(card)" @click.stop="ovOpenEditor(ovIdx(card))" title="Change">Edit</button>
+                  <button type="button" class="ov-tool ov-tool-x" @click.stop="ovRemove(ovIdx(card))" title="Remove">&times;</button>
+                </div>
+                <template x-if="card.kind === 'num'">
+                  <div>
+                    <div class="ov-hero-n" x-text="ovNumValue(card)"></div>
+                    <div class="ov-hero-label" x-text="ovNumLabel(card)"></div>
+                  </div>
+                </template>
+                <template x-if="card.kind === 'upgrade'">
+                  <div>
+                    <div class="ov-hero-n" :class="ovUpRunning() && 'is-live'"><span class="ov-live" x-show="ovUpRunning()" aria-hidden="true"></span><span x-text="ovUpMain()"></span></div>
+                    <div class="ov-hero-label" x-text="ovUpLabel()"></div>
+                    <div class="ov-hero-sub" x-text="ovUpSub()"></div>
+                  </div>
+                </template>
+                <template x-if="card.kind === 'sync'">
+                  <div>
+                    <div class="ov-hero-n" x-text="ovSyncRules().length"></div>
+                    <div class="ov-hero-label" x-text="ovSyncRules().length === 1 ? 'profile synced by clonarr' : 'profiles synced by clonarr'"></div>
+                    <div class="ov-hero-sub" :class="ovSyncFailed().length && 'is-bad'" x-text="ovSyncSub()"></div>
+                  </div>
+                </template>
+                <template x-if="card.kind === 'naming'">
+                  <div>
+                    <div class="ov-hero-n" x-text="ovRenameMain()"></div>
+                    <div class="ov-hero-label" x-text="ovRenameLabel()"></div>
+                    <div class="ov-hero-sub" :class="ovRenameWarn() && 'is-warn'" x-text="ovRenameSub()"></div>
+                  </div>
+                </template>
+              </div>
+            </template>
+          </div>
+
+          <!-- The grid: percentages, bars, per profile, recent upgrades -->
+          <div class="ov-grid" x-init="ovWatchGrid($el)" :style="ovGridStyle()">
+            <template x-for="card in ovGridCards()" :key="card.id">
+              <div class="ov-card" :class="[ovEditing ? 'is-editing' : (ovClickable(card) ? 'is-clickable' : ''), ovIsWide(card) && 'ov-card-wide', ovDragIndex === ovIdx(card) && 'is-dragging', ovDropIndex === ovIdx(card) && ovDragIndex !== ovIdx(card) && 'is-drop']"
+                   :style="{ '--ov-c': ovColorVar(card.color) }"
+                   :draggable="ovEditing ? 'true' : 'false'" @dragstart="ovEditing && ovDragStart(ovIdx(card), $event)" @dragover.prevent="ovDragOver(ovIdx(card))" @drop.prevent="ovDrop(ovIdx(card))" @dragend="ovDragEnd()"
+                   @click="ovCardClick(card)" :role="(ovEditing || !ovClickable(card)) ? null : 'button'" :tabindex="(ovEditing || !ovClickable(card)) ? null : 0" @keydown.enter="ovCardClick(card)">
+                <div class="ov-card-grip" x-show="ovEditing" title="Drag to move">&#10303;</div>
+                <div class="ov-card-tools" x-show="ovEditing">
+                  <button type="button" class="ov-tool" @click.stop="ovMove(ovIdx(card), -1)" :disabled="ovMoveTarget(ovIdx(card), -1) < 0" title="Move left">&lsaquo;</button>
+                  <button type="button" class="ov-tool" @click.stop="ovMove(ovIdx(card), 1)" :disabled="ovMoveTarget(ovIdx(card), 1) < 0" title="Move right">&rsaquo;</button>
+                  <button type="button" class="ov-tool" x-show="ovCanEdit(card)" @click.stop="ovOpenEditor(ovIdx(card))" title="Change">Edit</button>
+                  <button type="button" class="ov-tool ov-tool-x" @click.stop="ovRemove(ovIdx(card))" title="Remove">&times;</button>
+                </div>
+
+                <template x-if="card.kind === 'pct'">
+                  <div class="ov-card-top">
+                    <svg class="ov-ring" viewBox="0 0 72 72" aria-hidden="true">
+                      <circle cx="36" cy="36" r="30" class="ov-ring-bg"/>
+                      <circle cx="36" cy="36" r="30" class="ov-ring-fg" x-show="!ovRing(card).empty" :stroke-dasharray="ovRing(card).dash"/>
+                    </svg>
+                    <div class="ov-ring-pct"><span x-text="ovPctShown(card)"></span><small x-show="ovStats(card).den">%</small></div>
+                    <div class="ov-card-head">
+                      <div class="ov-card-name" x-text="card.name"></div>
+                      <div class="ov-card-of" x-text="ovOfText(card)"></div>
+                      <div class="ov-card-what" x-text="ovWhatText(card)"></div>
+                    </div>
+                  </div>
+                </template>
+
+                <template x-if="card.kind === 'bars'">
+                  <div class="ov-bars">
+                    <div class="ov-card-title" x-text="ovBarsTitle(card)"></div>
+                    <template x-for="b in ovBreakdowns(card)" :key="b.key">
+                      <div class="ov-bar-row">
+                        <div class="ov-bar-title" x-text="b.title"></div>
+                        <div class="ov-bar">
+                          <template x-for="p in b.parts" :key="p.key">
+                            <div class="ov-bar-seg" :style="{ width: p.pct + '%', background: 'var(' + p.color + ')' }" :title="p.label + ': ' + ovFmt(p.n) + ' (' + ovPctText(p.pct) + '%)'"></div>
+                          </template>
+                        </div>
+                        <div class="ov-legend">
+                          <template x-for="p in b.parts" :key="p.key">
+                            <span class="ov-legend-item"><i :style="{ background: 'var(' + p.color + ')' }"></i><span x-text="p.label"></span> <strong x-text="ovPctText(p.pct) + '%'"></strong></span>
+                          </template>
+                        </div>
+                      </div>
+                    </template>
+                  </div>
+                </template>
+
+                <template x-if="card.kind === 'profiles'">
+                  <div class="ov-prof">
+                    <div class="ov-prof-head">
+                      <div class="ov-card-title" x-text="ovProfileTitle(card)"></div>
+                      <div class="ov-legend">
+                        <template x-for="l in ovProfileLegend(card)" :key="l.label">
+                          <span class="ov-legend-item"><i :style="{ background: 'var(' + l.color + ')' }"></i><span x-text="l.label"></span></span>
+                        </template>
+                        <span class="ov-legend-item"><span class="ov-synced">clonarr</span><span>synced</span></span>
+                      </div>
+                    </div>
+                    <template x-for="r in ovProfileShown(card)" :key="r.name">
+                      <div class="ov-prof-row" :title="ovProfileTip(card, r)">
+                        <div class="ov-prof-name"><span x-text="r.name"></span><span class="ov-synced" x-show="r.synced" title="clonarr keeps this profile in sync">clonarr</span></div>
+                        <div class="ov-prof-bar">
+                          <template x-for="s in ovProfileSegs(card, r)" :key="s.label">
+                            <div class="ov-bar-seg" :style="{ width: s.w + '%', background: 'var(' + s.color + ')' }"></div>
+                          </template>
+                        </div>
+                        <div class="ov-prof-n" x-text="ovProfileCount(card, r)"></div>
+                      </div>
+                    </template>
+                    <div class="ov-prof-empty" x-show="!ovProfileRows(card).length">Nothing to show yet.</div>
+                    <button type="button" class="ov-more" x-show="ovProfileMore(card) && !ovEditing" @click.stop="ovProfOpen = { ...ovProfOpen, [card.id]: !ovProfOpen[card.id] }"
+                            x-text="ovProfOpen[card.id] ? 'Show fewer' : '+ ' + ovProfileMore(card) + ' more'"></button>
+                  </div>
+                </template>
+
+                <template x-if="card.kind === 'recent'">
+                  <div class="ov-recent">
+                    <div class="ov-card-title">Recent upgrades</div>
+                    <div class="ov-recent-sum" x-text="ovRecentRows().length ? ovRecentRows().length + ' grabbed the last 7 days' : 'Nothing grabbed the last 7 days'"></div>
+                    <template x-for="e in ovRecentRows().slice(0, 4)" :key="e.t + e.i">
+                      <div class="ov-recent-row">
+                        <span class="ov-recent-title" x-text="e.title"></span>
+                        <span class="ov-recent-score" x-text="ovRecentScore(e)"></span>
+                      </div>
+                    </template>
+                  </div>
+                </template>
+              </div>
+            </template>
+            <button type="button" class="ov-card ov-add" x-show="ovEditing" @click="ovPickerOpen = true">
+              <span class="ov-add-plus">+</span>
+              <span>Add card</span>
+            </button>
+          </div>
+          <div class="ov-edit-foot" x-show="ovEditing">
+            <span class="ov-hint">Drag a card to move it, or use the arrows.</span>
+            <button type="button" class="btn btn-sm" @click="ovReset()">Back to the standard cards</button>
+          </div>
+          <p class="ov-note" x-show="ovScopeInstances().length > 1 && !ovIsSonarr()">A movie in more than one instance counts once, as its best file, and as missing only when no instance has a file.</p>
+        </div>
+      </div>
+{{end}}

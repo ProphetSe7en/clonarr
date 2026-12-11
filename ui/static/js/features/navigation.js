@@ -226,7 +226,7 @@ export default {
       // the matching sub-tab — they're no longer real top-level
       // sections in v3. Old bookmarks pointing to those hashes stay
       // working as a result.
-      const validSections = ['profiles','custom-formats','media-management','quality-size','naming','maintenance','advanced','settings','about'];
+      const validSections = ['overview','profiles','custom-formats','media-management','quality-size','naming','maintenance','advanced','settings','about'];
       // 'prowlarr' kept as a legacy alias for old bookmarks — Prowlarr config
       // now lives inside the Instances section as its own v3-inst-card.
       const validSettings = ['instances','trash','profile-sync','notifications','display','security','advanced'];
@@ -365,6 +365,7 @@ export default {
     // already encodes the active app, repeating it as text is redundant.
     currentBreadcrumb() {
       const sectionLabels = {
+        'overview': 'Overview',
         'profiles': 'Profiles',
         'custom-formats': 'Custom Formats',
         'media-management': 'Media Management',
