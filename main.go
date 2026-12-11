@@ -515,7 +515,7 @@ func main() {
 		}
 	})
 
-	// Upgrade Search automatic runs: start the ones that are due.
+	// Upgrade Search and Rename automatic runs: start the ones that are due.
 	utils.SafeGo("upgrade-schedule", func() {
 		first := time.NewTimer(2 * time.Minute)
 		defer first.Stop()
@@ -529,9 +529,11 @@ func main() {
 			case <-first.C:
 				started = true
 				server.RunUpgradeSchedule()
+				server.RunRenameSchedule()
 			case <-tick.C:
 				if started {
 					server.RunUpgradeSchedule()
+					server.RunRenameSchedule()
 				}
 			}
 		}

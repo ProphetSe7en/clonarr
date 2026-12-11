@@ -760,6 +760,7 @@ export default {
       const instId = this.mediaInstanceId[appType];
       if (!instId) { this.namingChanges = { ...this.namingChanges, [appType]: {} }; return; }
       this.loadRenameOffer(instId);
+      this.loadRenameAuto(instId);
       try {
         const r = await fetch(`/api/instances/${instId}/naming/changes`);
         if (r.ok) {

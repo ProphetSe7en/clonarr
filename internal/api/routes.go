@@ -163,6 +163,8 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	// Rename check (read only)
 	mux.HandleFunc("POST /api/instances/{id}/rename/scan", s.handleRenameScanStart)
 	mux.HandleFunc("GET /api/instances/{id}/rename/offer", s.handleRenameOffer)
+	mux.HandleFunc("GET /api/instances/{id}/rename/auto", s.handleRenameAutoGet)
+	mux.HandleFunc("PUT /api/instances/{id}/rename/auto", s.handleRenameAutoPut)
 	mux.HandleFunc("DELETE /api/instances/{id}/rename/offer", s.handleRenameOfferDismiss)
 	mux.HandleFunc("GET /api/instances/{id}/rename/scan", s.handleRenameScanGet)
 	mux.HandleFunc("POST /api/instances/{id}/rename/scan/cancel", s.handleRenameScanCancel)

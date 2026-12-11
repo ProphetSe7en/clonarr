@@ -36,6 +36,9 @@ type Events struct {
 	// when nothing was grabbed and nothing failed.
 	OnUpgradeSearch      bool `json:"onUpgradeSearch"`
 	OnUpgradeSearchQuiet bool `json:"onUpgradeSearchQuiet"`
+	// Rename: an automatic run ended; Quiet also when nothing was renamed.
+	OnRenameRun      bool `json:"onRenameRun"`
+	OnRenameRunQuiet bool `json:"onRenameRunQuiet"`
 }
 
 // Config holds credentials and options for all supported providers.

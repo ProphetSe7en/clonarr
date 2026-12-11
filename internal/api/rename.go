@@ -145,22 +145,10 @@ func (s *Server) handleRenameRunStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// What was renamed goes into clonarr's library log, old name and new.
-	var record func([]core.LibraryEvent)
-	if lib := s.Core.Library; lib != nil {
-		if _, err := lib.CheckIdentity(inst.ID, core.LibraryIdentity{AppType: inst.Type, URL: inst.URL}); err != nil {
-			writeError(w, http.StatusInternalServerError, "Could not open the library log: "+err.Error())
-			return
-		}
-		id := inst.ID
-		record = func(events []core.LibraryEvent) {
-			// Not for an instance deleted while the run was going.
-			if _, ok := s.Core.Config.GetInstance(id); !ok {
-				return
-			}
-			if _, err := lib.AppendEvents(id, events, time.Time{}); err != nil {
-				log.Printf("rename: could not write %d event(s) to the library log: %v", len(events), err)
-			}
-		}
+	record, err := s.renameRecord(inst)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not open the library log: "+err.Error())
+		return
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -185,6 +173,28 @@ func (s *Server) handleRenameRunStart(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("rename: run %s started on %s with %d item(s)", run.ID, inst.Name, run.Total)
 	writeJSON(w, run)
+}
+
+// renameRecord opens the instance's library log and returns the writer a
+// rename run logs its renames with.
+func (s *Server) renameRecord(inst core.Instance) (func([]core.LibraryEvent), error) {
+	lib := s.Core.Library
+	if lib == nil {
+		return nil, nil
+	}
+	if _, err := lib.CheckIdentity(inst.ID, core.LibraryIdentity{AppType: inst.Type, URL: inst.URL}); err != nil {
+		return nil, err
+	}
+	id := inst.ID
+	return func(events []core.LibraryEvent) {
+		// Not for an instance deleted while the run was going.
+		if _, ok := s.Core.Config.GetInstance(id); !ok {
+			return
+		}
+		if _, err := lib.AppendEvents(id, events, time.Time{}); err != nil {
+			log.Printf("rename: could not write %d event(s) to the library log: %v", len(events), err)
+		}
+	}, nil
 }
 
 func (s *Server) handleRenameRunGet(w http.ResponseWriter, r *http.Request) {

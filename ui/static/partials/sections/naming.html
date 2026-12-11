@@ -29,6 +29,35 @@
           </div>
         </template>
 
+        <!-- Automatic rename: the same check and rename on a schedule, safe files only. -->
+        <template x-if="mediaInstanceId[activeAppType] && renameAuto && renameAutoFor === mediaInstanceId[activeAppType]">
+          <div class="rn-auto">
+            <button type="button" class="rn-auto-head" @click="renameAutoOpen = !renameAutoOpen" :aria-expanded="renameAutoOpen ? 'true' : 'false'">
+              <svg class="rn-auto-chev" :class="{ open: renameAutoOpen }" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+              <span class="rn-auto-label">Automatic rename</span>
+              <span class="rn-auto-sum" x-text="renameAutoSummary()"></span>
+            </button>
+            <div x-show="renameAutoOpen" class="rn-auto-form">
+              <label class="rn-auto-field"><span>Run</span>
+                <select class="input" x-model="renameAutoForm.every">
+                  <option value="">Off</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                </select></label>
+              <label class="rn-auto-field"><span>At most, per run</span>
+                <input type="number" class="input rn-auto-num" min="1" :max="renameAuto.maxLimit" x-model="renameAutoForm.max"></label>
+              <label class="rn-auto-field"><span>Skip items tagged</span>
+                <input type="text" class="input rn-auto-text" maxlength="100" x-model="renameAutoForm.ignoreTag" placeholder="none"></label>
+              <div class="rn-auto-help">Each run checks the files as Check files does and renames only what is safe: anything marked to look at first is left alone and counted. The rest past the limit waits for the next run. The first run is one interval after saving.</div>
+              <div class="rn-auto-warn" x-show="renameAutoForm.every && !(renameAuto.every)">Renaming goes through the Arr and cannot be undone by it: a file name that came with the release is not given back. clonarr's log keeps every old name.</div>
+              <div class="rn-auto-actions">
+                <button type="button" class="btn btn-sm btn-primary" :disabled="!!renameAutoSaving || !renameAutoDirty()" @click="saveRenameAuto(mediaInstanceId[activeAppType])">Save</button>
+              </div>
+            </div>
+          </div>
+        </template>
+
         <!-- Shared info cards (BLUE accent = info-from-guide) — text
              sourced verbatim from TRaSH-Guides:
              includes/starr/renaming-description-faq.md

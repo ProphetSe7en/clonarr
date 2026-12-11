@@ -30,6 +30,12 @@ export default {
     _renameBgPoll: null,
     // A naming change not yet followed by a file check, per instance id.
     renameOffers: {},
+    // Automatic rename: the saved setting and the form, for the shown instance.
+    renameAuto: null,
+    renameAutoForm: null,
+    renameAutoFor: '',
+    renameAutoOpen: false,
+    renameAutoSaving: false,
   },
   methods: {
     renameInstanceName() {
@@ -45,6 +51,63 @@ export default {
         const data = await resp.json();
         this.renameOffers = { ...this.renameOffers, [id]: data.offer || null };
       } catch (e) { /* the strip shows its plain text */ }
+    },
+
+    async loadRenameAuto(id) {
+      if (!id) return;
+      try {
+        const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/rename/auto');
+        if (!resp.ok) return;
+        const a = await resp.json();
+        this.renameAuto = a;
+        this.renameAutoForm = { every: a.every || '', max: String(a.max || 50), ignoreTag: a.ignoreTag || '' };
+        if (this.renameAutoFor !== id) this.renameAutoOpen = false;
+        this.renameAutoFor = id;
+      } catch (e) { /* the row stays as it was */ }
+    },
+
+    renameAutoDirty() {
+      const a = this.renameAuto, f = this.renameAutoForm;
+      if (!a || !f) return false;
+      return (a.every || '') !== f.every || String(a.max) !== String(f.max).trim() || (a.ignoreTag || '') !== f.ignoreTag.trim().toLowerCase();
+    },
+
+    renameAutoSummary() {
+      const a = this.renameAuto;
+      if (!a || !a.every) return 'Off: files are only renamed when you start it.';
+      const every = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' }[a.every] || a.every;
+      return every + ', at most ' + a.max + ' per run' + (a.ignoreTag ? ', not tagged ' + a.ignoreTag : '')
+        + (a.next ? '. Next: ' + new Date(a.next).toLocaleString() : '') + '.';
+    },
+
+    async saveRenameAuto(id) {
+      const f = this.renameAutoForm;
+      if (!id || !f || this.renameAutoSaving) return;
+      const max = parseInt(f.max, 10);
+      const limit = (this.renameAuto && this.renameAuto.maxLimit) || 200;
+      if (!(max >= 1 && max <= limit)) {
+        this.showToast('At most 1 to ' + limit + ' per run.', 'error', 6000);
+        return;
+      }
+      this.renameAutoSaving = true;
+      try {
+        const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/rename/auto', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ every: f.every, max, ignoreTag: f.ignoreTag }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || resp.statusText);
+        if (this.renameAutoFor !== id) return;
+        this.renameAuto = data;
+        this.renameAutoForm = { every: data.every || '', max: String(data.max), ignoreTag: data.ignoreTag || '' };
+        this.renameAutoOpen = false;
+        this.showToast(data.every ? 'Automatic rename saved.' : 'Automatic rename is off.', 'success', 3000);
+      } catch (e) {
+        this.showToast('Could not save: ' + e.message, 'error', 8000);
+      } finally {
+        this.renameAutoSaving = false;
+      }
     },
 
     async dismissRenameOffer(id) {

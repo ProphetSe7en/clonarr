@@ -1,0 +1,267 @@
+package core
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// rename_auto.go: automatic rename runs. A run is the manual flow done on
+// its own: check the files, pick only what is safe (no hold, no blocker),
+// rename at most Max items, and report. What needs a look first is only
+// counted; it is never renamed automatically.
+
+// Automatic rename choices.
+const (
+	RenameEveryOff     = ""
+	RenameEveryDaily   = "daily"
+	RenameEveryWeekly  = "weekly"
+	RenameEveryMonthly = "monthly"
+
+	RenameAutoDefaultMax = 50
+)
+
+// RenameAuto is an instance's automatic rename setting and schedule.
+type RenameAuto struct {
+	Every string `json:"every,omitempty"`
+	// Max is the most items renamed per run; the rest wait for the next.
+	Max int `json:"max,omitempty"`
+	// IgnoreTag: items with this Arr tag are left alone.
+	IgnoreTag string `json:"ignoreTag,omitempty"`
+	// Next is when the next run is due; nil when off.
+	Next *time.Time `json:"next,omitempty"`
+}
+
+// Interval is the time between runs, 0 when off.
+func (a RenameAuto) Interval() time.Duration {
+	switch a.Every {
+	case RenameEveryDaily:
+		return 24 * time.Hour
+	case RenameEveryWeekly:
+		return 7 * 24 * time.Hour
+	case RenameEveryMonthly:
+		return 30 * 24 * time.Hour
+	}
+	return 0
+}
+
+// Normalize fills defaults.
+func (a RenameAuto) Normalize() RenameAuto {
+	if a.Max == 0 {
+		a.Max = RenameAutoDefaultMax
+	}
+	a.IgnoreTag = strings.ToLower(strings.TrimSpace(a.IgnoreTag))
+	return a
+}
+
+// Validate checks normalized settings.
+func (a RenameAuto) Validate() error {
+	switch a.Every {
+	case RenameEveryOff, RenameEveryDaily, RenameEveryWeekly, RenameEveryMonthly:
+	default:
+		return fmt.Errorf("unknown interval %q", a.Every)
+	}
+	if a.Max < 1 || a.Max > RenameRunMaxItems {
+		return fmt.Errorf("at most 1 to %d items per run", RenameRunMaxItems)
+	}
+	if a.IgnoreTag != "" && !tagLabelRe.MatchString(a.IgnoreTag) {
+		return errors.New("the tag can only have letters, digits and -")
+	}
+	return nil
+}
+
+const renameAutoFile = "rename-auto.json"
+
+// RenameAutoFor returns an instance's automatic rename setting.
+func (s *LibraryStore) RenameAutoFor(instanceID string) (RenameAuto, error) {
+	dir, err := s.instanceDir(instanceID)
+	if err != nil {
+		return RenameAuto{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var a RenameAuto
+	err = libraryReadJSON(filepath.Join(dir, renameAutoFile), &a)
+	return a.Normalize(), err
+}
+
+// SetRenameAuto saves it.
+func (s *LibraryStore) SetRenameAuto(instanceID string, a RenameAuto) error {
+	dir, err := s.instanceDir(instanceID)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return libraryWriteJSON(filepath.Join(dir, renameAutoFile), a)
+}
+
+// RenameAutoPicks takes what a finished check found and picks what an
+// automatic run may rename: per item the folder when nothing blocks it and
+// nothing about it asks for a look, and the files without holds; at most max
+// items. later counts safe items left for the next run, look the items with
+// something held or blocked (whether or not other parts were picked).
+func RenameAutoPicks(scan *RenameScan, max int) (picks []RenamePick, later, look int) {
+	for _, it := range scan.Items {
+		if it.Error != "" {
+			continue
+		}
+		held := false
+		p := RenamePick{ID: it.ID, Title: renameItemName(it)}
+		if f := it.Folder; f != nil {
+			switch {
+			case len(f.Blockers) > 0 || len(f.Irregular) > 0:
+				held = true
+			default:
+				p.FolderFrom, p.FolderTo = f.Current, f.Expected
+			}
+		}
+		for _, f := range it.Files {
+			if len(f.Holds) > 0 {
+				held = true
+				continue
+			}
+			p.Files = append(p.Files, RenamePickFile{ID: f.FileID, Old: f.Old, New: f.New})
+		}
+		if held {
+			look++
+		}
+		if p.FolderFrom == "" && len(p.Files) == 0 {
+			continue
+		}
+		if len(picks) >= max {
+			later++
+			continue
+		}
+		picks = append(picks, p)
+	}
+	return picks, later, look
+}
+
+func renameItemName(it RenameItem) string {
+	if it.Year > 0 {
+		return fmt.Sprintf("%s (%d)", it.Title, it.Year)
+	}
+	return it.Title
+}
+
+// RenameAutoResult is what an automatic run came to, for the notification.
+type RenameAutoResult struct {
+	AppType string
+	// Error: the check or the run could not be done.
+	Error string
+	// Checked items with something to rename (errors left out).
+	Found int
+	Run   *RenameRun
+	Later int
+	Look  int
+}
+
+// RenameAutoNotice describes an automatic run for the notification agents.
+func RenameAutoNotice(res RenameAutoResult, instanceName string) UpgradeRunNotice {
+	n := UpgradeRunNotice{Title: "Rename (automatic) · " + instanceName, Color: upgradeColorBlue, Severity: NotificationSeverityInfo}
+	var b strings.Builder
+	renamed, files, folders, failed := 0, 0, 0, 0
+	var lines []string
+	if res.Run != nil {
+		for _, it := range res.Run.Items {
+			switch it.Status {
+			case RenameRenamed:
+				renamed++
+			case RenameFailed:
+				failed++
+			}
+			files += len(it.Files)
+			if it.Folder != nil {
+				folders++
+			}
+			what := []string{}
+			if it.Folder != nil {
+				what = append(what, "folder")
+			}
+			if len(it.Files) == 1 {
+				what = append(what, "1 file")
+			} else if len(it.Files) > 1 {
+				what = append(what, fmt.Sprintf("%d files", len(it.Files)))
+			}
+			line := "- " + it.Title
+			if len(what) > 0 {
+				line += ": " + strings.Join(what, " and ")
+			}
+			if it.Status != RenameRenamed {
+				line += " (" + it.Status
+				if it.Error != "" {
+					line += ": " + upgradeCut(it.Error, 150)
+				}
+				line += ")"
+			}
+			lines = append(lines, line)
+		}
+	}
+	switch {
+	case res.Error != "":
+		fmt.Fprintf(&b, "**Could not run:** %s\n", res.Error)
+	case res.Found == 0:
+		b.WriteString("Every file and folder already has the name the instance gives it.\n")
+	default:
+		fmt.Fprintf(&b, "%d renamed (%d %s, %d %s).", renamed, files, pick(files, "file", "files"), folders, pick(folders, "folder", "folders"))
+		if res.Later > 0 {
+			fmt.Fprintf(&b, " %d left for the next run.", res.Later)
+		}
+		if res.Look > 0 {
+			fmt.Fprintf(&b, " %d to look at first: open Check files in clonarr.", res.Look)
+		}
+		b.WriteString("\n")
+	}
+	if res.Run != nil && res.Run.Stopped != "" {
+		fmt.Fprintf(&b, "\n**Stopped:** %s\n", res.Run.Stopped)
+	}
+	head := b.String()
+	if len(lines) > 0 {
+		b.WriteString("\n")
+	}
+	for i, l := range lines {
+		if b.Len()+len(l) > upgradeNotifyMaxChars {
+			fmt.Fprintf(&b, "- … and %d more\n", len(lines)-i)
+			break
+		}
+		b.WriteString(l + "\n")
+	}
+	switch {
+	case res.Error != "" || failed > 0 || (res.Run != nil && res.Run.Stopped != ""):
+		n.Color, n.Severity = upgradeColorRed, NotificationSeverityWarning
+	case renamed > 0:
+		n.Color = upgradeColorGreen
+	case res.Look == 0:
+		n.Quiet = true
+	}
+	n.Message = strings.TrimSpace(b.String())
+	n.Plain = upgradeCut(strings.TrimSpace(strings.NewReplacer("**", "").Replace(head)), 1000)
+	return n
+}
+
+// NotifyRenameAuto sends an automatic run to the agents with OnRenameRun;
+// a quiet one (nothing renamed, nothing wrong) only to those with
+// OnRenameRunQuiet too.
+func (app *App) NotifyRenameAuto(res RenameAutoResult, instanceName string) {
+	cfg := app.Config.Get()
+	var n *UpgradeRunNotice
+	for _, agent := range cfg.AutoSync.NotificationAgents {
+		if !agent.Events.OnRenameRun {
+			continue
+		}
+		if n == nil {
+			v := RenameAutoNotice(res, instanceName)
+			n = &v
+		}
+		if n.Quiet && !agent.Events.OnRenameRunQuiet {
+			continue
+		}
+		app.DispatchNotificationAgent(agent, NotificationPayload{
+			Title: n.Title, Message: n.Message, Color: n.Color, Severity: n.Severity, Route: NotificationRouteDefault,
+			TypeMessages: map[string]string{"pushover": n.Plain},
+		})
+	}
+}

@@ -184,6 +184,16 @@
             Also when nothing was grabbed
             <span class="cf-info" @mouseenter="showCFTooltip($event, 'Off: a run that searched but found no upgrade sends nothing.')" @mouseleave="hideCFTooltip()">ⓘ</span>
           </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;color:var(--text-primary)">
+            <input type="checkbox" x-model="agentModal.events.onRenameRun" style="accent-color:var(--accent-blue)">
+            Automatic rename run
+            <span class="cf-info" @mouseenter="showCFTooltip($event, 'Sent when an automatic rename run ends: what was renamed, what is left for the next run, and how many need a look first. Red when something failed.')" @mouseleave="hideCFTooltip()">ⓘ</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;color:var(--text-primary);padding-left:22px" x-show="agentModal.events.onRenameRun">
+            <input type="checkbox" x-model="agentModal.events.onRenameRunQuiet" style="accent-color:var(--accent-blue)">
+            Also when nothing was renamed
+            <span class="cf-info" @mouseenter="showCFTooltip($event, 'Off: a run with nothing to rename and nothing to look at sends nothing.')" @mouseleave="hideCFTooltip()">ⓘ</span>
+          </label>
         </div>
       </div>
 

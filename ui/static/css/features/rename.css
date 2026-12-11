@@ -105,3 +105,16 @@
 .rn-extras summary { cursor: pointer; }
 .rn-extras .rn-run-line { margin-left: 14px; }
 .rn-entry-offer { border-color: var(--app-color); background: color-mix(in srgb, var(--app-color) 8%, var(--bg-card, var(--bg-page))); }
+.rn-auto { margin: -6px 0 14px; padding: 0 14px; }
+.rn-auto-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; font: inherit; }
+.rn-auto-chev { color: var(--text-muted); transition: transform .12s; }
+.rn-auto-chev.open { transform: rotate(90deg); }
+.rn-auto-label { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.rn-auto-sum { font-size: 12px; color: var(--text-muted); }
+.rn-auto-form { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: flex-end; margin: 10px 0 0 22px; }
+.rn-auto-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+.rn-auto-num { width: 80px; }
+.rn-auto-text { width: 160px; }
+.rn-auto-help, .rn-auto-warn { flex: 1 1 100%; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
+.rn-auto-warn { color: var(--accent-orange, var(--text-primary)); }
+.rn-auto-actions { flex: 1 1 100%; }

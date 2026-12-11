@@ -11,6 +11,8 @@ function defaultAgentEvents() {
     onNamingAutoSync: false,
     onUpgradeSearch: false,
     onUpgradeSearchQuiet: false,
+    onRenameRun: false,
+    onRenameRunQuiet: false,
   };
 }
 
