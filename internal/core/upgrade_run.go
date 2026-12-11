@@ -442,6 +442,9 @@ type upgradeRunner struct {
 	sentAt time.Time
 	// searchWhat is what the search being handled asked for, in words.
 	searchWhat string
+	// resumed: the search being handled was sent by an earlier run. Its
+	// log entry keeps that time; this run's list shows when it finished.
+	resumed bool
 	// cfScores is profile id -> custom format id -> score, read once.
 	cfScores map[int]map[int]int
 	cfRead   bool
@@ -714,7 +717,7 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 	// time when it gives one (its history uses its clock), else ours from
 	// before sending, less 2 s for rounding, as the script does.
 	sent := r.now().UTC()
-	r.sentAt = sent
+	r.sentAt, r.resumed = sent, false
 	r.searchWhat = strings.Join(b.Searches, ", ")
 	var ids []int
 	var queued []time.Time
@@ -829,13 +832,17 @@ type UpgradeResult struct {
 func (r *upgradeRunner) result(id int, name string, before UpgradeSnapshot, grabs []UpgradeGrab, note string) {
 	var had UpgradeGrab
 	describeOld(&had, before.Files)
-	at, what := r.sentAt, r.searchWhat
-	r.sentAt, r.searchWhat = time.Time{}, ""
+	at, what, resumed := r.sentAt, r.searchWhat, r.resumed
+	r.sentAt, r.searchWhat, r.resumed = time.Time{}, "", false
 	if at.IsZero() {
 		at = r.now().UTC()
 	}
+	shown := at
+	if resumed {
+		shown = r.now().UTC()
+	}
 	res := UpgradeResult{ItemID: id, Title: name, Quality: had.OldQuality, Score: had.OldScore,
-		Release: had.OldRelease, Files: len(before.Files), Grabs: len(grabs), At: at}
+		Release: had.OldRelease, Files: len(before.Files), Grabs: len(grabs), At: shown}
 	switch {
 	case note != "":
 		res.Outcome, res.Note = UpgradeResultNotDone, note
@@ -980,7 +987,7 @@ func (r *upgradeRunner) finishLast() (bool, error) {
 		r.ur.update(func() { r.run.Notes = append(r.run.Notes, u.Title+" is no longer in the Arr; its search is let go.") })
 		return false, r.save()
 	}
-	r.sentAt, r.searchWhat = u.Since, ""
+	r.sentAt, r.searchWhat, r.resumed = u.Since, "", true
 	grabs, err := r.grabs(u.ID, u.Title, u.Since, u.Before, u.Seen)
 	if err != nil {
 		return false, err

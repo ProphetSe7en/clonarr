@@ -200,6 +200,7 @@ export default {
         this.upgradeRun = data;
         this.upgradeRowOpen = {};
         this.upgradeRunFilter = 'all';
+        if (this.upgradeHistoryFilter === 'last') this.upgradeHistoryFilter = 'all';
         this._upgradeFollowRun(id);
         this.loadUpgradeActive();
       } catch (e) {
@@ -276,6 +277,11 @@ export default {
     },
 
     // A run going on the instance shown, started here or elsewhere.
+    // This page's own run is searching now: the Next run card shows it.
+    upgradeRunningHere() {
+      return !!(this.upgradeRun && this.upgradeRun.running);
+    },
+
     upgradeActiveHere() {
       return !!(this.upgradeRun && this.upgradeRun.running) || this.upgradeActive.some(r => r.instanceId === this.upgradeFor);
     },
@@ -554,7 +560,26 @@ export default {
     upgradeHistoryFiltered() {
       const f = this.upgradeHistoryFilter;
       const list = this.upgradeHistoryList();
+      if (f === 'last') return list.filter(r => this._upgradeInLastRun(r));
       return f === 'all' ? list : list.filter(r => r.status === f);
+    },
+
+    // A history row the last run touched: searched in it, or a grab of an
+    // earlier one that it saw import or fail.
+    _upgradeInLastRun(r) {
+      const run = this.upgradeRun;
+      return !!(run && !run.running && run.id) && r.events.some(e => e.run === run.id);
+    },
+
+    upgradeLastRunRows() {
+      return this.upgradeHistoryList().filter(r => this._upgradeInLastRun(r)).length;
+    },
+
+    upgradeShowLastRun() {
+      this.upgradeHistoryFilter = 'last';
+      this.upgradeHistoryAll = true;
+      const el = document.getElementById('up-history');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     },
 
     upgradeHistoryHasDetail(r) {
@@ -573,8 +598,9 @@ export default {
     upgradeStepText(e, r) {
       const rel = (q, name) => [q, name].filter(Boolean).join(' · ');
       if (e.k === 'search') {
+        // A Sonarr search's file count is the whole series', whatever it searched.
         const many = e.of > 1 ? e.of + ' files, lowest: ' : '';
-        const had = e.from || e.oq ? 'had ' + many + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : 'had no file';
+        const had = e.sr && e.of > 1 ? 'the series had ' + many + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : e.from || e.oq ? 'had ' + many + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : 'had no file';
         const n = e.note || '';
         const what = e.sr ? e.sr.charAt(0).toUpperCase() + e.sr.slice(1) + ', ' : '';
         return (what ? what + had : had.charAt(0).toUpperCase() + had.slice(1)) + (n && !n.startsWith('grabbed') ? '. ' + this.upgradeNote(n) : '');
@@ -664,6 +690,7 @@ export default {
       const n = (k) => list.filter(r => r.status === k).length;
       return [
         { key: 'all', label: 'All', n: list.length },
+        { key: 'last', label: 'Last run', n: list.filter(r => this._upgradeInLastRun(r)).length },
         { key: 'search', label: 'Searched', n: n('search') },
         { key: 'grab', label: 'Grabbed', n: n('grab') },
         { key: 'upgrade', label: 'Imported', n: n('upgrade') },

@@ -120,3 +120,7 @@
 .up-settings-sum { font-size: 13px; }
 .up-card > div[x-show] > .up-grid { margin-top: 12px; }
 .up-step-old { color: var(--text-secondary); margin-top: 3px; }
+.up-run-step { font-size: 13px; color: var(--text-secondary); margin: 6px 0 4px; overflow-wrap: anywhere; }
+.up-last { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-body); padding: 8px 10px; margin: 8px 0 12px; border-left: 3px solid var(--border); }
+.up-last-line { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.up-link { padding: 0; border: 0; background: none; color: var(--accent-blue); cursor: pointer; font: inherit; text-decoration: underline; }
