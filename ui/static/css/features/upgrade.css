@@ -124,3 +124,6 @@
 .up-last { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-body); padding: 8px 10px; margin: 8px 0 12px; border-left: 3px solid var(--border); }
 .up-last-line { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .up-link { padding: 0; border: 0; background: none; color: var(--accent-blue); cursor: pointer; font: inherit; text-decoration: underline; }
+.up-check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.up-check .up-num { width: 70px; }
+.up-auto-next { font-size: 13px; color: var(--text-body); margin-top: 4px; }

@@ -103,7 +103,16 @@ type UpgradeSettings struct {
 	// Airing (Sonarr, modes all and cutoff): skip leaves out seasons with an
 	// episode still to air; search searches them too. Empty: skip.
 	Airing string `json:"airing,omitempty"`
+	// Auto runs the search on its own every EveryHours hours.
+	Auto       bool `json:"auto,omitempty"`
+	EveryHours int  `json:"everyHours,omitempty"`
 }
+
+// Automatic runs: every 1 to 168 hours, 6 by default.
+const (
+	UpgradeDefaultEveryHours = 6
+	UpgradeMaxEveryHours     = 168
+)
 
 // Sonarr search choices.
 const (
@@ -139,6 +148,9 @@ func (s UpgradeSettings) Normalize() UpgradeSettings {
 	}
 	if s.Airing == "" {
 		s.Airing = UpgradeAiringSkip
+	}
+	if s.EveryHours == 0 {
+		s.EveryHours = UpgradeDefaultEveryHours
 	}
 	return s
 }
@@ -209,6 +221,9 @@ func (s UpgradeSettings) Validate() error {
 	}
 	if s.AgeDays < 0 || s.MaxGrabs < 0 {
 		return fmt.Errorf("age and max grabs cannot be negative")
+	}
+	if s.EveryHours < 1 || s.EveryHours > UpgradeMaxEveryHours {
+		return fmt.Errorf("automatic runs must be every 1 to %d hours", UpgradeMaxEveryHours)
 	}
 	if s.DelaySeconds < UpgradeMinDelay {
 		return fmt.Errorf("the pause between searches must be at least %d seconds", UpgradeMinDelay)

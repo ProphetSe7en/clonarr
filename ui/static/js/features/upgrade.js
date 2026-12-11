@@ -53,6 +53,7 @@ export default {
     upgradeHistoryAll: false,
     upgradeHistoryFilter: 'all',
     upgradeSettingsOpen: false,
+    upgradeNextAuto: null,
     upgradeHistoryOpen: {},
     upgradeRunFilter: 'all',
     upgradeRowOpen: {},
@@ -88,6 +89,7 @@ export default {
         this.upgradeRowOpen = {};
         this.upgradeConfigured = data.configured;
         this.upgradeSettingsOpen = !data.configured;
+        this.upgradeNextAuto = data.nextAuto || null;
         this.upgradeCountInput = data.configured ? String(data.settings.count) : '';
         this._upgradeSaved = this._upgradeFormKey();
         this.upgradeHistory = [];
@@ -117,7 +119,7 @@ export default {
       return JSON.stringify([String(this.upgradeCountInput || '').trim(), f.mode, f.order, f.monitored, n(f.ageDays),
         n(f.maxGrabs), n(f.delaySeconds), (f.searchTag || '').trim().toLowerCase(), (f.ignoreTag || '').trim().toLowerCase(),
         [...(f.tags || [])].sort(), [...(f.excludeTags || [])].sort(), [...(f.qualityProfiles || [])].sort((a, b) => a - b),
-        f.searchBy || 'seasons', f.airing || 'skip']);
+        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours)]);
     },
 
     upgradeDirty() {
@@ -158,7 +160,7 @@ export default {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/state');
         if (!resp.ok) return;
         const st = await resp.json();
-        if (this.upgradeFor === id) this.upgradeState = st;
+        if (this.upgradeFor === id) { this.upgradeState = st; this.upgradeNextAuto = st.nextAuto || null; }
       } catch (e) { /* not essential */ }
     },
 
@@ -368,7 +370,9 @@ export default {
         ageDays: parseInt(this.upgradeSet.ageDays, 10) || 0,
         maxGrabs: parseInt(this.upgradeSet.maxGrabs, 10) || 0,
         delaySeconds: parseInt(this.upgradeSet.delaySeconds, 10) || 0,
+        everyHours: parseInt(this.upgradeSet.everyHours, 10) || 0,
       };
+      delete body.nextAuto;
       this.upgradeSaving = true;
       try {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/settings', {
@@ -379,6 +383,8 @@ export default {
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || resp.statusText);
         if (this.upgradeFor !== id) return;
+        this.upgradeNextAuto = data.nextAuto || null;
+        delete data.nextAuto;
         this.upgradeSet = { ...data, tags: data.tags || [], excludeTags: data.excludeTags || [], qualityProfiles: data.qualityProfiles || [] };
         this.upgradeConfigured = true;
         this.upgradeCountInput = String(data.count);
@@ -672,6 +678,7 @@ export default {
       if ((f.excludeTags || []).length) parts.push('not: ' + f.excludeTags.join(', '));
       if ((f.qualityProfiles || []).length) parts.push(f.qualityProfiles.length + (f.qualityProfiles.length === 1 ? ' profile' : ' profiles'));
       if (parseInt(f.maxGrabs, 10) > 0) parts.push('stop after ' + f.maxGrabs + ' grabs');
+      parts.push(f.auto ? 'automatic every ' + f.everyHours + (parseInt(f.everyHours, 10) === 1 ? ' hour' : ' hours') : 'manual only');
       return parts.join(' · ');
     },
 

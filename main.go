@@ -515,6 +515,28 @@ func main() {
 		}
 	})
 
+	// Upgrade Search automatic runs: start the ones that are due.
+	utils.SafeGo("upgrade-schedule", func() {
+		first := time.NewTimer(2 * time.Minute)
+		defer first.Stop()
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		started := false
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-first.C:
+				started = true
+				server.RunUpgradeSchedule()
+			case <-tick.C:
+				if started {
+					server.RunUpgradeSchedule()
+				}
+			}
+		}
+	})
+
 	// Middleware chain — outermost first:
 	//   [BasePath] → SecurityHeaders → CSRF → Auth → mux
 	// withBasePath wraps the chain only when URL_BASE is set: it 301-redirects

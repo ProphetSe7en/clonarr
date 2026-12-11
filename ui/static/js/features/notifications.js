@@ -9,6 +9,8 @@ function defaultAgentEvents() {
     onDriftDetected: false,
     onDriftReconciled: false,
     onNamingAutoSync: false,
+    onUpgradeSearch: false,
+    onUpgradeSearchQuiet: false,
   };
 }
 

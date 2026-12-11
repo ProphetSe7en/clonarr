@@ -84,6 +84,13 @@
                   <input type="number" class="input up-num" min="0" x-model="upgradeSet.ageDays" placeholder="0">
                   <span class="up-help">0 = off. Leaves out what came out recently, while better releases are still appearing.</span>
                 </label>
+                <div class="up-field">
+                  <span class="up-label">Run automatically</span>
+                  <label class="up-check"><input type="checkbox" x-model="upgradeSet.auto"> <span>Every</span>
+                    <input type="number" class="input up-num" min="1" :max="upgradeLimits.maxEveryHours || 168" x-model="upgradeSet.everyHours" :disabled="!upgradeSet.auto" aria-label="Hours between automatic runs">
+                    <span>hours</span></label>
+                  <span class="up-help">Off: only Search now searches. The first automatic run is one interval after saving.</span>
+                </div>
                 <label class="up-field">
                   <span class="up-label">Stop after this many grabs</span>
                   <input type="number" class="input up-num" min="0" x-model="upgradeSet.maxGrabs" placeholder="0">
@@ -157,7 +164,7 @@
             <!-- Next run; while searching, the run itself -->
             <div class="card up-card" x-show="upgradeConfigured">
               <div class="up-card-head">
-                <div class="up-card-title" x-text="upgradeRunningHere() ? 'Searching…' : 'Next run'"></div>
+                <div class="up-card-title" x-text="upgradeRunningHere() ? (upgradeRun.auto ? 'Searching (automatic run)…' : 'Searching…') : 'Next run'"></div>
                 <div class="up-head-actions">
                   <button type="button" class="btn btn-sm" x-show="upgradeRunningHere()" @click="stopUpgradeRun()">Stop</button>
                   <template x-if="!upgradeRunningHere()">
@@ -227,7 +234,7 @@
                   <template x-if="upgradeRun && !upgradeRun.running">
                     <div class="up-last">
                       <div class="up-last-line">
-                        <span x-text="'Last run ' + new Date(upgradeRun.finished || upgradeRun.started).toLocaleString() + ': ' + upgradeRunSummary(upgradeRun)
+                        <span x-text="(upgradeRun.auto ? 'Last run (automatic) ' : 'Last run ') + new Date(upgradeRun.finished || upgradeRun.started).toLocaleString() + ': ' + upgradeRunSummary(upgradeRun)
                           + (!upgradeRun.turnDone && !upgradeRun.skipped && upgradeRun.pool ? ' ' + upgradeRun.remaining.toLocaleString() + ' of ' + upgradeRun.pool.toLocaleString() + ' left in this turn.' : '')"></span>
                         <button type="button" class="up-link" x-show="upgradeLastRunRows() > 0" @click="upgradeShowLastRun()">Show in History</button>
                       </div>
@@ -244,6 +251,7 @@
                   </template>
 
               <div class="up-help">The list only reads. Search now searches this batch through the instance and tags each one searched.</div>
+              <div class="up-auto-next" x-show="upgradeNextAuto" x-text="upgradeNextAuto ? 'Next automatic run: ' + new Date(upgradeNextAuto).toLocaleString() + '.' : ''"></div>
               <div class="up-state" x-show="upgradeState && (upgradeState.searching || (upgradeState.pending && upgradeState.pending.length))">
                 <span x-show="upgradeState && upgradeState.searching" x-text="upgradeState && upgradeState.searching ? 'The last run stopped while ' + upgradeState.searching.title + ' was still being searched; the next run finishes it first.' : ''"></span>
                 <span x-show="upgradeState && upgradeState.pending && upgradeState.pending.length" x-text="upgradeState && upgradeState.pending ? upgradeState.pending.length + ' earlier ' + (upgradeState.pending.length === 1 ? 'grab is' : 'grabs are') + ' followed until they import; the next run reports them.' : ''"></span>

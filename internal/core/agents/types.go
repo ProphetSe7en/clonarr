@@ -32,6 +32,10 @@ type Events struct {
 	OnDriftDetected   bool `json:"onDriftDetected"`   // Arr-side drift detected (someone edited the profile directly in Radarr/Sonarr)
 	OnDriftReconciled bool `json:"onDriftReconciled"` // previously-detected drift went away (user fixed it, or clonarr re-synced)
 	OnNamingAutoSync  bool `json:"onNamingAutoSync"`  // naming auto-sync re-applied a field after a TRaSH guide change (old → new pattern)
+	// Upgrade Search: a run ended (searched, grabbed, failed); Quiet also
+	// when nothing was grabbed and nothing failed.
+	OnUpgradeSearch      bool `json:"onUpgradeSearch"`
+	OnUpgradeSearchQuiet bool `json:"onUpgradeSearchQuiet"`
 }
 
 // Config holds credentials and options for all supported providers.

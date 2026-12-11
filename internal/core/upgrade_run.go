@@ -185,6 +185,7 @@ type UpgradeRun struct {
 	InstanceID string     `json:"instanceId"`
 	AppType    string     `json:"appType"`
 	Running    bool       `json:"running"`
+	Auto       bool       `json:"auto,omitempty"` // started by the schedule
 	Started    time.Time  `json:"started"`
 	Finished   *time.Time `json:"finished,omitempty"`
 	// Total is how many items the run means to search; Done how many it has.
@@ -362,6 +363,8 @@ type UpgradeRunDeps struct {
 	// Alive, if set, reports whether the instance still exists; once it
 	// does not, nothing more is saved (its folder has been removed).
 	Alive func() bool
+	// Auto marks a run started by the schedule.
+	Auto bool
 }
 
 // StartRun begins a run in the background. shutdown stops it when clonarr
@@ -381,7 +384,7 @@ func (ur *UpgradeRunner) StartRun(shutdown context.Context, instanceID, appType 
 	stopCtx, cancel := context.WithCancel(shutdown)
 	run := &UpgradeRun{
 		ID: fmt.Sprintf("upgrade-%d", time.Now().UnixNano()), InstanceID: instanceID, AppType: appType,
-		Running: true, Started: ur.now().UTC(),
+		Running: true, Started: ur.now().UTC(), Auto: deps.Auto,
 		Searched: []string{}, Results: []UpgradeResult{}, Grabs: []UpgradeGrab{}, Failed: []string{}, Held: []string{},
 		Imported: []UpgradeGrab{}, NotImported: []UpgradeGrab{}, Stuck: []UpgradeGrab{},
 	}

@@ -32,6 +32,8 @@ type upgradeSettingsResponse struct {
 	Profiles []upgradeProfile `json:"profiles"`
 	ArrError string           `json:"arrError,omitempty"`
 	Limits   map[string]int   `json:"limits"`
+	// NextAuto is when the next automatic run is due; nil when off.
+	NextAuto *time.Time `json:"nextAuto,omitempty"`
 }
 
 func (s *Server) handleUpgradeSettingsGet(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +50,12 @@ func (s *Server) handleUpgradeSettingsGet(w http.ResponseWriter, r *http.Request
 	}
 	out := upgradeSettingsResponse{
 		Settings: set, Configured: configured, Tags: []string{}, Profiles: []upgradeProfile{},
-		Limits: map[string]int{"maxCount": core.UpgradeMaxCount, "minDelay": core.UpgradeMinDelay},
+		Limits: map[string]int{"maxCount": core.UpgradeMaxCount, "minDelay": core.UpgradeMinDelay, "maxEveryHours": core.UpgradeMaxEveryHours},
+	}
+	if configured {
+		if sc, err := s.Core.Library.UpgradeScheduleFor(inst.ID); err == nil {
+			out.NextAuto = core.UpgradeNextAuto(set, sc, time.Now())
+		}
 	}
 	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
 	tags, err := client.ListTags()
@@ -95,6 +102,7 @@ func (s *Server) handleUpgradeSettingsPut(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	prev, prevOK, _ := s.Core.Library.UpgradeSettingsFor(inst.ID)
 	if err := s.Core.Library.SetUpgradeSettings(inst.ID, set); err != nil {
 		log.Printf("upgrade: save settings for %s: %v", inst.ID, err)
 		writeError(w, http.StatusInternalServerError, "Could not save the settings")
@@ -106,7 +114,26 @@ func (s *Server) handleUpgradeSettingsPut(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "Instance not found")
 		return
 	}
-	writeJSON(w, set)
+	// Turned on, or a new interval: the first automatic run is one
+	// interval from now. Turned off: nothing due.
+	var sc core.UpgradeSchedule
+	if old, err := s.Core.Library.UpgradeScheduleFor(inst.ID); err == nil {
+		sc = old
+	}
+	switch {
+	case !set.Auto:
+		sc.Next = nil
+	case !prevOK || !prev.Auto || prev.EveryHours != set.EveryHours || sc.Next == nil:
+		t := time.Now().Add(time.Duration(set.EveryHours) * time.Hour).UTC()
+		sc.Next = &t
+	}
+	if err := s.Core.Library.SetUpgradeSchedule(inst.ID, sc); err != nil {
+		log.Printf("upgrade: save the schedule for %s: %v", inst.ID, err)
+	}
+	writeJSON(w, struct {
+		core.UpgradeSettings
+		NextAuto *time.Time `json:"nextAuto,omitempty"`
+	}{set, core.UpgradeNextAuto(set, sc, time.Now())})
 }
 
 func (s *Server) handleUpgradePlan(w http.ResponseWriter, r *http.Request) {
@@ -151,42 +178,50 @@ func (s *Server) handleUpgradeRunStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Instance not found")
 		return
 	}
+	run, status, err := s.startUpgradeRun(inst, false)
+	if err != nil {
+		msg := err.Error()
+		if msg != "" {
+			msg = strings.ToUpper(msg[:1]) + msg[1:]
+		}
+		writeError(w, status, msg)
+		return
+	}
+	writeJSON(w, run)
+}
+
+// startUpgradeRun starts a run on an instance, by hand or from the schedule
+// (auto). On failure it returns the HTTP status that fits.
+func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRun, int, error) {
 	set, configured, err := s.Core.Library.UpgradeSettingsFor(inst.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Could not read the settings")
-		return
+		return nil, http.StatusInternalServerError, errors.New("could not read the settings")
 	}
 	if !configured {
-		writeError(w, http.StatusConflict, "Set how many to search each run first")
-		return
+		return nil, http.StatusConflict, errors.New("set how many to search each run first")
 	}
 	if err := set.Validate(); err != nil {
-		writeError(w, http.StatusConflict, "The saved settings are not valid: "+err.Error())
-		return
+		return nil, http.StatusConflict, errors.New("the saved settings are not valid: " + err.Error())
 	}
 	// A run going already: refuse before touching its library folder.
 	if run := s.Core.UpgradeRuns.GetRun(inst.ID); run != nil && run.Running {
-		writeError(w, http.StatusConflict, core.ErrUpgradeBusy.Error())
-		return
+		return nil, http.StatusConflict, core.ErrUpgradeBusy
 	}
 	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
 	// Searching changes the library: only on an instance that answers now.
 	if _, err := client.TestConnection(); err != nil {
-		writeError(w, http.StatusBadGateway, "The instance does not answer: "+err.Error())
-		return
+		return nil, http.StatusBadGateway, errors.New("the instance does not answer: " + err.Error())
 	}
 	lib := s.Core.Library
 	// Not while a grab follow-up works on the folder.
 	unlock, free := s.Core.UpgradeRuns.TryExclusive(inst.ID)
 	if !free {
-		writeError(w, http.StatusConflict, "Upgrade search is checking earlier grabs on this instance; try again in a moment")
-		return
+		return nil, http.StatusConflict, errors.New("upgrade search is checking earlier grabs on this instance; try again in a moment")
 	}
 	_, err = lib.CheckIdentity(inst.ID, core.LibraryIdentity{AppType: inst.Type, URL: inst.URL})
 	unlock()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Could not open the library log: "+err.Error())
-		return
+		return nil, http.StatusInternalServerError, errors.New("could not open the library log: " + err.Error())
 	}
 	id := inst.ID
 	record := s.upgradeRecord(id)
@@ -205,31 +240,83 @@ func (s *Server) handleUpgradeRunStart(w http.ResponseWriter, r *http.Request) {
 		Store:  lib,
 		Record: record,
 		Alive:  s.upgradeAlive(id),
+		Auto:   auto,
 		Done: func() {
 			cancel()
 			if run := s.Core.UpgradeRuns.GetRun(id); run != nil {
 				log.Printf("upgrade: run %s on %s ended: %d searched, %d grabbed, %d failed%s",
 					run.ID, name, len(run.Searched), len(run.Grabs), len(run.Failed), upgradeEndNote(run))
+				// Not when clonarr is shutting down: the run did not end on its own.
+				if !s.Core.IsShuttingDown() {
+					s.Core.NotifyUpgradeRun(run, name)
+				}
 			}
 		},
 	})
 	if err != nil {
 		cancel()
 		if errors.Is(err, core.ErrUpgradeBusy) {
-			writeError(w, http.StatusConflict, err.Error())
-			return
+			return nil, http.StatusConflict, err
 		}
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, http.StatusBadRequest, err
 	}
 	// The instance may have been deleted while the run was starting.
 	if _, ok := s.Core.Config.GetInstance(inst.ID); !ok {
 		s.Core.UpgradeRuns.Forget(inst.ID)
-		writeError(w, http.StatusNotFound, "Instance not found")
-		return
+		return nil, http.StatusNotFound, errors.New("instance not found")
 	}
-	log.Printf("upgrade: run %s started on %s (%d per run)", run.ID, inst.Name, set.Count)
-	writeJSON(w, run)
+	how := "started"
+	if auto {
+		how = "started by the schedule"
+	}
+	log.Printf("upgrade: run %s %s on %s (%d per run)", run.ID, how, inst.Name, set.Count)
+	return run, http.StatusOK, nil
+}
+
+// RunUpgradeSchedule starts the automatic runs that are due. Called every
+// minute. A run that cannot start (the instance does not answer, a run is
+// going) waits for the next interval, as a missed cron run would.
+func (s *Server) RunUpgradeSchedule() {
+	now := time.Now()
+	for _, inst := range s.Core.Config.Get().Instances {
+		if inst.Type != "radarr" && inst.Type != "sonarr" {
+			continue
+		}
+		set, configured, err := s.Core.Library.UpgradeSettingsFor(inst.ID)
+		if err != nil || !configured || !set.Auto {
+			continue
+		}
+		sc, err := s.Core.Library.UpgradeScheduleFor(inst.ID)
+		if err != nil {
+			continue
+		}
+		if sc.Next == nil {
+			// Turned on before schedules were saved: one interval from now.
+			t := now.Add(time.Duration(set.EveryHours) * time.Hour).UTC()
+			sc.Next = &t
+			_ = s.Core.Library.SetUpgradeSchedule(inst.ID, sc)
+			continue
+		}
+		if now.Before(*sc.Next) {
+			continue
+		}
+		// Next slot first, so a run that fails to start is not retried
+		// every minute. Slots missed while clonarr was down are not caught
+		// up one by one: the next is one interval from now.
+		next := sc.Next.Add(time.Duration(set.EveryHours) * time.Hour)
+		if !next.After(now) {
+			next = now.Add(time.Duration(set.EveryHours) * time.Hour)
+		}
+		next = next.UTC()
+		sc.Next = &next
+		if err := s.Core.Library.SetUpgradeSchedule(inst.ID, sc); err != nil {
+			log.Printf("upgrade: could not save the schedule for %s: %v", inst.Name, err)
+			continue
+		}
+		if _, _, err := s.startUpgradeRun(inst, true); err != nil {
+			log.Printf("upgrade: automatic run on %s did not start: %v; next at %s", inst.Name, err, next.Local().Format("2006-01-02 15:04"))
+		}
+	}
 }
 
 func upgradeEndNote(run *core.UpgradeRun) string {
@@ -351,7 +438,17 @@ func (s *Server) handleUpgradeState(w http.ResponseWriter, r *http.Request) {
 	if st.Pending == nil {
 		st.Pending = []core.UpgradeGrab{}
 	}
-	writeJSON(w, st)
+	// When the next automatic run is due: it moves once a run has started.
+	var next *time.Time
+	if set, ok, err := s.Core.Library.UpgradeSettingsFor(id); err == nil && ok {
+		if sc, err := s.Core.Library.UpgradeScheduleFor(id); err == nil {
+			next = core.UpgradeNextAuto(set, sc, time.Now())
+		}
+	}
+	writeJSON(w, struct {
+		core.UpgradeState
+		NextAuto *time.Time `json:"nextAuto,omitempty"`
+	}{st, next})
 }
 
 // handleUpgradeHistory returns the Upgrade Search entries of the library
