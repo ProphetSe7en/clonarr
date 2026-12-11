@@ -158,7 +158,7 @@ export default {
 
     upgradeCanSearch() {
       const p = this.upgradePlan;
-      return !this.upgradeConfirmLoading && !this.upgradePlanError && !!p && !p.skipped && p.searching > 0;
+      return !this.upgradeConfirmLoading && !this.upgradePlanLoading && !this.upgradeActiveHere() && !this.upgradePlanError && !!p && !p.skipped && p.searching > 0;
     },
 
     async startUpgradeRun() {
@@ -240,10 +240,15 @@ export default {
       return inst ? inst.name : (r.appType === 'sonarr' ? 'Sonarr' : 'Radarr');
     },
 
+    // A run going on the instance shown, started here or elsewhere.
+    upgradeActiveHere() {
+      return !!(this.upgradeRun && this.upgradeRun.running) || this.upgradeActive.some(r => r.instanceId === this.upgradeFor);
+    },
+
     // "3/10", or "2 running" with more than one.
     upgradeActiveShort() {
       const a = this.upgradeActive;
-      if (a.length === 1) return a[0].done + '/' + a[0].total;
+      if (a.length === 1) return a[0].total ? a[0].done + '/' + a[0].total : 'running';
       return a.length + ' running';
     },
 

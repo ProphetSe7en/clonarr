@@ -124,7 +124,7 @@
                   <button type="button" class="btn btn-sm" :disabled="!!upgradePlanLoading || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
                           @click="loadUpgradePlan()" x-text="upgradePlan ? 'Refresh' : 'Show next run'"></button>
                   <button type="button" class="btn btn-sm btn-primary" x-show="upgradePlan && !upgradePlan.skipped && upgradePlan.searching > 0"
-                          :disabled="!!(upgradeRun && upgradeRun.running) || !!upgradePlanLoading || upgradeDirty() || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
+                          :disabled="upgradeActiveHere() || !!upgradePlanLoading || upgradeDirty() || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
                           @click="upgradeOpenConfirm()">Search now</button>
                 </div>
               </div>
