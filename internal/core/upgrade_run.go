@@ -61,6 +61,15 @@ type UpgradeFile struct {
 	Quality string   `json:"quality,omitempty"`
 	Score   int      `json:"score"`
 	CFs     []string `json:"cfs,omitempty"`
+	// Scored: the custom formats that gave the score, with their scores.
+	Scored []UpgradeCF `json:"scored,omitempty"`
+}
+
+// UpgradeCF is a custom format that counts in a release's score: its score
+// in the item's quality profile, never 0.
+type UpgradeCF struct {
+	Name  string `json:"n"`
+	Score int    `json:"s"`
 }
 
 // UpgradeEpisodeRef ties a Sonarr episode to its file.
@@ -73,6 +82,8 @@ type UpgradeEpisodeRef struct {
 
 // UpgradeSnapshot is what an item had before its search.
 type UpgradeSnapshot struct {
+	// Profile is the item's quality profile id, 0 when not known.
+	Profile  int                 `json:"profile,omitempty"`
 	Files    []UpgradeFile       `json:"files"`
 	Episodes []UpgradeEpisodeRef `json:"episodes,omitempty"`
 }
@@ -101,25 +112,29 @@ const (
 
 // UpgradeGrab is one release a search grabbed, against what it replaces.
 type UpgradeGrab struct {
-	ItemID     int       `json:"itemId"`
-	Title      string    `json:"title"`
-	Episodes   string    `json:"episodes,omitempty"` // "S01E01-E03", Sonarr
-	Release    string    `json:"release"`
-	OldRelease string    `json:"oldRelease,omitempty"`
-	OldFiles   []string  `json:"oldFiles,omitempty"`
-	OldQuality string    `json:"oldQuality,omitempty"`
-	OldScore   *int      `json:"oldScore,omitempty"`
-	OldCFs     []string  `json:"oldCfs,omitempty"`
-	NewQuality string    `json:"newQuality,omitempty"`
-	NewScore   int       `json:"newScore"`
-	NewCFs     []string  `json:"newCfs,omitempty"`
-	Download   string    `json:"download,omitempty"`
-	Grabbed    time.Time `json:"grabbed"`
+	ItemID     int         `json:"itemId"`
+	Title      string      `json:"title"`
+	Episodes   string      `json:"episodes,omitempty"` // "S01E01-E03", Sonarr
+	Release    string      `json:"release"`
+	OldRelease string      `json:"oldRelease,omitempty"`
+	OldFiles   []string    `json:"oldFiles,omitempty"`
+	OldQuality string      `json:"oldQuality,omitempty"`
+	OldScore   *int        `json:"oldScore,omitempty"`
+	OldCFs     []string    `json:"oldCfs,omitempty"`
+	OldScored  []UpgradeCF `json:"oldScored,omitempty"`
+	NewQuality string      `json:"newQuality,omitempty"`
+	NewScore   int         `json:"newScore"`
+	NewCFs     []string    `json:"newCfs,omitempty"`
+	NewScored  []UpgradeCF `json:"newScored,omitempty"`
+	Profile    int         `json:"profile,omitempty"`
+	Download   string      `json:"download,omitempty"`
+	Grabbed    time.Time   `json:"grabbed"`
 	// Follow-up.
-	Status          string `json:"status"`
-	Why             string `json:"why,omitempty"`
-	ImportedQuality string `json:"importedQuality,omitempty"`
-	ImportedScore   *int   `json:"importedScore,omitempty"`
+	Status          string      `json:"status"`
+	Why             string      `json:"why,omitempty"`
+	ImportedQuality string      `json:"importedQuality,omitempty"`
+	ImportedScore   *int        `json:"importedScore,omitempty"`
+	ImportedScored  []UpgradeCF `json:"importedScored,omitempty"`
 }
 
 // UpgradeState is what a run leaves for the next one.
@@ -421,6 +436,48 @@ type upgradeRunner struct {
 	now        func() time.Time
 	state      UpgradeState
 	tagID      int
+	// cfScores is profile id -> custom format id -> score, read once.
+	cfScores map[int]map[int]int
+	cfRead   bool
+}
+
+// scored lists the custom formats that count in a score under a quality
+// profile, highest first. Nil when the profile is not known or the
+// profiles could not be read: the score itself is still right.
+func (r *upgradeRunner) scored(profile int, cfs []arr.ArrCFRef) []UpgradeCF {
+	if profile == 0 || len(cfs) == 0 {
+		return nil
+	}
+	if !r.cfRead {
+		r.cfRead = true
+		if ps, err := r.w.ListProfiles(); err == nil {
+			r.cfScores = map[int]map[int]int{}
+			for _, p := range ps {
+				m := map[int]int{}
+				for _, fi := range p.FormatItems {
+					m[fi.Format] = fi.Score
+				}
+				r.cfScores[p.ID] = m
+			}
+		}
+	}
+	scores, ok := r.cfScores[profile]
+	if !ok {
+		return nil
+	}
+	var out []UpgradeCF
+	for _, c := range cfs {
+		if s := scores[c.ID]; s != 0 {
+			out = append(out, UpgradeCF{Name: c.Name, Score: s})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Score != out[j].Score {
+			return out[i].Score > out[j].Score
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
 }
 
 func (r *upgradeRunner) say(step string) { r.ur.update(func() { r.run.Step = step }) }
@@ -634,7 +691,7 @@ func (r *upgradeRunner) sleep(d time.Duration) bool {
 // it is still going (the run stops there).
 func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, error) {
 	r.say("Reading the files")
-	before, err := r.snapshot(b.ID)
+	before, err := r.snapshot(b.ID, b.Profile)
 	if err != nil {
 		return "", err
 	}
@@ -763,7 +820,7 @@ func (r *upgradeRunner) result(id int, name string, before UpgradeSnapshot, grab
 	}
 	r.ur.update(func() { r.run.Results = append(r.run.Results, res) })
 	r.log(LibraryEvent{Kind: LibraryEventSearch, Item: id, Title: name, From: res.Release,
-		OldQuality: res.Quality, OldScore: res.Score, Note: res.Note})
+		OldQuality: res.Quality, OldScore: res.Score, OldCFs: had.OldScored, Note: res.Note})
 }
 
 // errUpgradeStopping: the run was stopped before the next search was sent.
@@ -980,8 +1037,8 @@ func (r *upgradeRunner) itemIDs() (map[int]bool, error) {
 }
 
 // snapshot reads what an item has before its search.
-func (r *upgradeRunner) snapshot(id int) (UpgradeSnapshot, error) {
-	var snap UpgradeSnapshot
+func (r *upgradeRunner) snapshot(id, profile int) (UpgradeSnapshot, error) {
+	snap := UpgradeSnapshot{Profile: profile}
 	if r.appType == "radarr" {
 		files, err := r.w.ListMovieFiles([]int{id})
 		if err != nil {
@@ -989,7 +1046,8 @@ func (r *upgradeRunner) snapshot(id int) (UpgradeSnapshot, error) {
 		}
 		for _, f := range files {
 			snap.Files = append(snap.Files, UpgradeFile{ID: f.ID, Name: path.Base(f.RelativePath), Release: f.SceneName,
-				Quality: qualityName(f.Quality), Score: f.CustomFormatScore, CFs: cfNames(f.CustomFormats)})
+				Quality: qualityName(f.Quality), Score: f.CustomFormatScore, CFs: cfNames(f.CustomFormats),
+				Scored: r.scored(profile, f.CustomFormats)})
 		}
 		return snap, nil
 	}
@@ -999,7 +1057,8 @@ func (r *upgradeRunner) snapshot(id int) (UpgradeSnapshot, error) {
 	}
 	for _, f := range files {
 		snap.Files = append(snap.Files, UpgradeFile{ID: f.ID, Name: path.Base(f.RelativePath), Release: f.SceneName,
-			Quality: qualityName(f.Quality), Score: f.CustomFormatScore, CFs: cfNames(f.CustomFormats)})
+			Quality: qualityName(f.Quality), Score: f.CustomFormatScore, CFs: cfNames(f.CustomFormats),
+			Scored: r.scored(profile, f.CustomFormats)})
 	}
 	eps, err := r.w.ListEpisodes(id)
 	if err != nil {
@@ -1077,6 +1136,7 @@ func (r *upgradeRunner) grabs(id int, name string, since time.Time, before Upgra
 		}
 		grab := UpgradeGrab{ItemID: id, Title: name, Release: rel, Episodes: episodesText(mine),
 			NewQuality: qualityName(g.Quality), NewScore: g.CustomFormatScore, NewCFs: cfNames(g.CustomFormats),
+			NewScored: r.scored(before.Profile, g.CustomFormats), Profile: before.Profile,
 			Download: g.DownloadID, Grabbed: g.Date, Status: UpgradeGrabbed}
 		describeOld(&grab, old)
 		out = append(out, grab)
@@ -1106,6 +1166,7 @@ func describeOld(g *UpgradeGrab, old []UpgradeFile) {
 	score := worst.Score
 	g.OldScore = &score
 	g.OldQuality = worst.Quality
+	g.OldScored = worst.Scored
 	g.OldRelease = worst.Release
 	if g.OldRelease == "" {
 		g.OldRelease = worst.Name
@@ -1130,7 +1191,8 @@ func (r *upgradeRunner) took(grabs []UpgradeGrab) {
 		ns := g.NewScore
 		events = append(events, LibraryEvent{Kind: LibraryEventGrab, Item: g.ItemID, Title: g.Title,
 			From: g.OldRelease, To: g.Release, OldQuality: g.OldQuality, NewQuality: g.NewQuality,
-			OldScore: g.OldScore, NewScore: &ns, Note: g.Episodes, Key: "grab:" + upgradeKeyPart(g.Download, r.run.ID) + ":" + g.Release})
+			OldScore: g.OldScore, NewScore: &ns, OldCFs: g.OldScored, NewCFs: g.NewScored, Download: g.Download,
+			Note: g.Episodes, Key: "grab:" + upgradeKeyPart(g.Download, r.run.ID) + ":" + g.Release})
 	}
 	r.ur.update(func() { r.run.Grabs = append(r.run.Grabs, grabs...) })
 	r.log(events...)
@@ -1183,10 +1245,12 @@ func (r *upgradeRunner) follow() error {
 			p.ImportedQuality = qualityName(h.Quality)
 			sc := h.CustomFormatScore
 			p.ImportedScore = &sc
+			p.ImportedScored = r.scored(p.Profile, h.CustomFormats)
 			imported = append(imported, p)
 			events = append(events, LibraryEvent{Time: h.Date, Kind: LibraryEventUpgrade, Item: p.ItemID, Title: p.Title,
 				From: p.OldRelease, To: p.Release, OldQuality: p.OldQuality, NewQuality: p.ImportedQuality,
-				OldScore: p.OldScore, NewScore: &sc, Note: p.Episodes, Key: "import:" + p.Download})
+				OldScore: p.OldScore, NewScore: &sc, OldCFs: p.OldScored, NewCFs: p.ImportedScored, Download: p.Download,
+				Note: p.Episodes, Key: "import:" + p.Download})
 			continue
 		}
 		if h, ok := found[arr.HistoryDownloadFailed][p.Download]; ok {
@@ -1237,7 +1301,7 @@ func (r *upgradeRunner) follow() error {
 func grabFailedEvent(p UpgradeGrab, at time.Time) LibraryEvent {
 	return LibraryEvent{Time: at, Kind: LibraryEventGrabFailed, Item: p.ItemID, Title: p.Title,
 		From: p.OldRelease, To: p.Release, OldQuality: p.OldQuality, NewQuality: p.NewQuality,
-		OldScore: p.OldScore, Note: p.Why, Key: "failed:" + p.Download}
+		OldScore: p.OldScore, Download: p.Download, Note: p.Why, Key: "failed:" + p.Download}
 }
 
 // UpgradeFollowEvery is how often grabs still waiting to import are

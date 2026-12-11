@@ -94,7 +94,12 @@ type LibraryEvent struct {
 	OldScore   *int      `json:"os,omitempty"`
 	NewScore   *int      `json:"ns,omitempty"`
 	RunID      string    `json:"run,omitempty"` // the clonarr run that did it
-	Note       string    `json:"note,omitempty"`
+	// Upgrade Search: the custom formats that gave the old and new score,
+	// and the download that ties a grab to its import.
+	OldCFs   []UpgradeCF `json:"ocf,omitempty"`
+	NewCFs   []UpgradeCF `json:"ncf,omitempty"`
+	Download string      `json:"dl,omitempty"`
+	Note     string      `json:"note,omitempty"`
 	// Key makes an event unique, e.g. "history:1234" for one read from the
 	// Arr's history, so reading the same history twice adds nothing. One
 	// file replaced in a multi-episode upgrade gives one delete record per

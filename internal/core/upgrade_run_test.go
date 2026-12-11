@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -741,5 +742,25 @@ func TestUpgradeFollowGrabsSkipsDuringRun(t *testing.T) {
 	lk.Unlock()
 	if err != nil {
 		t.Errorf("should skip quietly while a run goes: %v", err)
+	}
+}
+
+func TestUpgradeScoredCFs(t *testing.T) {
+	f := &fakeUpgradeArr{profiles: []arr.ArrQualityProfile{{ID: 4, FormatItems: []arr.ArrProfileFormatItem{
+		{Format: 1, Name: "Nordic", Score: 1000}, {Format: 2, Name: "Scene", Score: -5000},
+		{Format: 3, Name: "x265", Score: 0}, {Format: 5, Name: "WEBDL Boost", Score: 30},
+	}}}}
+	r := &upgradeRunner{w: f}
+	cfs := []arr.ArrCFRef{{ID: 3, Name: "x265"}, {ID: 2, Name: "Scene"}, {ID: 1, Name: "Nordic"}, {ID: 5, Name: "WEBDL Boost"}, {ID: 9, Name: "Not in profile"}}
+	got := r.scored(4, cfs)
+	want := []UpgradeCF{{"Nordic", 1000}, {"WEBDL Boost", 30}, {"Scene", -5000}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("scored = %+v, want %+v", got, want)
+	}
+	if got := r.scored(0, cfs); got != nil {
+		t.Errorf("unknown profile should give nothing: %+v", got)
+	}
+	if got := r.scored(7, cfs); got != nil {
+		t.Errorf("missing profile should give nothing: %+v", got)
 	}
 }

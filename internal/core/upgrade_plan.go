@@ -335,6 +335,9 @@ type UpgradePlanItem struct {
 	// NoUpgrades is set when the item's quality profile does not allow
 	// upgrades: the Arr will only grab something if a file is missing.
 	NoUpgrades bool `json:"noUpgrades,omitempty"`
+	// Profile is the item's quality profile id: the run reads which custom
+	// formats gave a release its score from it.
+	Profile int `json:"profile,omitempty"`
 	// Wanted are the listed episodes a cutoff or missing search covers
 	// (Sonarr); empty for a whole-series or movie search.
 	Wanted []UpgradeWantedEpisode `json:"-"`
@@ -505,7 +508,7 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 		if plan.Searching == s.Count {
 			break
 		}
-		pi := UpgradePlanItem{ID: it.ID, Title: it.Title, Year: it.Year, NoUpgrades: noUpgrades[it.QualityProfileID]}
+		pi := UpgradePlanItem{ID: it.ID, Title: it.Title, Year: it.Year, NoUpgrades: noUpgrades[it.QualityProfileID], Profile: it.QualityProfileID}
 		if why, ok := held[it.ID]; ok {
 			pi.Held = why
 			pi.Searches = []string{}

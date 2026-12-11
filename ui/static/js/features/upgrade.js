@@ -433,55 +433,136 @@ export default {
       return parts.length ? parts.join('; ') : 'any tag';
     },
 
-    // History as shown: newest first, and for the same moment what came
-    // last first (imported, then grabbed, then searched). A search that
-    // grabbed is left out when its grab is in the list: the grab row says it.
+    // History as shown: one row per search, carrying what came of it (the
+    // grab, then the import or the failure), newest change first. A grab or
+    // import whose search is not in the log gets a row of its own.
     upgradeHistoryList() {
-      const rank = { upgrade: 3, 'grab-failed': 3, grab: 2, search: 1 };
-      const grabbed = new Set(this.upgradeHistory.filter(e => e.k === 'grab').map(e => e.run + ':' + e.i));
-      return this.upgradeHistory
-        .map((e, n) => ({ e, n }))
-        .filter(x => !(x.e.k === 'search' && (x.e.note || '').startsWith('grabbed') && grabbed.has(x.e.run + ':' + x.e.i)))
-        .sort((a, b) => (Date.parse(b.e.t) - Date.parse(a.e.t)) || ((rank[b.e.k] || 0) - (rank[a.e.k] || 0)) || (a.n - b.n))
-        .map(x => x.e);
+      if (this._upgradeHistSrc === this.upgradeHistory && this._upgradeHistRows) return this._upgradeHistRows;
+      const rank = { search: 1, grab: 2, upgrade: 3, 'grab-failed': 3 };
+      const evs = this.upgradeHistory.map((e, n) => ({ e, n, at: Date.parse(e.t) || 0 }))
+        .sort((a, b) => (a.at - b.at) || ((rank[a.e.k] || 0) - (rank[b.e.k] || 0)) || (b.n - a.n));
+      const dl = (e) => {
+        if (e.dl) return e.dl;
+        const k = e.key || '';
+        if (e.k === 'grab' && k.startsWith('grab:')) return k.slice(5).split(':')[0];
+        if (e.k === 'upgrade' && k.startsWith('import:')) return k.slice(7);
+        if (e.k === 'grab-failed' && k.startsWith('failed:')) return k.slice(7);
+        return '';
+      };
+      const rows = [];
+      const bySearch = {};
+      const byDl = {};
+      const row = (e) => { const r = { key: (e.key || e.t + e.k) + ':' + e.i, title: e.title, events: [] }; rows.push(r); return r; };
+      for (const { e } of evs) {
+        let r;
+        const sk = e.run + ':' + e.i;
+        if (e.k === 'search') {
+          r = row(e);
+          bySearch[sk] = r;
+        } else if (e.k === 'grab') {
+          r = bySearch[sk] || row(e);
+          bySearch[sk] = r;
+          const d = dl(e);
+          if (d) byDl[d] = r;
+        } else {
+          const d = dl(e);
+          r = (d && byDl[d]) || row(e);
+        }
+        r.events.push(e);
+      }
+      for (const r of rows) Object.assign(r, this._upgradeRowSummary(r.events));
+      rows.sort((a, b) => b.at - a.at);
+      this._upgradeHistSrc = this.upgradeHistory;
+      this._upgradeHistRows = rows;
+      return rows;
+    },
+
+    // What a search came to: status (for the filter and colour), time of the
+    // last change, score and a few words.
+    _upgradeRowSummary(evs) {
+      const of = (k) => evs.filter(e => e.k === k);
+      const search = of('search')[0];
+      const grabs = of('grab'), ups = of('upgrade'), fails = of('grab-failed');
+      const last = evs[evs.length - 1];
+      const first = search || evs[0];
+      let status = 'search';
+      if (grabs.length || ups.length || fails.length) {
+        const n = Math.max(grabs.length, 1);
+        if (ups.length >= n) status = 'upgrade';
+        else if (fails.length && ups.length + fails.length >= n) status = 'grab-failed';
+        else status = 'grab';
+      }
+      const end = ups[ups.length - 1] || grabs[grabs.length - 1];
+      const old = first.os !== undefined ? first.os : (end ? end.os : undefined);
+      let score = old === undefined ? '' : this.upgradeScore(old);
+      if (end && end.ns !== undefined) score = (old === undefined ? '' : score + ' → ') + this.upgradeScore(end.ns);
+      let what = '';
+      const q = (e) => (e.oq && e.nq && e.oq !== e.nq ? e.oq + ' → ' + e.nq : (e.nq || ''));
+      if (status === 'search') {
+        const n = (search && search.note) || '';
+        what = n.charAt(0).toUpperCase() + n.slice(1);
+      } else if (status === 'grab') {
+        what = 'Waiting for import' + (end && q(end) ? ': ' + q(end) : '');
+      } else if (status === 'upgrade') {
+        what = end && q(end) ? q(end) : '';
+      } else {
+        what = fails[fails.length - 1].note || '';
+      }
+      return { status, at: Date.parse(last.t) || 0, t: last.t, score, what };
     },
 
     upgradeHistoryFiltered() {
       const f = this.upgradeHistoryFilter;
       const list = this.upgradeHistoryList();
-      return f === 'all' ? list : list.filter(e => e.k === f);
+      return f === 'all' ? list : list.filter(r => r.status === f);
     },
 
-    // One line per event: the score, and a few words.
-    upgradeHistoryScore(e) {
-      if (e.os === undefined && e.ns === undefined) return '';
-      if (e.k === 'search' || e.ns === undefined) return this.upgradeScore(e.os);
-      return (e.os !== undefined ? this.upgradeScore(e.os) + ' → ' : '') + this.upgradeScore(e.ns);
+    upgradeHistoryHasDetail(r) {
+      return r.events.length > 1 || r.events.some(e => e.from || e.to || (e.ocf && e.ocf.length));
     },
 
-    upgradeHistoryShort(e) {
+    upgradeHistoryToggle(r) {
+      this.upgradeHistoryOpen = { ...this.upgradeHistoryOpen, [r.key]: !this.upgradeHistoryOpen[r.key] };
+    },
+
+    upgradeHistoryIsOpen(r) {
+      return !!this.upgradeHistoryOpen[r.key];
+    },
+
+    // One step of a row's story, for the opened row.
+    upgradeStepText(e, r) {
+      const rel = (q, name) => [q, name].filter(Boolean).join(' · ');
       if (e.k === 'search') {
+        const had = e.from || e.oq ? 'Had ' + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : 'Had no file';
         const n = e.note || '';
-        return n.startsWith('grabbed') ? 'Grabbed an upgrade' : n.charAt(0).toUpperCase() + n.slice(1);
+        return had + (n && !n.startsWith('grabbed') ? '. ' + n.charAt(0).toUpperCase() + n.slice(1) : '');
       }
-      const q = e.oq && e.nq && e.oq !== e.nq ? e.oq + ' → ' + e.nq : (e.nq || '');
-      if (e.k === 'grab') return q;
-      if (e.k === 'upgrade') return q ? 'Now ' + q : 'Imported';
-      if (e.k === 'grab-failed') return e.note || '';
+      if (e.k === 'grab') return rel(e.nq, e.to) + ', score ' + this.upgradeScore(e.ns) + (e.note ? ' (' + e.note + ')' : '');
+      if (e.k === 'upgrade') {
+        const grabbed = r.events.some(g => g.k === 'grab' && g.to === e.to);
+        return 'Imported as ' + (grabbed ? (e.nq || '?') : rel(e.nq, e.to)) + ', score ' + this.upgradeScore(e.ns);
+      }
+      if (e.k === 'grab-failed') return (e.note || 'Did not import') + (e.to ? ': ' + e.to : '');
       return e.note || '';
     },
 
-    upgradeHistoryHasDetail(e) {
-      return !!(e.to || e.from);
+    // The custom formats that gave a step's score.
+    upgradeStepCfs(e, r) {
+      if (e.k === 'search') return e.ocf || [];
+      if (e.k === 'grab' || e.k === 'upgrade') return e.ncf || [];
+      return [];
     },
 
-    upgradeHistoryToggle(e) {
-      const k = e.key || (e.t + e.k + e.i);
-      this.upgradeHistoryOpen = { ...this.upgradeHistoryOpen, [k]: !this.upgradeHistoryOpen[k] };
+    // A grab's custom formats: the ones that gave the score, with scores;
+    // names only for grabs from before scores were kept.
+    upgradeGrabCfs(g, side) {
+      const scored = side === 'old' ? g.oldScored : g.newScored;
+      if (scored && scored.length) return this.upgradeCfText(scored);
+      return ((side === 'old' ? g.oldCfs : g.newCfs) || []).join(', ');
     },
 
-    upgradeHistoryIsOpen(e) {
-      return !!this.upgradeHistoryOpen[e.key || (e.t + e.k + e.i)];
+    upgradeCfText(cfs) {
+      return (cfs || []).map(c => c.n + ' ' + (c.s > 0 ? '+' : '') + c.s.toLocaleString()).join(' · ');
     },
 
     upgradeHistoryShown() {
@@ -491,7 +572,7 @@ export default {
 
     upgradeHistoryFilters() {
       const list = this.upgradeHistoryList();
-      const n = (k) => list.filter(e => e.k === k).length;
+      const n = (k) => list.filter(r => r.status === k).length;
       return [
         { key: 'all', label: 'All', n: list.length },
         { key: 'search', label: 'Searched', n: n('search') },

@@ -252,9 +252,9 @@
                               <div class="up-grab">
                                 <div class="up-grab-title" x-show="row.grabs.length > 1 || g.episodes" x-text="upgradeGrabLine(g)"></div>
                                 <div class="up-grab-row"><span class="up-old">Old</span><span x-text="(g.oldQuality || '?') + ' · score ' + upgradeScore(g.oldScore) + (g.oldRelease ? ' · ' + g.oldRelease : '')"></span></div>
-                                <div class="up-grab-row" x-show="g.oldCfs && g.oldCfs.length"><span class="up-old"></span><span class="rn-muted" x-text="(g.oldCfs || []).join(', ')"></span></div>
+                                <div class="up-grab-row" x-show="upgradeGrabCfs(g, 'old')"><span class="up-old"></span><span class="rn-muted" x-text="upgradeGrabCfs(g, 'old')"></span></div>
                                 <div class="up-grab-row"><span class="up-new">New</span><span x-text="(g.newQuality || '?') + ' · score ' + upgradeScore(g.newScore) + ' · ' + g.release"></span></div>
-                                <div class="up-grab-row" x-show="g.newCfs && g.newCfs.length"><span class="up-new"></span><span class="rn-muted" x-text="(g.newCfs || []).join(', ')"></span></div>
+                                <div class="up-grab-row" x-show="upgradeGrabCfs(g, 'new')"><span class="up-new"></span><span class="rn-muted" x-text="upgradeGrabCfs(g, 'new')"></span></div>
                                 <div class="up-grab-row"><span class="up-old">Status</span><span x-text="upgradeGrabStatus(g)"></span></div>
                               </div>
                             </template>
@@ -301,7 +301,7 @@
                 <div class="up-card-title">History</div>
                 <button type="button" class="btn btn-sm" @click="loadUpgradeHistory(upgradeFor)">Refresh</button>
               </div>
-              <div class="up-help">What Upgrade Search has searched, grabbed and imported on this instance, newest first. Open a row to see the releases.</div>
+              <div class="up-help">What Upgrade Search has searched, grabbed and imported on this instance, one row per search, the latest change first. Open a row to see each step, with the custom formats that gave the score.</div>
               <div class="rn-muted" x-show="!upgradeHistory.length">Nothing yet.</div>
               <div class="up-filter" role="group" aria-label="Show" x-show="upgradeHistory.length">
                 <template x-for="f in upgradeHistoryFilters()" :key="f.key">
@@ -310,21 +310,28 @@
                 </template>
               </div>
               <div class="up-history" x-show="upgradeHistory.length">
-                <template x-for="(e, ei) in upgradeHistoryShown()" :key="'h' + ei">
-                  <div class="up-history-item">
-                    <button type="button" class="up-history-row" :disabled="!upgradeHistoryHasDetail(e)" @click="upgradeHistoryToggle(e)"
-                            :aria-expanded="upgradeHistoryHasDetail(e) ? (upgradeHistoryIsOpen(e) ? 'true' : 'false') : null">
-                      <svg class="up-fold-chev" :class="{ open: upgradeHistoryIsOpen(e), hide: !upgradeHistoryHasDetail(e) }" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
-                      <span class="up-history-time" x-text="new Date(e.t).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })" :title="new Date(e.t).toLocaleString()"></span>
-                      <span class="up-history-kind" :class="'up-kind-' + e.k" x-text="upgradeHistoryKind(e)"></span>
-                      <span class="up-history-title" x-text="e.title"></span>
-                      <span class="up-history-score" x-text="upgradeHistoryScore(e)"></span>
-                      <span class="up-history-what" x-text="upgradeHistoryShort(e)"></span>
+                <template x-for="r in upgradeHistoryShown()" :key="r.key">
+                  <div class="up-history-item" :class="'up-hrow-' + r.status">
+                    <button type="button" class="up-history-row" :disabled="!upgradeHistoryHasDetail(r)" @click="upgradeHistoryToggle(r)"
+                            :aria-expanded="upgradeHistoryHasDetail(r) ? (upgradeHistoryIsOpen(r) ? 'true' : 'false') : null">
+                      <svg class="up-fold-chev" :class="{ open: upgradeHistoryIsOpen(r), hide: !upgradeHistoryHasDetail(r) }" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+                      <span class="up-history-time" x-text="new Date(r.t).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })" :title="new Date(r.t).toLocaleString()"></span>
+                      <span class="up-history-kind" :class="'up-kind-' + r.status" x-text="upgradeHistoryKind({ k: r.status })"></span>
+                      <span class="up-history-title" x-text="r.title"></span>
+                      <span class="up-history-score" x-text="r.score"></span>
+                      <span class="up-history-what" x-text="r.what"></span>
                     </button>
-                    <div class="up-history-detail" x-show="upgradeHistoryIsOpen(e)">
-                      <div class="up-grab-row" x-show="e.from"><span class="up-old" x-text="e.k === 'search' ? 'Has' : 'Old'"></span><span x-text="(e.oq ? e.oq + ' · ' : '') + e.from"></span></div>
-                      <div class="up-grab-row" x-show="e.to"><span class="up-new" x-text="e.k === 'upgrade' ? 'Now' : 'New'"></span><span x-text="(e.nq ? e.nq + ' · ' : '') + e.to"></span></div>
-                      <div class="up-grab-row" x-show="e.k === 'grab-failed' && e.note"><span class="up-old">Why</span><span x-text="e.note"></span></div>
+                    <div class="up-history-detail" x-show="upgradeHistoryIsOpen(r)">
+                      <template x-for="(e, si) in r.events" :key="si">
+                        <div class="up-step">
+                          <span class="up-step-time" x-text="new Date(e.t).toLocaleString()"></span>
+                          <span class="up-step-kind" :class="'up-kind-' + e.k" x-text="upgradeHistoryKind(e)"></span>
+                          <div class="up-step-body">
+                            <div x-text="upgradeStepText(e, r)"></div>
+                            <div class="up-step-cfs" x-show="upgradeStepCfs(e, r).length" x-text="upgradeCfText(upgradeStepCfs(e, r))"></div>
+                          </div>
+                        </div>
+                      </template>
                     </div>
                   </div>
                 </template>
