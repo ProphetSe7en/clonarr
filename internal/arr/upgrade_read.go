@@ -115,6 +115,7 @@ type ArrHealth struct {
 	Source  string `json:"source"`
 	Type    string `json:"type"` // ok, notice, warning, error
 	Message string `json:"message"`
+	WikiURL string `json:"wikiUrl,omitempty"` // tells variants of one check apart
 }
 
 // ListHealth returns the Arr's current health check messages.

@@ -373,26 +373,33 @@ func TestPlanUpgradeSettingsErrorType(t *testing.T) {
 
 func TestPlanUpgradeSkipsWhenTheInstanceCannotSearch(t *testing.T) {
 	in := planInput(item(1, "Alpha"))
-	in.Health = []arr.ArrHealth{{Source: "IndexerRssCheck", Type: "warning", Message: "no rss"}}
-	if p := mustPlan(t, planSettings(5), in); p.Skipped != "" {
-		t.Fatalf("an RSS warning should not stop it: %q", p.Skipped)
+	const auto = "#no-indexers-available-with-automatic-search-enabled-sonarr-will-not-provide-any-automatic-search-results"
+	for _, h := range []arr.ArrHealth{
+		{Source: "IndexerRssCheck", Type: "warning"},
+		{Source: "IndexerSearchCheck", Type: "warning", WikiURL: "#no-indexers-available-with-interactive-search-enabled"},
+		{Source: "IndexerStatusCheck", Type: "warning"},
+		{Source: "DownloadClientCheck", Type: "error", WikiURL: "#unable-to-communicate-with-download-client"},
+		{Source: "DownloadClientStatusCheck", Type: "warning"},
+	} {
+		in.Health = []arr.ArrHealth{h}
+		if p := mustPlan(t, planSettings(5), in); p.Skipped != "" {
+			t.Errorf("%s %s %s should not stop it: %q", h.Source, h.Type, h.WikiURL, p.Skipped)
+		}
 	}
 	for _, h := range []arr.ArrHealth{
-		{Source: "IndexerSearchCheck", Type: "warning"},
-		{Source: "DownloadClientCheck", Type: "error"},
+		{Source: "IndexerSearchCheck", Type: "warning", WikiURL: auto},
+		{Source: "IndexerSearchCheck", Type: "warning", WikiURL: "#indexers-are-unavailable-due-to-failures"},
 		{Source: "IndexerStatusCheck", Type: "error"},
+		{Source: "DownloadClientCheck", Type: "warning", WikiURL: "#no-download-client-is-available"},
+		{Source: "DownloadClientStatusCheck", Type: "error"},
 	} {
 		in.Health = []arr.ArrHealth{h}
 		if p := mustPlan(t, planSettings(5), in); p.Skipped == "" {
-			t.Errorf("%s should skip the run", h.Source)
+			t.Errorf("%s %s should skip the run", h.Source, h.WikiURL)
 		}
 	}
-	in.Health = []arr.ArrHealth{{Source: "DownloadClientCheck", Type: "warning"}, {Source: "IndexerSearchCheck", Type: "warning"}}
+	in.Health = []arr.ArrHealth{{Source: "DownloadClientCheck", Type: "warning"}, {Source: "IndexerSearchCheck", Type: "warning", WikiURL: auto}}
 	if p := mustPlan(t, planSettings(5), in); !strings.Contains(p.Skipped, "indexer") {
 		t.Errorf("no indexers should be named first: %q", p.Skipped)
-	}
-	in.Health = []arr.ArrHealth{{Source: "IndexerStatusCheck", Type: "warning"}}
-	if p := mustPlan(t, planSettings(5), in); p.Skipped != "" {
-		t.Errorf("some indexers down should not stop it: %q", p.Skipped)
 	}
 }

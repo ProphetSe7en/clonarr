@@ -310,16 +310,20 @@ type UpgradeInput struct {
 // health checks: nothing to search with, or nothing to grab with. "" when
 // none of them says so.
 func upgradeHealthBlock(health []arr.ArrHealth) string {
-	// Searching comes before grabbing: say the first that applies.
-	checks := []struct{ source, typ, why string }{
-		{"IndexerSearchCheck", "", "the instance has no indexer with automatic search on, so a search cannot find anything"},
-		{"IndexerStatusCheck", "error", "all the instance's indexers are unavailable after errors"},
-		{"DownloadClientCheck", "", "the instance has no download client available, so nothing found could be grabbed"},
-		{"DownloadClientStatusCheck", "error", "all the instance's download clients are unavailable after errors"},
+	// Searching comes before grabbing: say the first that applies. A check
+	// can say several things; the wiki link tells which (a missing
+	// interactive search, or one of several download clients not
+	// answering, does not stop a search).
+	checks := []struct{ source, typ, wiki, why string }{
+		{"IndexerSearchCheck", "", "automatic-search", "the instance has no indexer with automatic search on, so a search cannot find anything"},
+		{"IndexerSearchCheck", "", "unavailable-due-to-failures", "the instance's search indexers are all unavailable after errors right now"},
+		{"IndexerStatusCheck", "error", "", "the instance's indexers are all unavailable after errors right now"},
+		{"DownloadClientCheck", "warning", "", "the instance has no download client, so nothing found could be grabbed"},
+		{"DownloadClientStatusCheck", "error", "", "the instance's download clients are all unavailable after errors right now"},
 	}
 	for _, c := range checks {
 		for _, h := range health {
-			if h.Source == c.source && (c.typ == "" || h.Type == c.typ) {
+			if h.Source == c.source && (c.typ == "" || strings.EqualFold(h.Type, c.typ)) && (c.wiki == "" || strings.Contains(h.WikiURL, c.wiki)) {
 				return c.why
 			}
 		}
@@ -418,7 +422,7 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 		}
 	}
 	if why := upgradeHealthBlock(in.Health); why != "" {
-		plan.Skipped = why + " (fix it in the instance, then search)"
+		plan.Skipped = why
 	} else if plan.Busy >= UpgradeMaxBusy {
 		plan.Skipped = fmt.Sprintf("the Arr already has %d searches queued or running", plan.Busy)
 	}
