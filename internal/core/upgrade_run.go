@@ -710,7 +710,12 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 	sent := r.now().UTC()
 	var ids []int
 	var queued []time.Time
-	for _, cmd := range upgradeCommands(b.ID, b.Units) {
+	// Several searches (seasons) go one at a time, each waited for, as
+	// Sonarr's own series search does, rather than all at once against the
+	// indexers. One that does not complete ends the item there: the wait
+	// below reports it.
+	cmds := upgradeCommands(b.ID, b.Units)
+	for i, cmd := range cmds {
 		c, err := r.w.StartSearch(cmd)
 		if err != nil {
 			if len(ids) == 0 {
@@ -722,6 +727,16 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 		ids = append(ids, c.ID)
 		if !c.Queued.IsZero() {
 			queued = append(queued, c.Queued)
+		}
+		if i == len(cmds)-1 {
+			break
+		}
+		st, err := r.wait([]int{c.ID}, r.t.SearchWait)
+		if err != nil {
+			return r.leaveUnfinished(b.ID, name, ids, upgradeSince(sent, queued), before, nil, err)
+		}
+		if st != "completed" {
+			break
 		}
 	}
 	since := upgradeSince(sent, queued)

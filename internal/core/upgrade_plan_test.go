@@ -217,12 +217,33 @@ func TestPlanUpgradeSonarrAiringSeasons(t *testing.T) {
 	s = planSettings(5)
 	s.Mode = UpgradeModeCutoff
 	p = mustPlan(t, s, in)
-	if len(p.Batch) != 1 || strings.Join(p.Batch[0].Searches, "|") != "season 1 search" || fmt.Sprint(p.Batch[0].AiringSkipped) != "[2]" || p.LeftOut.Airing != 1 {
+	if len(p.Batch) != 1 || strings.Join(p.Batch[0].Searches, "|") != "season 1 search" || fmt.Sprint(p.Batch[0].AiringSkipped) != "[2]" || p.LeftOut.Airing != 1 || p.Batch[0].Episodes != 1 {
 		t.Errorf("cutoff, skip airing: %+v left out %+v", p.Batch, p.LeftOut)
 	}
 	s.Mode = UpgradeModeMissing
 	if p := mustPlan(t, s, in); len(p.Batch) != 2 {
 		t.Errorf("missing searches airing seasons too: %+v", p.Batch)
+	}
+
+	// No monitored season, or no season data: a series search, as Sonarr's
+	// own series search falls back to monitored episodes.
+	bare := item(10, "Bare")
+	none := item(11, "None")
+	none.Seasons = []UpgradeSeason{{Number: 1, Airing: true}}
+	in = planInput(bare, none)
+	in.AppType = "sonarr"
+	for _, b := range mustPlan(t, planSettings(5), in).Batch {
+		if strings.Join(b.Searches, "|") != "series search" {
+			t.Errorf("%s: %v", b.Title, b.Searches)
+		}
+	}
+}
+
+func TestUpgradeCommandsPerKind(t *testing.T) {
+	got := upgradeCommands(7, []UpgradeSearch{{Kind: "series"}, {Kind: "season", Season: 2}, {Kind: "episodes", Episodes: []int{5, 6}}, {Kind: "movie"}})
+	want := []arr.SearchCommand{arr.SeriesSearch(7), arr.SeasonSearch(7, 2), arr.EpisodeSearch([]int{5, 6}), arr.MovieSearch(7)}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("commands = %v, want %v", got, want)
 	}
 }
 

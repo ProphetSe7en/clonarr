@@ -611,10 +611,14 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 			if in.Wanted != nil {
 				eps = in.Wanted[it.ID]
 			}
-			pi.Episodes = len(eps)
 			pi.Units = searches[it.ID]
 			pi.Searches = upgradeSearchLabels(pi.Units)
 			pi.AiringSkipped = skipped[it.ID]
+			for _, e := range eps {
+				if !containsInt(pi.AiringSkipped, e.Season) {
+					pi.Episodes++
+				}
+			}
 			plan.Searching++
 		}
 		plan.Batch = append(plan.Batch, pi)

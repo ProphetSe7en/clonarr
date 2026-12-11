@@ -39,6 +39,7 @@ type fakeUpgradeArr struct {
 	cmdItem  map[int]int
 	nextCmd  int
 	searched []arr.SearchCommand
+	calls    []string // start:<cmd id> and get:<cmd id>, in order
 	edits    []string
 	getErr   error
 	// historyErr, if set, is what a history read answers.
@@ -172,6 +173,7 @@ func (f *fakeUpgradeArr) StartSearch(cmd arr.SearchCommand) (*arr.ArrCommand, er
 		id = v[0] / 100
 	}
 	c := &arr.ArrCommand{ID: f.nextCmd, Name: cmd["name"].(string), Status: "started", Queued: time.Now().UTC()}
+	f.calls = append(f.calls, fmt.Sprintf("start:%d", c.ID))
 	f.cmds[c.ID] = c
 	f.cmdItem[c.ID] = id
 	f.nextCmd++
@@ -203,6 +205,7 @@ func (f *fakeUpgradeArr) GetCommand(id int) (*arr.ArrCommand, error) {
 	if f.getErr != nil {
 		return nil, f.getErr
 	}
+	f.calls = append(f.calls, fmt.Sprintf("get:%d", id))
 	c, ok := f.cmds[id]
 	if !ok {
 		return nil, arr.ErrNotFound
@@ -764,5 +767,32 @@ func TestUpgradeScoredCFs(t *testing.T) {
 	}
 	if got := r.scored(7, cfs); got != nil {
 		t.Errorf("missing profile should give nothing: %+v", got)
+	}
+}
+
+// Sonarr, whole series with a season still airing: a season search per
+// other monitored season, sent one at a time, each waited for. One that
+// fails ends the item there.
+func TestUpgradeRunSonarrSeasonsOneAtATime(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("sonarr", "Show")
+	next := time.Now().Add(48 * time.Hour)
+	f.series[0].Seasons = []arr.ArrSeason{{SeasonNumber: 1, Monitored: true}, {SeasonNumber: 2, Monitored: true},
+		{SeasonNumber: 3, Monitored: true, Statistics: &arr.ArrSeasonStats{NextAiring: &next}}}
+	r := h.run(f, UpgradeSettings{Count: 1})
+	if len(r.Searched) != 1 || len(f.searched) != 2 || f.searched[0]["seasonNumber"] != 1 || f.searched[1]["seasonNumber"] != 2 {
+		t.Fatalf("searches: %+v / %v", r, f.searched)
+	}
+	if strings.Join(f.calls[:3], ",") != "start:1,get:1,start:2" {
+		t.Errorf("season 2 was sent before season 1 finished: %v", f.calls)
+	}
+
+	h2 := newUpgradeHarness(t)
+	f2 := newFakeUpgradeArr("sonarr", "Show")
+	f2.series[0].Seasons = f.series[0].Seasons
+	f2.outcome[1] = "failed"
+	h2.run(f2, UpgradeSettings{Count: 1})
+	if len(f2.searched) != 1 {
+		t.Errorf("a failed season search should end the item: %v", f2.searched)
 	}
 }
