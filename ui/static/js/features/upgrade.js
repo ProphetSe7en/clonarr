@@ -508,8 +508,7 @@ export default {
       let what = '';
       const q = (e) => (e.oq && e.nq && e.oq !== e.nq ? e.oq + ' → ' + e.nq : (e.nq || ''));
       if (status === 'search') {
-        const n = (search && search.note) || '';
-        what = n.charAt(0).toUpperCase() + n.slice(1);
+        what = this.upgradeNote(search && search.note);
       } else if (status === 'grab') {
         what = 'Waiting for import' + (end && q(end) ? ': ' + q(end) : '');
       } else if (status === 'upgrade') {
@@ -544,7 +543,7 @@ export default {
       if (e.k === 'search') {
         const had = e.from || e.oq ? 'Had ' + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : 'Had no file';
         const n = e.note || '';
-        return had + (n && !n.startsWith('grabbed') ? '. ' + n.charAt(0).toUpperCase() + n.slice(1) : '');
+        return had + (n && !n.startsWith('grabbed') ? '. ' + this.upgradeNote(n) : '');
       }
       if (e.k === 'grab') return rel(e.nq, e.to) + ', score ' + this.upgradeScore(e.ns) + (e.note ? ' (' + e.note + ')' : '');
       if (e.k === 'upgrade') {
@@ -568,6 +567,13 @@ export default {
       const scored = side === 'old' ? g.oldScored : g.newScored;
       if (scored && scored.length) return this.upgradeCfText(scored);
       return ((side === 'old' ? g.oldCfs : g.newCfs) || []).join(', ');
+    },
+
+    // A search note as shown. Older entries said "nothing better found".
+    upgradeNote(n) {
+      n = n || '';
+      if (n === 'nothing better found') n = 'no upgrade found';
+      return n.charAt(0).toUpperCase() + n.slice(1);
     },
 
     upgradeCfText(cfs) {
@@ -600,7 +606,7 @@ export default {
     // What a search came to now, following its grabs: kind for the colour,
     // text for the row.
     upgradeResultState(res) {
-      if (res.outcome !== 'grabbed') return { kind: res.outcome, text: res.note || '' };
+      if (res.outcome !== 'grabbed') return { kind: res.outcome, text: this.upgradeNote(res.note) };
       const gs = this.upgradeResultGrabs(res);
       const has = (s) => gs.some(g => g.status === s);
       if (gs.length && gs.every(g => g.status === 'imported')) return { kind: 'imported', text: 'Imported' };
@@ -639,7 +645,7 @@ export default {
       return [
         { key: 'all', label: 'All', n: rs.length },
         { key: 'grabbed', label: 'Grabbed', n: n('grabbed') },
-        { key: 'nothing', label: 'Nothing better', n: n('nothing') },
+        { key: 'nothing', label: 'No upgrade', n: n('nothing') },
         { key: 'not-done', label: 'Not done', n: n('not-done') },
       ];
     },

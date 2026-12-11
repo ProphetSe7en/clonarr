@@ -634,7 +634,7 @@ func TestUpgradeRunResults(t *testing.T) {
 		t.Fatalf("results: %+v", r.Results)
 	}
 	a, b := r.Results[0], r.Results[1]
-	if a.Outcome != UpgradeResultNothing || a.Note != "nothing better found" || a.Score == nil || *a.Score != -8200 ||
+	if a.Outcome != UpgradeResultNothing || a.Note != "no upgrade found" || a.Score == nil || *a.Score != -8200 ||
 		a.Release != "Old.Release.1-GRP" || a.Quality != "WEBDL-1080p" || a.Files != 1 {
 		t.Errorf("Alpha: %+v", a)
 	}
@@ -647,7 +647,7 @@ func TestUpgradeRunResults(t *testing.T) {
 			notes = append(notes, e.Title+": "+e.Note)
 		}
 	}
-	if strings.Join(notes, "|") != "Alpha: nothing better found|Bravo: grabbed B.GOOD" {
+	if strings.Join(notes, "|") != "Alpha: no upgrade found|Bravo: grabbed B.GOOD" {
 		t.Errorf("search events: %v", notes)
 	}
 }

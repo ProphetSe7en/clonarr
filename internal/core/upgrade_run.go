@@ -773,7 +773,7 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 
 // Result outcomes.
 const (
-	UpgradeResultNothing = "nothing"  // searched, nothing better found
+	UpgradeResultNothing = "nothing"  // searched, no upgrade found
 	UpgradeResultGrabbed = "grabbed"  // searched, something grabbed
 	UpgradeResultNotDone = "not-done" // failed, or left for the next run
 )
@@ -813,7 +813,7 @@ func (r *upgradeRunner) result(id int, name string, before UpgradeSnapshot, grab
 			res.Note = fmt.Sprintf("grabbed %d releases", len(grabs))
 		}
 	default:
-		res.Outcome, res.Note = UpgradeResultNothing, "nothing better found"
+		res.Outcome, res.Note = UpgradeResultNothing, "no upgrade found"
 	}
 	if res.Files == 0 && res.Outcome == UpgradeResultNothing {
 		res.Note = "nothing found"
