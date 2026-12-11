@@ -148,6 +148,12 @@
               <option :value="b.key" x-text="b.label" :selected="b.key === ovEditor.card.base"></option>
             </template>
           </select>
+          <label class="ov-ed-label" x-show="ovEditor.card.kind === 'pct'">Split under the card by</label>
+          <select class="input" x-show="ovEditor.card.kind === 'pct'" x-model="ovEditor.card.detail">
+            <template x-for="d in ovDetailList()" :key="d.key">
+              <option :value="d.key" x-text="d.label" :selected="d.key === (ovEditor.card.detail || '')"></option>
+            </template>
+          </select>
           <label class="ov-ed-label">Name</label>
           <input type="text" class="input" maxlength="80" x-model="ovEditor.card.name" :placeholder="ovEditorName()">
           <label class="ov-ed-label" x-show="ovEditor.card.kind === 'pct' || ovEditor.card.kind === 'num'">Colour</label>

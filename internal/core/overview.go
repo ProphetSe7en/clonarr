@@ -32,6 +32,12 @@ type OverviewRow struct {
 	Size   int64    `json:"size,omitempty"`
 	Res    int      `json:"res,omitempty"`    // 2160 / 1080 / 720 / 480, 0 unknown
 	Source string   `json:"source,omitempty"` // remux / bluray / web / tv / dvd / other
+	// From the Arr's own probe of the file (mediaInfo). Hdr: dv / hdr10p /
+	// hdr10 / hdr (other HDR) / sdr, empty when unknown. Audio: the codec
+	// as the Arr names it, without "Atmos" ("TrueHD", "DTS-HD MA", "EAC3").
+	Hdr   string `json:"hdr,omitempty"`
+	Audio string `json:"audio,omitempty"`
+	Atmos bool   `json:"atmos,omitempty"`
 	// Band is where the score stands: 0 under the profile's minimum, 1
 	// between, 2 at or over the upgrade cutoff score.
 	Band int `json:"band"`
@@ -137,10 +143,17 @@ type overviewFile struct {
 	source string
 	band   int
 	cut    bool
+	hdr    string
+	audio  string
+	atmos  bool
 }
 
-func overviewFileOf(q *arr.ArrFileQuality, score int, cutoffNotMet bool, p arr.ArrQualityProfile, known bool) overviewFile {
+func overviewFileOf(q *arr.ArrFileQuality, mi *arr.ArrMediaInfo, score int, cutoffNotMet bool, p arr.ArrQualityProfile, known bool) overviewFile {
 	f := overviewFile{}
+	if mi != nil {
+		f.hdr = OverviewHdr(mi.VideoDynamicRangeType)
+		f.audio, f.atmos = OverviewAudio(mi.AudioCodec)
+	}
 	if q != nil {
 		f.res = overviewRes(q.Quality.Resolution)
 		f.source = OverviewSource(q.Quality)
@@ -173,7 +186,38 @@ func overviewRes(r int) int {
 	return 0
 }
 
-var remuxRe = regexp.MustCompile(`(?i)remux`)
+// OverviewHdr reads the HDR type the Arr gives a file ("DV HDR10",
+// "HDR10Plus", "HDR10", "PQ", "HLG", or empty for SDR).
+func OverviewHdr(t string) string {
+	u := strings.ToUpper(strings.TrimSpace(t))
+	switch {
+	case u == "":
+		return "sdr"
+	case strings.HasPrefix(u, "DV") || strings.Contains(u, "DOVI"):
+		return "dv"
+	case strings.Contains(u, "HDR10PLUS") || strings.Contains(u, "HDR10+"):
+		return "hdr10p"
+	case strings.Contains(u, "HDR10"):
+		return "hdr10"
+	}
+	return "hdr"
+}
+
+// OverviewAudio splits the audio codec the Arr gives a file into the
+// codec and whether it carries Atmos ("TrueHD Atmos", "EAC3 Atmos").
+func OverviewAudio(c string) (string, bool) {
+	c = strings.TrimSpace(c)
+	atmos := strings.Contains(strings.ToLower(c), "atmos")
+	if atmos {
+		c = strings.TrimSpace(atmosRe.ReplaceAllString(c, ""))
+	}
+	return c, atmos
+}
+
+var (
+	remuxRe = regexp.MustCompile(`(?i)remux`)
+	atmosRe = regexp.MustCompile(`(?i)\s*atmos`)
+)
 
 // OverviewSource reads the source of a file's quality: Radarr and Sonarr
 // give it as source and modifier, and in the name ("Remux-2160p",
@@ -226,8 +270,9 @@ func overviewMovies(c OverviewReader, labels map[int]string, profiles map[int]ar
 		}
 		if f, ok := byMovie[m.ID]; ok && m.HasFile {
 			p, known := profiles[m.QualityProfileID]
-			of := overviewFileOf(f.Quality, f.CustomFormatScore, f.QualityCutoffNotMet, p, known)
+			of := overviewFileOf(f.Quality, f.MediaInfo, f.CustomFormatScore, f.QualityCutoffNotMet, p, known)
 			row.N, row.Size, row.Res, row.Source, row.Band = 1, f.Size, of.res, of.source, of.band
+			row.Hdr, row.Audio, row.Atmos = of.hdr, of.audio, of.atmos
 			if of.cut {
 				row.Cut = 1
 			}
@@ -298,12 +343,13 @@ func overviewSeries(c OverviewReader, labels map[int]string, profiles map[int]ar
 		groups := map[string]*OverviewRow{}
 		var order []string
 		for _, ef := range files[i] {
-			of := overviewFileOf(ef.Quality, ef.CustomFormatScore, ef.QualityCutoffNotMet, p, known)
-			k := fmt.Sprintf("%d|%s|%d|%t", of.res, of.source, of.band, of.cut)
+			of := overviewFileOf(ef.Quality, ef.MediaInfo, ef.CustomFormatScore, ef.QualityCutoffNotMet, p, known)
+			k := fmt.Sprintf("%d|%s|%d|%t|%s|%s|%t", of.res, of.source, of.band, of.cut, of.hdr, of.audio, of.atmos)
 			g := groups[k]
 			if g == nil {
 				row := base
 				row.Res, row.Source, row.Band = of.res, of.source, of.band
+				row.Hdr, row.Audio, row.Atmos = of.hdr, of.audio, of.atmos
 				g = &row
 				groups[k] = g
 				order = append(order, k)

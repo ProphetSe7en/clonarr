@@ -8,6 +8,13 @@
 const SOURCE_LABELS = { remux: 'Remux', bluray: 'Bluray', web: 'WEB', tv: 'TV', dvd: 'DVD', other: 'Other' };
 const SOURCE_RANK = ['Remux', 'Bluray', 'WEB', 'TV', 'DVD', 'Other', ''];
 const BAND_LABELS = ['Under the minimum score', 'Between minimum and cutoff', 'At the cutoff score'];
+const HDR_LABELS = { dv: 'Dolby Vision', hdr10p: 'HDR10+', hdr10: 'HDR10', hdr: 'Other HDR', sdr: 'SDR' };
+const HDR_ORDER = ['dv', 'hdr10p', 'hdr10', 'hdr', 'sdr'];
+// Audio the way the Arr names it. Lossless: the codecs that keep every bit
+// of the disc's sound.
+const AUDIO_LABELS = { 'DTS-X': 'DTS:X' };
+const LOSSLESS = ['TrueHD', 'DTS-HD MA', 'DTS-X', 'FLAC', 'PCM', 'ALAC'];
+const AUDIO_ORDER = ['TrueHD', 'DTS-X', 'DTS-HD MA', 'FLAC', 'PCM', 'ALAC', 'EAC3', 'DTS-HD HRA', 'DTS', 'AC3', 'AAC', 'HE-AAC', 'Opus', 'MP3'];
 
 // One server row in the shape the page counts with.
 function toItem(r, instId, idx) {
@@ -30,6 +37,9 @@ function toItem(r, instId, idx) {
     mon: !!r.mon,
     avail: !!r.avail,
     miss: r.miss || 0,
+    hdr: onDisk ? (r.hdr || '') : '',
+    audio: onDisk ? (r.audio || '') : '',
+    atmos: onDisk && !!r.atmos,
   };
 }
 
@@ -66,11 +76,16 @@ function mergeByKey(items) {
 let libMemo = { key: '', rows: [], raw: [] };
 let tagMemo = { lib: null, tags: [] };
 const statMemo = new Map();
+const defaultShown = {};
 
 // What a percentage card can count. Each property has a test on one item.
 const PROPS = {
   uhd:      { label: '4K',                         color: '--app-color',            test: it => it.res === 2160 },
   hd:       { label: '1080p',                      color: '--accent-sky',           test: it => it.res === 1080 },
+  dv:       { label: 'Dolby Vision',               color: '--accent-purple',        test: it => it.hdr === 'dv' },
+  hdr:      { label: 'HDR (any)',                  color: '--accent-orange-bright', test: it => !!it.hdr && it.hdr !== 'sdr' },
+  atmos:    { label: 'Atmos',                      color: '--accent-sky',           test: it => it.atmos },
+  lossless: { label: 'Lossless audio',             color: '--accent-teal',          test: it => LOSSLESS.includes(it.audio) },
   remux:    { label: 'Remux',                      color: '--accent-green',         test: it => it.source === 'Remux' },
   bluray:   { label: 'Bluray',                     color: '--accent-teal',          test: it => it.source === 'Bluray' },
   web:      { label: 'WEB',                        color: '--accent-orange-bright', test: it => it.source === 'WEB' },
@@ -113,7 +128,8 @@ const WIDE_KINDS = ['bars', 'profiles'];
 const EDIT_KINDS = ['', 'pct', 'num', 'bars', 'profiles'];
 
 const BAR_KEYS = [
-  { key: 'resolution', label: 'Resolution' }, { key: 'source', label: 'Source' }, { key: 'score', label: 'Score' },
+  { key: 'resolution', label: 'Resolution' }, { key: 'source', label: 'Source' },
+  { key: 'hdr', label: 'Video (HDR)' }, { key: 'audio', label: 'Audio' }, { key: 'score', label: 'Score' },
 ];
 
 // Ready-made cards. Those marked def make up the page a new user gets;
@@ -134,18 +150,30 @@ const PRESETS = [
     r: ['Upgrade Search', 'How far this turn has come, the next run, and what the last run grabbed. Live while a search is going.'] },
   { id: 'sync', def: true, kind: 'sync', color: 'sky',
     r: ['Profile sync', 'How many of the profiles clonarr keeps in sync are up to date, and any that failed.'] },
+  { id: 'p-1080', def: 'sonarr', kind: 'pct', name: '1080p', props: ['hd'], base: 'disk', color: 'sky', detail: 'source',
+    r: ['1080p', 'Share of the files that are 1080p, split by source.'] },
   { id: 'p-4k', def: true, kind: 'pct', name: '4K', props: ['uhd'], base: 'disk', color: 'app', detail: 'source',
     r: ['4K', 'Share of the files that are 4K, split by source.'] },
-  { id: 'p-remux', def: true, kind: 'pct', name: 'Remux', props: ['remux'], base: 'disk', color: 'green', detail: 'res',
+  { id: 'p-dv', def: true, kind: 'pct', name: 'Dolby Vision', props: ['dv'], base: 'uhd', color: 'purple', detail: 'source',
+    r: ['Dolby Vision', 'Share of the 4K files with Dolby Vision, split by source.'] },
+  { id: 'p-lossless', def: true, kind: 'pct', name: 'Lossless audio', props: ['lossless'], base: 'disk', color: 'teal', detail: 'audio',
+    r: ['Lossless audio', 'TrueHD, DTS-HD MA, DTS:X, FLAC and PCM, split by codec.'] },
+  { id: 'p-atmos', def: true, kind: 'pct', name: 'Atmos', props: ['atmos'], base: 'disk', color: 'sky', detail: 'audio',
+    r: ['Atmos', 'Files with Dolby Atmos, split by the codec it rides on.'] },
+  { id: 'p-dv-lossless', def: 'radarr', kind: 'pct', name: 'DV and lossless', props: ['dv', 'lossless'], base: 'uhd', color: 'pink',
+    r: ['DV and lossless', 'The 4K files with both Dolby Vision and lossless audio.'] },
+  { id: 'p-remux', def: 'radarr', kind: 'pct', name: 'Remux', props: ['remux'], base: 'disk', color: 'green', detail: 'res',
     r: ['Remux', 'Untouched copies of the disc, split by resolution.'] },
-  { id: 'p-web', def: true, kind: 'pct', name: 'WEB', props: ['web'], base: 'disk', color: 'orange', detail: 'res',
+  { id: 'p-web', def: 'sonarr', kind: 'pct', name: 'WEB', props: ['web'], base: 'disk', color: 'orange', detail: 'res',
     r: ['WEB', 'Files from streaming services, split by resolution.'] },
+  { id: 'p-hdr', kind: 'pct', name: 'HDR', props: ['hdr'], base: 'disk', color: 'orange', detail: 'hdr',
+    r: ['HDR', 'Files with any HDR, split by type.'] },
   { id: 'naming', def: true, kind: 'naming', color: 'teal',
     r: ['Rename', 'Automatic rename and its next run, and whether the naming changed since the files were last checked.'] },
   { id: 'profiles', def: true, kind: 'profiles', metric: 'disk',
     r: ['Per profile', 'Titles per quality profile, on disk and missing. Profiles clonarr syncs are marked.'] },
-  { id: 'res-src', def: true, kind: 'bars', bars: ['resolution', 'source', 'score'], name: '',
-    r: ['Resolution, source and score', 'How the files on disk split up by resolution, source and score against the profile.'] },
+  { id: 'res-src', def: true, kind: 'bars', bars: ['resolution', 'source', 'hdr', 'audio', 'score'], name: '',
+    r: ['Breakdown of the files', 'How the files on disk split up by resolution, source, HDR, audio and score against the profile.'] },
   { id: 'n-waiting', radarrOnly: true, kind: 'num', set: 'waiting', show: 'count', color: 'sky',
     r: ['Not available yet', 'Missing movies that are not out yet, by the minimum availability Radarr is set to.'] },
   { id: 'n-unmon', kind: 'num', set: 'unmon', show: 'count', color: 'purple',
@@ -158,7 +186,8 @@ const PRESETS = [
   { id: 'recent', kind: 'recent', color: 'green',
     r: ['Recent upgrades', 'What Upgrade Search grabbed the last 7 days, with the old and new score.'] },
 ];
-const DEFAULT_CARDS = PRESETS.filter(p => p.def);
+// The standard page per app: def true is on both, 'radarr' or 'sonarr' on one.
+const defaultCards = app => PRESETS.filter(p => p.def === true || p.def === app).map(normCard);
 
 function normCard(c) {
   const out = { match: 'all', name: '', ...c };
@@ -170,7 +199,6 @@ function normCard(c) {
   if (out.kind === 'profiles') out.metric = out.metric || 'disk';
   return out;
 }
-const DEFAULTS_SHOWN = DEFAULT_CARDS.map(normCard);
 const saveQueue = {};
 
 function errText(e) {
@@ -385,10 +413,10 @@ export default {
     // --- Cards ---
     ovCards() {
       const app = this.ovApp();
-      if (!this.ovServerLoaded) return DEFAULTS_SHOWN;
+      if (!this.ovServerLoaded) return defaultShown[app] || (defaultShown[app] = defaultCards(app));
       if (!this.ovCardsByApp[app]) {
         const server = this.ovServerCards[app];
-        this.ovCardsByApp[app] = Array.isArray(server) ? server.map(normCard) : DEFAULT_CARDS.map(normCard);
+        this.ovCardsByApp[app] = Array.isArray(server) ? server.map(normCard) : defaultCards(app);
       }
       return this.ovCardsByApp[app];
     },
@@ -414,7 +442,7 @@ export default {
       this.ovEnsureLoaded(false);
     },
     ovReset() {
-      this.ovCardsByApp[this.ovApp()] = DEFAULT_CARDS.map(normCard);
+      this.ovCardsByApp[this.ovApp()] = defaultCards(this.ovApp());
       this.ovSave();
     },
     ovIdx(card) { return this.ovCards().indexOf(card); },
@@ -560,7 +588,9 @@ export default {
       const by = {};
       for (const it of this.ovLib()) {
         if (!it.onDisk || !base.test(it) || !this.ovMatch(it, card)) continue;
-        const k = card.detail === 'res' ? this.ovResLabel(it) : it.source;
+        const k = card.detail === 'res' ? this.ovResLabel(it)
+          : card.detail === 'hdr' ? (HDR_LABELS[it.hdr] || 'Unknown')
+            : card.detail === 'audio' ? (AUDIO_LABELS[it.audio] || it.audio || 'Unknown') : it.source;
         by[k] = (by[k] || 0) + this.ovWeight(it, card);
       }
       const out = Object.entries(by).sort((a, b) => b[1] - a[1]).map(([label, n]) => ({ label, n }));
@@ -641,11 +671,21 @@ export default {
         lib.forEach(it => { const k = key(it); by[k] = (by[k] || 0) + w(it); total += w(it); });
         return order.filter(k => by[k]).map(k => ({ key: String(k), label: labels[k] || String(k), n: by[k], pct: by[k] / total * 100, color: colors[k] || '--text-muted-secondary' }));
       };
+      // Audio: the known codecs in order, anything else under Other.
+      const audioParts = () => {
+        const order = [...AUDIO_ORDER, 'Other'];
+        const colors = { TrueHD: '--accent-teal', 'DTS-X': '--accent-purple', 'DTS-HD MA': '--accent-green', FLAC: '--accent-sky', PCM: '--accent-mint',
+          EAC3: '--accent-orange-bright', DTS: '--accent-orange', AC3: '--accent-pink', AAC: '--accent-red' };
+        return split(it => (AUDIO_ORDER.includes(it.audio) ? it.audio : 'Other'), order, AUDIO_LABELS, colors);
+      };
       const all = {
         resolution: { key: 'resolution', title: 'Resolution', parts: split(it => it.res, [2160, 1080, 720, 480, 0], { 2160: '4K', 1080: '1080p', 720: '720p', 480: 'SD', 0: 'Unknown' },
           { 2160: '--app-color', 1080: '--accent-sky', 720: '--accent-teal', 480: '--accent-pink' }) },
         source: { key: 'source', title: 'Source', parts: split(it => it.source, ['Remux', 'Bluray', 'WEB', 'TV', 'DVD', 'Other'], {},
           { Remux: '--accent-green', Bluray: '--accent-sky', WEB: '--accent-orange-bright', TV: '--accent-pink', DVD: '--accent-purple' }) },
+        hdr: { key: 'hdr', title: 'Video', parts: split(it => it.hdr || 'unknown', [...HDR_ORDER, 'unknown'], { ...HDR_LABELS, unknown: 'Unknown' },
+          { dv: '--accent-purple', hdr10p: '--accent-teal', hdr10: '--accent-sky', hdr: '--accent-pink', sdr: '--accent-orange-bright' }) },
+        audio: { key: 'audio', title: 'Audio', parts: audioParts() },
         score: { key: 'score', title: 'Score', parts: split(it => it.band, [2, 1, 0], BAND_LABELS,
           { 2: '--accent-green', 1: '--accent-sky', 0: '--accent-orange-bright' }) },
       };
@@ -1015,6 +1055,10 @@ export default {
       list.push(v);
       if (other) { const o = other.indexOf(v); if (o >= 0) other.splice(o, 1); }
     },
+    ovDetailList() {
+      return [{ key: '', label: 'Nothing' }, { key: 'source', label: 'Source' }, { key: 'res', label: 'Resolution' },
+        { key: 'hdr', label: 'HDR type' }, { key: 'audio', label: 'Audio codec' }];
+    },
     ovEditorSave() {
       if (!this.ovEditorValid()) return;
       const c = this.ovEditor.card;
@@ -1022,7 +1066,8 @@ export default {
       if (c.kind === 'pct') c.name = this.ovEditorName();
       if (c.kind === 'bars' || c.kind === 'profiles') { c.props = []; c.tags = []; c.notProps = []; c.notTags = []; }
       if (c.kind !== 'num') { delete c.set; delete c.show; }
-      if (c.kind !== 'pct') { delete c.base; delete c.detail; }
+      if (c.kind !== 'pct' || !c.detail) delete c.detail;
+      if (c.kind !== 'pct') delete c.base;
       if (c.kind !== 'bars') delete c.bars;
       if (c.kind !== 'profiles') delete c.metric;
       if (c.kind === 'num' && this.ovNumSet(c).noFile) { c.props = []; c.notProps = []; c.show = 'count'; }
@@ -1031,7 +1076,7 @@ export default {
       // offer the original again.
       const preset = PRESETS.find(p => p.id === c.id);
       if (preset) {
-        const what = x => { const n = normCard(x); return JSON.stringify([n.kind, n.props, n.tags, n.notProps, n.notTags, n.match, n.base || '', n.bars || [], n.set || '', n.show || '', n.metric || '']); };
+        const what = x => { const n = normCard(x); return JSON.stringify([n.kind, n.props, n.tags, n.notProps, n.notTags, n.match, n.base || '', n.bars || [], n.set || '', n.show || '', n.metric || '', n.detail || '']); };
         if (what(c) !== what(preset)) c.id = 'c' + Date.now();
       }
       const cards = this.ovCards();

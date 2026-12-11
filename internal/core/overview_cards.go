@@ -32,7 +32,8 @@ type OverviewCard struct {
 	Show string `json:"show,omitempty"`
 	// Metric of a profiles card: "disk" (on disk and missing) or "cutoff".
 	Metric string `json:"metric,omitempty"`
-	// Detail: chips under a percentage card, split by "source" or "res".
+	// Detail: chips under a percentage card, split by "source", "res",
+	// "hdr" or "audio".
 	Detail string `json:"detail,omitempty"`
 }
 
@@ -98,13 +99,13 @@ func ValidateOverviewCards(cards []OverviewCard) error {
 			return fmt.Errorf("%s: number settings are not valid", where)
 		case !overviewOneOf(c.Match, "", "all", "any"), !overviewOneOf(c.Base, "", "all", "disk", "uhd"):
 			return fmt.Errorf("%s: match or base is not valid", where)
-		case !overviewOneOf(c.Metric, "", "disk", "cutoff"), !overviewOneOf(c.Detail, "", "source", "res"):
+		case !overviewOneOf(c.Metric, "", "disk", "cutoff"), !overviewOneOf(c.Detail, "", "source", "res", "hdr", "audio"):
 			return fmt.Errorf("%s: metric or detail is not valid", where)
 		case c.Color != "" && !overviewKeyRe.MatchString(c.Color):
 			return fmt.Errorf("%s: colour is not valid", where)
 		}
 		for _, b := range c.Bars {
-			if !overviewOneOf(b, "resolution", "source", "score") {
+			if !overviewOneOf(b, "resolution", "source", "score", "hdr", "audio") {
 				return fmt.Errorf("%s: %q is not a bar", where, b)
 			}
 		}

@@ -109,12 +109,37 @@ func TestValidateOverviewCards(t *testing.T) {
 	for _, bad := range [][]OverviewCard{
 		{{ID: "a"}, {ID: "a"}},
 		{{ID: "a", Kind: "pie"}},
-		{{ID: "a", Bars: []string{"audio"}}},
+		{{ID: "a", Bars: []string{"bitrate"}}},
 		{{ID: "a", Props: []string{"Bad Key"}}},
 		{{ID: "a", Metric: "x"}},
 	} {
 		if ValidateOverviewCards(bad) == nil {
 			t.Errorf("%+v passed", bad)
+		}
+	}
+}
+
+func TestOverviewHdrAndAudio(t *testing.T) {
+	hdr := map[string]string{
+		"": "sdr", "DV HDR10": "dv", "DV HDR10Plus": "dv", "DV": "dv", "DV HLG": "dv",
+		"HDR10Plus": "hdr10p", "HDR10": "hdr10", "PQ": "hdr", "HLG": "hdr",
+	}
+	for in, want := range hdr {
+		if got := OverviewHdr(in); got != want {
+			t.Errorf("OverviewHdr(%q) = %q, want %q", in, got, want)
+		}
+	}
+	audio := []struct {
+		in, codec string
+		atmos     bool
+	}{
+		{"TrueHD Atmos", "TrueHD", true}, {"EAC3 Atmos", "EAC3", true},
+		{"DTS-HD MA", "DTS-HD MA", false}, {"DTS-X", "DTS-X", false}, {"", "", false},
+	}
+	for _, a := range audio {
+		c, at := OverviewAudio(a.in)
+		if c != a.codec || at != a.atmos {
+			t.Errorf("OverviewAudio(%q) = %q %v, want %q %v", a.in, c, at, a.codec, a.atmos)
 		}
 	}
 }
