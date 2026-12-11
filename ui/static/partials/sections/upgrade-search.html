@@ -37,7 +37,23 @@
                     <option value="cutoff">Below cutoff (Wanted > Cutoff Unmet)</option>
                     <option value="missing">Missing (Wanted > Missing)</option>
                   </select>
-                  <span class="up-help" x-show="activeAppType === 'sonarr' && upgradeSet.mode !== 'all'">Searches only the listed episodes, not the whole series.</span>
+                  <span class="up-help" x-show="activeAppType === 'sonarr' && upgradeSet.mode !== 'all'">Searches only the seasons with listed episodes, not the whole series.</span>
+                </label>
+                <label class="up-field" x-show="activeAppType === 'sonarr' && upgradeSet.mode !== 'all'">
+                  <span class="up-label">Search by</span>
+                  <select class="input up-select" x-model="upgradeSet.searchBy">
+                    <option value="seasons">Whole seasons</option>
+                    <option value="episodes">Like Sonarr's Wanted search</option>
+                  </select>
+                  <span class="up-help" x-text="upgradeSet.searchBy === 'episodes' ? 'A season with one listed episode gets an episode search, one with more gets a season search.' : 'A season search for each season with a listed episode. What it grabs, a season pack or episodes, is up to Sonarr and the quality profile.'"></span>
+                </label>
+                <label class="up-field" x-show="activeAppType === 'sonarr' && upgradeSet.mode !== 'missing'">
+                  <span class="up-label">Seasons still airing</span>
+                  <select class="input up-select" x-model="upgradeSet.airing">
+                    <option value="skip">Leave out</option>
+                    <option value="search">Search them too</option>
+                  </select>
+                  <span class="up-help">A season with an episode still to air. New episodes come in as they air, and a season pack rarely exists before the season has ended.</span>
                 </label>
                 <label class="up-field">
                   <span class="up-label">Order</span>
@@ -178,7 +194,7 @@
                     <template x-for="b in upgradePlan.batch" :key="b.id">
                       <div class="rn-item up-item" :class="{ 'rn-item-held': b.held }">
                         <span class="up-item-title" x-text="upgradeItemName(b)"></span>
-                        <span class="up-item-what" x-show="!b.held" x-text="b.searches.join(', ') + (b.episodes ? ' (' + b.episodes + (b.episodes === 1 ? ' episode' : ' episodes') + ' listed)' : '')"></span>
+                        <span class="up-item-what" x-show="!b.held" x-text="b.searches.join(', ') + (b.episodes ? ' (' + b.episodes + (b.episodes === 1 ? ' episode' : ' episodes') + ' listed)' : '') + upgradeAiringNote(b)"></span>
                         <span class="up-item-held" x-show="b.held" x-text="'Held back: ' + b.held"></span>
                         <span class="up-item-note" x-show="b.noUpgrades">profile has upgrades off</span>
                       </div>
@@ -357,7 +373,7 @@
                   <p class="up-help" x-text="'Searches ' + (upgradePlan ? upgradePlan.searching : 0) + ' ' + upgradeNoun(true) + ' on ' + ((instances || []).find(i => i.id === upgradeFor) || {}).name + ', one at a time, and tags each one searched with ' + (upgradeSet ? upgradeSet.searchTag : '') + '. Whatever the instance finds better than what you have, it downloads.'"></p>
                   <ul class="up-confirm-list">
                     <template x-for="b in (upgradePlan ? upgradePlan.batch.filter(x => !x.held) : [])" :key="b.id">
-                      <li><span x-text="upgradeItemName(b)"></span> <span class="rn-muted" x-text="b.searches.join(', ')"></span></li>
+                      <li><span x-text="upgradeItemName(b)"></span> <span class="rn-muted" x-text="b.searches.join(', ') + upgradeAiringNote(b)"></span></li>
                     </template>
                   </ul>
                   <p class="up-help" x-show="upgradeSet && upgradeSet.maxGrabs > 0" x-text="'Stops after ' + upgradeSet.maxGrabs + ' of the searches have grabbed something.'"></p>

@@ -710,7 +710,7 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 	sent := r.now().UTC()
 	var ids []int
 	var queued []time.Time
-	for _, cmd := range upgradeCommands(r.appType, b.ID, b.Wanted) {
+	for _, cmd := range upgradeCommands(b.ID, b.Units) {
 		c, err := r.w.StartSearch(cmd)
 		if err != nil {
 			if len(ids) == 0 {
@@ -1424,36 +1424,20 @@ func stuckReason(queue []arr.ArrQueueRecord, download string) string {
 	return strings.Join(reasons, "; ")
 }
 
-// upgradeCommands are the searches for one item: a movie search, a whole
-// series search, or for listed Sonarr episodes a season search per season
-// with two or more and one episode search for the rest.
-func upgradeCommands(appType string, id int, eps []UpgradeWantedEpisode) []arr.SearchCommand {
-	if appType == "radarr" {
-		return []arr.SearchCommand{arr.MovieSearch(id)}
-	}
-	if len(eps) == 0 {
-		return []arr.SearchCommand{arr.SeriesSearch(id)}
-	}
-	seasons := map[int][]int{}
-	for _, e := range eps {
-		seasons[e.Season] = append(seasons[e.Season], e.ID)
-	}
-	nums := make([]int, 0, len(seasons))
-	for n := range seasons {
-		nums = append(nums, n)
-	}
-	sort.Ints(nums)
-	var out []arr.SearchCommand
-	var singles []int
-	for _, n := range nums {
-		if len(seasons[n]) > 1 {
-			out = append(out, arr.SeasonSearch(id, n))
-		} else {
-			singles = append(singles, seasons[n][0])
+// upgradeCommands turns an item's searches into the Arr's commands.
+func upgradeCommands(id int, units []UpgradeSearch) []arr.SearchCommand {
+	out := make([]arr.SearchCommand, 0, len(units))
+	for _, u := range units {
+		switch u.Kind {
+		case "movie":
+			out = append(out, arr.MovieSearch(id))
+		case "series":
+			out = append(out, arr.SeriesSearch(id))
+		case "season":
+			out = append(out, arr.SeasonSearch(id, u.Season))
+		case "episodes":
+			out = append(out, arr.EpisodeSearch(u.Episodes))
 		}
-	}
-	if len(singles) > 0 {
-		out = append(out, arr.EpisodeSearch(singles))
 	}
 	return out
 }

@@ -495,14 +495,14 @@ func TestUpgradeRunHeld(t *testing.T) {
 	}
 }
 
-// Sonarr cutoff: a season search for a season with several listed episodes,
-// one episode search for the rest.
+// Sonarr cutoff by episodes: a season search for a season with several
+// listed episodes, one episode search for the rest.
 func TestUpgradeRunSonarrCommands(t *testing.T) {
 	h := newUpgradeHarness(t)
 	f := newFakeUpgradeArr("sonarr", "Show")
 	f.wanted = []arr.ArrWantedRecord{{ID: 101, SeriesID: 1, SeasonNumber: 1}, {ID: 102, SeriesID: 1, SeasonNumber: 1},
 		{ID: 201, SeriesID: 1, SeasonNumber: 2}}
-	r := h.run(f, UpgradeSettings{Count: 1, Mode: UpgradeModeCutoff})
+	r := h.run(f, UpgradeSettings{Count: 1, Mode: UpgradeModeCutoff, SearchBy: UpgradeSearchByEpisodes})
 	if len(r.Searched) != 1 || len(f.searched) != 2 {
 		t.Fatalf("searches: %+v / %v", r, f.searched)
 	}

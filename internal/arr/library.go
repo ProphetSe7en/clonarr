@@ -88,6 +88,20 @@ type ArrSeries struct {
 	Statistics       *ArrSeriesStats `json:"statistics,omitempty"`
 	Added            time.Time       `json:"added,omitempty"`
 	FirstAired       *time.Time      `json:"firstAired,omitempty"`
+	Seasons          []ArrSeason     `json:"seasons,omitempty"`
+}
+
+// ArrSeason is the part of a series' season the features read.
+type ArrSeason struct {
+	SeasonNumber int             `json:"seasonNumber"`
+	Monitored    bool            `json:"monitored"`
+	Statistics   *ArrSeasonStats `json:"statistics,omitempty"`
+}
+
+// ArrSeasonStats: NextAiring is set while an episode of the season is still
+// to air.
+type ArrSeasonStats struct {
+	NextAiring *time.Time `json:"nextAiring,omitempty"`
 }
 
 // ArrSeriesStats is the part of a series' statistics the features read.

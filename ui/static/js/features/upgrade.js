@@ -12,6 +12,7 @@ const UPGRADE_LEFT_OUT = [
   ['profile', 'in another quality profile'],
   ['tooNew', 'released too recently'],
   ['noDate', 'with no release date'],
+  ['airing', 'with every season to search still airing'],
 ];
 
 // How long a shown plan is reused by the Search now confirm.
@@ -113,7 +114,8 @@ export default {
       const n = (v) => parseInt(v, 10) || 0;
       return JSON.stringify([String(this.upgradeCountInput || '').trim(), f.mode, f.order, f.monitored, n(f.ageDays),
         n(f.maxGrabs), n(f.delaySeconds), (f.searchTag || '').trim().toLowerCase(), (f.ignoreTag || '').trim().toLowerCase(),
-        [...(f.tags || [])].sort(), [...(f.excludeTags || [])].sort(), [...(f.qualityProfiles || [])].sort((a, b) => a - b)]);
+        [...(f.tags || [])].sort(), [...(f.excludeTags || [])].sort(), [...(f.qualityProfiles || [])].sort((a, b) => a - b),
+        f.searchBy || 'seasons', f.airing || 'skip']);
     },
 
     upgradeDirty() {
@@ -574,6 +576,12 @@ export default {
       n = n || '';
       if (n === 'nothing better found') n = 'no upgrade found';
       return n.charAt(0).toUpperCase() + n.slice(1);
+    },
+
+    upgradeAiringNote(b) {
+      const s = b.airingSkipped || [];
+      if (!s.length) return '';
+      return ' · ' + (s.length === 1 ? 'season ' + s[0] : 'seasons ' + s.join(', ')) + ' left out (still airing)';
     },
 
     upgradeCfText(cfs) {

@@ -95,7 +95,23 @@ type UpgradeSettings struct {
 	Order string `json:"order,omitempty"`
 	// DelaySeconds is the pause between searches, at least UpgradeMinDelay.
 	DelaySeconds int `json:"delaySeconds,omitempty"`
+	// SearchBy (Sonarr, listed episodes): seasons gives each season with a
+	// listed episode a season search; episodes searches as Sonarr's Wanted
+	// search does (a season with one listed episode gets an episode search).
+	// Empty: seasons.
+	SearchBy string `json:"searchBy,omitempty"`
+	// Airing (Sonarr, modes all and cutoff): skip leaves out seasons with an
+	// episode still to air; search searches them too. Empty: skip.
+	Airing string `json:"airing,omitempty"`
 }
+
+// Sonarr search choices.
+const (
+	UpgradeSearchBySeasons  = "seasons"
+	UpgradeSearchByEpisodes = "episodes"
+	UpgradeAiringSkip       = "skip"
+	UpgradeAiringSearch     = "search"
+)
 
 // Normalize fills the defaults for fields left empty.
 func (s UpgradeSettings) Normalize() UpgradeSettings {
@@ -117,6 +133,12 @@ func (s UpgradeSettings) Normalize() UpgradeSettings {
 	}
 	if s.Order == "" {
 		s.Order = UpgradeOrderTitle
+	}
+	if s.SearchBy == "" {
+		s.SearchBy = UpgradeSearchBySeasons
+	}
+	if s.Airing == "" {
+		s.Airing = UpgradeAiringSkip
 	}
 	return s
 }
@@ -150,6 +172,16 @@ func (s UpgradeSettings) Validate() error {
 	case UpgradeMonitoredYes, UpgradeMonitoredAny, UpgradeMonitoredNo:
 	default:
 		return fmt.Errorf("unknown monitored value %q", s.Monitored)
+	}
+	switch s.SearchBy {
+	case "", UpgradeSearchBySeasons, UpgradeSearchByEpisodes:
+	default:
+		return fmt.Errorf("unknown search-by value %q", s.SearchBy)
+	}
+	switch s.Airing {
+	case "", UpgradeAiringSkip, UpgradeAiringSearch:
+	default:
+		return fmt.Errorf("unknown airing value %q", s.Airing)
 	}
 	if !tagLabelRe.MatchString(s.SearchTag) {
 		return fmt.Errorf("the search tag can only have letters, digits and -")
@@ -205,6 +237,16 @@ type UpgradeItem struct {
 	// Score is the custom format score of its file (Radarr) or the lowest of
 	// its episode files (Sonarr); nil when it has no file or it was not read.
 	Score *int
+	// Seasons (Sonarr): each season, monitored and whether an episode of it
+	// is still to air.
+	Seasons []UpgradeSeason
+}
+
+// UpgradeSeason is one Sonarr season as the plan needs it.
+type UpgradeSeason struct {
+	Number    int
+	Monitored bool
+	Airing    bool
 }
 
 // UpgradeItemsFromMovies turns Radarr's movies into plan items.
@@ -242,12 +284,18 @@ func UpgradeItemsFromSeries(series []arr.ArrSeries, now time.Time) []UpgradeItem
 			t := *s.FirstAired
 			released = &t
 		}
+		var seasons []UpgradeSeason
+		for _, se := range s.Seasons {
+			seasons = append(seasons, UpgradeSeason{Number: se.SeasonNumber, Monitored: se.Monitored,
+				Airing: se.Statistics != nil && se.Statistics.NextAiring != nil && !se.Statistics.NextAiring.IsZero()})
+		}
 		out = append(out, UpgradeItem{
 			ID: s.ID, Title: s.Title, SortTitle: s.SortTitle, Year: s.Year, Monitored: s.Monitored,
 			Tags: s.Tags, QualityProfileID: s.QualityProfileID,
 			Out:      hasFiles || aired,
 			Released: yearFallback(released, s.Year),
 			Added:    s.Added,
+			Seasons:  seasons,
 		})
 	}
 	return out
@@ -343,6 +391,8 @@ type UpgradeLeftOut struct {
 	Profile     int `json:"profile"`
 	TooNew      int `json:"tooNew"`
 	NoDate      int `json:"noDate"`
+	// Airing: every season the run would search is still airing.
+	Airing int `json:"airing"`
 }
 
 // UpgradePlanItem is one item in the next batch.
@@ -367,7 +417,9 @@ type UpgradePlanItem struct {
 	Profile int `json:"profile,omitempty"`
 	// Wanted are the listed episodes a cutoff or missing search covers
 	// (Sonarr); empty for a whole-series or movie search.
-	Wanted []UpgradeWantedEpisode `json:"-"`
+	Units []UpgradeSearch `json:"-"`
+	// AiringSkipped: seasons left out because they are still airing.
+	AiringSkipped []int `json:"airingSkipped,omitempty"`
 }
 
 // UpgradePlan is what the next run would do.
@@ -474,6 +526,8 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 	// released on the 15th or before.
 	latest := utcDay(in.Now).AddDate(0, 0, -s.AgeDays)
 	var pool []UpgradeItem
+	searches := map[int][]UpgradeSearch{}
+	skipped := map[int][]int{}
 	for _, it := range in.Items {
 		tags := map[int]bool{}
 		for _, t := range it.Tags {
@@ -499,6 +553,17 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 		case s.AgeDays > 0 && utcDay(*it.Released).After(latest):
 			plan.LeftOut.TooNew++
 		default:
+			var eps []UpgradeWantedEpisode
+			if in.Wanted != nil {
+				eps = in.Wanted[it.ID]
+			}
+			units, airing := upgradeSearchesFor(s, in.AppType, it, eps)
+			if len(units) == 0 {
+				plan.LeftOut.Airing++
+				continue
+			}
+			searches[it.ID] = units
+			skipped[it.ID] = airing
 			pool = append(pool, it)
 		}
 	}
@@ -547,8 +612,9 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 				eps = in.Wanted[it.ID]
 			}
 			pi.Episodes = len(eps)
-			pi.Wanted = eps
-			pi.Searches = upgradeSearchLabels(in.AppType, eps)
+			pi.Units = searches[it.ID]
+			pi.Searches = upgradeSearchLabels(pi.Units)
+			pi.AiringSkipped = skipped[it.ID]
 			plan.Searching++
 		}
 		plan.Batch = append(plan.Batch, pi)
@@ -603,39 +669,105 @@ func upgradeHeld(appType string, queue []arr.ArrQueueRecord, now time.Time) map[
 	return out
 }
 
-// upgradeSearchLabels says which searches an item gets: a movie search, a
-// whole-series search, or for listed Sonarr episodes a season search per
-// season with two or more of them and one episode search for the rest (as
-// Sonarr's own Wanted search does).
-func upgradeSearchLabels(appType string, eps []UpgradeWantedEpisode) []string {
+// UpgradeSearch is one search command a run sends for an item.
+type UpgradeSearch struct {
+	Kind     string // movie, series, season, episodes
+	Season   int
+	Episodes []int
+}
+
+// upgradeSearchesFor works out an item's searches, and the seasons left out
+// because they are still airing. No searches: everything it would search is
+// still airing.
+//
+// Radarr: a movie search. Sonarr, whole series (mode all): a series search,
+// which Sonarr runs as a season search per monitored season; with seasons
+// still airing left out, a season search per other monitored season.
+// Sonarr, listed episodes: by seasons, a season search per season with a
+// listed episode; by episodes, as Sonarr's Wanted search does: a season
+// search for a season with two or more, one episode search for the rest.
+func upgradeSearchesFor(s UpgradeSettings, appType string, it UpgradeItem, eps []UpgradeWantedEpisode) ([]UpgradeSearch, []int) {
 	if appType == "radarr" {
-		return []string{"movie search"}
+		return []UpgradeSearch{{Kind: "movie"}}, nil
 	}
-	if len(eps) == 0 {
-		return []string{"series search"}
+	skip := s.Airing != UpgradeAiringSearch && s.Mode != UpgradeModeMissing
+	airing := map[int]bool{}
+	if skip {
+		for _, se := range it.Seasons {
+			if se.Airing {
+				airing[se.Number] = true
+			}
+		}
 	}
-	seasons := map[int]int{}
+	var left []int
+	if s.Mode == UpgradeModeAll {
+		var monitored []UpgradeSeason
+		anyAiring := false
+		for _, se := range it.Seasons {
+			if se.Monitored {
+				monitored = append(monitored, se)
+				anyAiring = anyAiring || airing[se.Number]
+			}
+		}
+		if !anyAiring {
+			return []UpgradeSearch{{Kind: "series"}}, nil
+		}
+		sort.Slice(monitored, func(i, j int) bool { return monitored[i].Number < monitored[j].Number })
+		var out []UpgradeSearch
+		for _, se := range monitored {
+			if airing[se.Number] {
+				left = append(left, se.Number)
+				continue
+			}
+			out = append(out, UpgradeSearch{Kind: "season", Season: se.Number})
+		}
+		return out, left
+	}
+	seasons := map[int][]int{}
 	for _, e := range eps {
-		seasons[e.Season]++
+		if airing[e.Season] {
+			if !containsInt(left, e.Season) {
+				left = append(left, e.Season)
+			}
+			continue
+		}
+		seasons[e.Season] = append(seasons[e.Season], e.ID)
 	}
+	sort.Ints(left)
 	nums := make([]int, 0, len(seasons))
 	for n := range seasons {
 		nums = append(nums, n)
 	}
 	sort.Ints(nums)
-	var out []string
-	singles := 0
+	var out []UpgradeSearch
+	var singles []int
 	for _, n := range nums {
-		if seasons[n] > 1 {
-			out = append(out, fmt.Sprintf("season %d search", n))
+		if s.SearchBy != UpgradeSearchByEpisodes || len(seasons[n]) > 1 {
+			out = append(out, UpgradeSearch{Kind: "season", Season: n})
 		} else {
-			singles++
+			singles = append(singles, seasons[n][0])
 		}
 	}
-	if singles == 1 {
-		out = append(out, "1 episode search")
-	} else if singles > 1 {
-		out = append(out, fmt.Sprintf("%d episode search", singles))
+	if len(singles) > 0 {
+		out = append(out, UpgradeSearch{Kind: "episodes", Episodes: singles})
+	}
+	return out, left
+}
+
+// upgradeSearchLabels says in words what searches an item gets.
+func upgradeSearchLabels(units []UpgradeSearch) []string {
+	out := make([]string, 0, len(units))
+	for _, u := range units {
+		switch u.Kind {
+		case "movie":
+			out = append(out, "movie search")
+		case "series":
+			out = append(out, "series search")
+		case "season":
+			out = append(out, fmt.Sprintf("season %d search", u.Season))
+		case "episodes":
+			out = append(out, fmt.Sprintf("%d episode search", len(u.Episodes)))
+		}
 	}
 	return out
 }
