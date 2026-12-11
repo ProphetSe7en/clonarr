@@ -111,7 +111,7 @@ export default {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ every: f.every, max, ignoreTag: f.ignoreTag, at: f.at,
-            weekday: parseInt(f.weekday, 10) || 0, day: parseInt(f.day, 10) || 1 }),
+            weekday: parseInt(f.weekday, 10) || 0, day: f.every === 'monthly' ? (parseInt(f.day, 10) || -1) : 1 }),
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || resp.statusText);

@@ -54,6 +54,20 @@ func TestRenameAutoNextAfter(t *testing.T) {
 			t.Errorf("%+v: got %v, want %v", c.a, got, c.want)
 		}
 	}
+	oslo, err := time.LoadLocation("Europe/Oslo")
+	if err == nil {
+		d := RenameAuto{Every: "daily", At: "02:30"}.Normalize()
+		for _, t0 := range []time.Time{time.Date(2027, 3, 27, 12, 0, 0, 0, oslo), time.Date(2026, 10, 24, 12, 0, 0, 0, oslo)} {
+			t1 := d.NextAfter(t0, oslo)
+			t2 := d.NextAfter(t1, oslo)
+			if !t1.After(t0) || !t2.After(t1) || t2.Sub(t1) < 22*time.Hour {
+				t.Errorf("DST around %v: %v then %v", t0, t1, t2)
+			}
+		}
+	}
+	if got := (RenameAuto{Every: "monthly", At: "04:00", Day: 15}).Normalize().NextAfter(time.Date(2026, 12, 20, 0, 0, 0, 0, loc), loc); !got.Equal(time.Date(2027, 1, 15, 4, 0, 0, 0, loc)) {
+		t.Errorf("December to January: %v", got)
+	}
 	if !(RenameAuto{}).Normalize().NextAfter(now, loc).IsZero() {
 		t.Error("off has a next time")
 	}
