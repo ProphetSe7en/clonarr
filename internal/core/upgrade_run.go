@@ -440,6 +440,8 @@ type upgradeRunner struct {
 	// sentAt is when the search being handled was sent; its log entry
 	// carries it, so it comes before the grabs made while it ran.
 	sentAt time.Time
+	// searchWhat is what the search being handled asked for, in words.
+	searchWhat string
 	// cfScores is profile id -> custom format id -> score, read once.
 	cfScores map[int]map[int]int
 	cfRead   bool
@@ -713,6 +715,7 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 	// before sending, less 2 s for rounding, as the script does.
 	sent := r.now().UTC()
 	r.sentAt = sent
+	r.searchWhat = strings.Join(b.Searches, ", ")
 	var ids []int
 	var queued []time.Time
 	// Several searches (seasons) go one at a time, each waited for, as
@@ -826,8 +829,8 @@ type UpgradeResult struct {
 func (r *upgradeRunner) result(id int, name string, before UpgradeSnapshot, grabs []UpgradeGrab, note string) {
 	var had UpgradeGrab
 	describeOld(&had, before.Files)
-	at := r.sentAt
-	r.sentAt = time.Time{}
+	at, what := r.sentAt, r.searchWhat
+	r.sentAt, r.searchWhat = time.Time{}, ""
 	if at.IsZero() {
 		at = r.now().UTC()
 	}
@@ -851,7 +854,7 @@ func (r *upgradeRunner) result(id int, name string, before UpgradeSnapshot, grab
 	}
 	r.ur.update(func() { r.run.Results = append(r.run.Results, res) })
 	r.log(LibraryEvent{Time: at, Kind: LibraryEventSearch, Item: id, Title: name, From: res.Release,
-		OldQuality: res.Quality, OldScore: res.Score, OldCFs: had.OldScored, OldFiles: res.Files, Note: res.Note})
+		OldQuality: res.Quality, OldScore: res.Score, OldCFs: had.OldScored, OldFiles: res.Files, Searched: what, Note: res.Note})
 }
 
 // errUpgradeStopping: the run was stopped before the next search was sent.
@@ -977,7 +980,7 @@ func (r *upgradeRunner) finishLast() (bool, error) {
 		r.ur.update(func() { r.run.Notes = append(r.run.Notes, u.Title+" is no longer in the Arr; its search is let go.") })
 		return false, r.save()
 	}
-	r.sentAt = u.Since
+	r.sentAt, r.searchWhat = u.Since, ""
 	grabs, err := r.grabs(u.ID, u.Title, u.Since, u.Before, u.Seen)
 	if err != nil {
 		return false, err

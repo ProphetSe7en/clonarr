@@ -99,7 +99,9 @@ type LibraryEvent struct {
 	OldCFs []UpgradeCF `json:"ocf,omitempty"`
 	// OldFiles: how many files the old side was (Sonarr); the old quality,
 	// score and release are the lowest-scoring one's. 0 or 1: one file.
-	OldFiles int         `json:"of,omitempty"`
+	OldFiles int `json:"of,omitempty"`
+	// Searched says what a search asked the Arr for, e.g. "season 9 search".
+	Searched string      `json:"sr,omitempty"`
 	NewCFs   []UpgradeCF `json:"ncf,omitempty"`
 	Download string      `json:"dl,omitempty"`
 	Note     string      `json:"note,omitempty"`

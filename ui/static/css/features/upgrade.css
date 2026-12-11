@@ -115,3 +115,8 @@
 .up-step-body { overflow-wrap: anywhere; }
 .up-step-cfs { color: var(--text-muted); margin-top: 1px; }
 @media (max-width: 760px) { .up-step { grid-template-columns: 1fr; gap: 0; } }
+.up-settings-head { width: 100%; align-items: center; gap: 8px; flex-wrap: wrap; }
+.up-settings-head .up-card-title { margin: 0; }
+.up-settings-sum { font-size: 13px; }
+.up-card > div[x-show] > .up-grid { margin-top: 12px; }
+.up-step-old { color: var(--text-secondary); margin-top: 3px; }

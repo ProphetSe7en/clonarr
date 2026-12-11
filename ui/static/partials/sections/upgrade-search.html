@@ -22,7 +22,13 @@
 
             <!-- Settings -->
             <div class="card up-card">
-              <div class="up-card-title">Settings</div>
+              <button type="button" class="up-fold up-settings-head" @click="upgradeSettingsOpen = !upgradeSettingsOpen" :aria-expanded="upgradeSettingsOpen ? 'true' : 'false'">
+                <svg class="up-fold-chev" :class="{ open: upgradeSettingsOpen }" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+                <span class="up-card-title">Settings</span>
+                <span class="rn-muted up-settings-sum" x-show="!upgradeSettingsOpen" x-text="upgradeSettingsSummary()"></span>
+                <span class="up-dirty" x-show="!upgradeSettingsOpen && upgradeDirty()">Unsaved changes</span>
+              </button>
+              <div x-show="upgradeSettingsOpen">
               <div class="up-grid">
                 <label class="up-field">
                   <span class="up-label">Searches per run</span>
@@ -144,6 +150,7 @@
                 <button type="button" class="btn btn-sm btn-primary" :disabled="!!upgradeSaving" @click="saveUpgradeSettings()">Save</button>
                 <span class="rn-muted" x-show="!upgradeConfigured">Nothing is searched until this is saved.</span>
                 <span class="up-dirty" x-show="upgradeDirty()">Unsaved changes. Next run and Search now use the saved settings until you save.</span>
+              </div>
               </div>
             </div>
 
@@ -345,6 +352,8 @@
                           <div class="up-step-body">
                             <div x-text="upgradeStepText(e, r)"></div>
                             <div class="up-step-cfs" x-show="upgradeStepCfs(e, r).length" x-text="upgradeCfText(upgradeStepCfs(e, r))"></div>
+                            <div class="up-step-old" x-show="upgradeStepOld(e)" x-text="upgradeStepOld(e)"></div>
+                            <div class="up-step-cfs" x-show="upgradeStepOld(e) && (e.ocf || []).length" x-text="upgradeCfText(e.ocf)"></div>
                           </div>
                         </div>
                       </template>

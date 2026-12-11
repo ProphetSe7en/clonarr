@@ -52,6 +52,7 @@ export default {
     upgradeHistory: [],
     upgradeHistoryAll: false,
     upgradeHistoryFilter: 'all',
+    upgradeSettingsOpen: false,
     upgradeHistoryOpen: {},
     upgradeRunFilter: 'all',
     upgradeRowOpen: {},
@@ -86,6 +87,7 @@ export default {
         this.upgradeRunFilter = 'all';
         this.upgradeRowOpen = {};
         this.upgradeConfigured = data.configured;
+        this.upgradeSettingsOpen = !data.configured;
         this.upgradeCountInput = data.configured ? String(data.settings.count) : '';
         this._upgradeSaved = this._upgradeFormKey();
         this.upgradeHistory = [];
@@ -370,6 +372,7 @@ export default {
         this.upgradeConfigured = true;
         this.upgradeCountInput = String(data.count);
         this._upgradeSaved = this._upgradeFormKey();
+        this.upgradeSettingsOpen = false;
         this.showToast('Upgrade search settings saved.', 'success', 3000);
         this.loadUpgradePlan();
       } catch (e) {
@@ -525,11 +528,13 @@ export default {
         else status = 'grab';
       }
       const end = [...byTime].reverse().find(e => e.k === 'upgrade') || [...byTime].reverse().find(e => e.k === 'grab');
-      const old = first.os !== undefined ? first.os : (end ? end.os : undefined);
+      // A grab's own old score: what the release it brought replaces (a
+      // season pack: that season's files), not the whole series' lowest.
+      const old = end && end.os !== undefined ? end.os : first.os;
       let score = old === undefined ? '' : this.upgradeScore(old);
       if (end && end.ns !== undefined) score = (old === undefined ? '' : score + ' → ') + this.upgradeScore(end.ns);
       let what = '';
-      const q = (e) => (e.oq && e.nq && e.oq !== e.nq ? e.oq + ' → ' + e.nq : (e.nq || ''));
+      const q = (e) => [e.note, e.oq && e.nq && e.oq !== e.nq ? e.oq + ' → ' + e.nq : (e.nq || '')].filter(Boolean).join(', ');
       if (status === 'search') {
         what = this.upgradeNote(search && search.note);
       } else if (grabs.length > 1) {
@@ -569,9 +574,10 @@ export default {
       const rel = (q, name) => [q, name].filter(Boolean).join(' · ');
       if (e.k === 'search') {
         const many = e.of > 1 ? e.of + ' files, lowest: ' : '';
-        const had = e.from || e.oq ? 'Had ' + many + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : 'Had no file';
+        const had = e.from || e.oq ? 'had ' + many + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : 'had no file';
         const n = e.note || '';
-        return had + (n && !n.startsWith('grabbed') ? '. ' + this.upgradeNote(n) : '');
+        const what = e.sr ? e.sr.charAt(0).toUpperCase() + e.sr.slice(1) + ', ' : '';
+        return (what ? what + had : had.charAt(0).toUpperCase() + had.slice(1)) + (n && !n.startsWith('grabbed') ? '. ' + this.upgradeNote(n) : '');
       }
       if (e.k === 'grab') return rel(e.nq, e.to) + ', score ' + this.upgradeScore(e.ns) + (e.note ? ' (' + e.note + ')' : '');
       if (e.k === 'upgrade') {
@@ -580,6 +586,14 @@ export default {
       }
       if (e.k === 'grab-failed') return (e.note || 'Did not import') + (e.to ? ': ' + e.to : '');
       return e.note || '';
+    },
+
+    // What a grab replaces: the files it covers, with the lowest-scoring
+    // one's quality, score and custom formats.
+    upgradeStepOld(e) {
+      if (e.k !== 'grab' || !(e.from || e.oq)) return '';
+      const rel = [e.oq, e.from].filter(Boolean).join(' · ');
+      return 'Replaces ' + (e.of > 1 ? e.of + ' files, lowest: ' : '') + rel + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '');
     },
 
     // The custom formats that gave a step's score.
@@ -610,6 +624,24 @@ export default {
       const n = (g.oldFiles || []).length;
       const lead = n > 1 ? n + ' files, lowest: ' : '';
       return lead + (g.oldQuality || '?') + ' · score ' + this.upgradeScore(g.oldScore) + (g.oldRelease ? ' · ' + g.oldRelease : '');
+    },
+
+    // One line for the folded Settings card: the choices that matter most.
+    upgradeSettingsSummary() {
+      const f = this.upgradeSet;
+      if (!f) return '';
+      if (!this.upgradeConfigured) return 'not saved yet';
+      const sonarr = this.activeAppType === 'sonarr';
+      const mode = { all: sonarr ? 'all series' : 'all movies', cutoff: 'below cutoff', missing: 'missing' }[f.mode] || f.mode;
+      const order = { title: 'by name', 'added-oldest': 'oldest added first', 'added-newest': 'newest added first', 'score-lowest': 'lowest score first' }[f.order] || f.order;
+      const parts = [this.upgradeCountInput + ' per run', mode, order];
+      if (sonarr && f.mode !== 'all') parts.push(f.searchBy === 'episodes' ? "like Sonarr's Wanted search" : 'whole seasons');
+      if (sonarr && f.mode !== 'missing') parts.push(f.airing === 'search' ? 'airing seasons searched' : 'airing seasons left out');
+      if ((f.tags || []).length) parts.push('tags: ' + f.tags.join(', '));
+      if ((f.excludeTags || []).length) parts.push('not: ' + f.excludeTags.join(', '));
+      if ((f.qualityProfiles || []).length) parts.push(f.qualityProfiles.length + (f.qualityProfiles.length === 1 ? ' profile' : ' profiles'));
+      if (parseInt(f.maxGrabs, 10) > 0) parts.push('stop after ' + f.maxGrabs + ' grabs');
+      return parts.join(' · ');
     },
 
     upgradeAiringNote(b) {
