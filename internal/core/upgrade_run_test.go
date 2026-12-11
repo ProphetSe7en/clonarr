@@ -17,6 +17,7 @@ import (
 // history records a search "grabs".
 type fakeUpgradeArr struct {
 	mu       sync.Mutex
+	health   []arr.ArrHealth
 	appType  string
 	movies   []arr.ArrMovie
 	series   []arr.ArrSeries
@@ -94,6 +95,7 @@ func (f *fakeUpgradeArr) ListWanted(list string, mon bool) ([]arr.ArrWantedRecor
 }
 func (f *fakeUpgradeArr) ListQueue() ([]arr.ArrQueueRecord, error) { return f.queue, nil }
 func (f *fakeUpgradeArr) ListCommands() ([]arr.ArrCommand, error)  { return f.busy, nil }
+func (f *fakeUpgradeArr) ListHealth() ([]arr.ArrHealth, error)     { return f.health, nil }
 func (f *fakeUpgradeArr) ListMovieFiles(ids []int) ([]arr.ArrMovieFile, error) {
 	var out []arr.ArrMovieFile
 	for _, id := range ids {

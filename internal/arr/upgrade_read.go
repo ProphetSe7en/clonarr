@@ -109,3 +109,19 @@ type ArrQueueRecord struct {
 func (c *ArrClient) ListQueue() ([]ArrQueueRecord, error) {
 	return listPages[ArrQueueRecord](c, "/queue", "queue", url.Values{})
 }
+
+// ArrHealth is one of the Arr's health check messages (System > Status).
+type ArrHealth struct {
+	Source  string `json:"source"`
+	Type    string `json:"type"` // ok, notice, warning, error
+	Message string `json:"message"`
+}
+
+// ListHealth returns the Arr's current health check messages.
+func (c *ArrClient) ListHealth() ([]ArrHealth, error) {
+	var out []ArrHealth
+	if err := c.getJSON("/health", "health", &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

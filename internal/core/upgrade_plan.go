@@ -302,6 +302,29 @@ type UpgradeInput struct {
 	// given item ids (see UpgradeItem.Score). Called once, with only the
 	// items that pass every filter.
 	Scores func(ids []int) (map[int]int, error)
+	// Health is the Arr's health check messages; nil when not read.
+	Health []arr.ArrHealth
+}
+
+// upgradeHealthBlock is why searching is no use on an instance, from its
+// health checks: nothing to search with, or nothing to grab with. "" when
+// none of them says so.
+func upgradeHealthBlock(health []arr.ArrHealth) string {
+	// Searching comes before grabbing: say the first that applies.
+	checks := []struct{ source, typ, why string }{
+		{"IndexerSearchCheck", "", "the instance has no indexer with automatic search on, so a search cannot find anything"},
+		{"IndexerStatusCheck", "error", "all the instance's indexers are unavailable after errors"},
+		{"DownloadClientCheck", "", "the instance has no download client available, so nothing found could be grabbed"},
+		{"DownloadClientStatusCheck", "error", "all the instance's download clients are unavailable after errors"},
+	}
+	for _, c := range checks {
+		for _, h := range health {
+			if h.Source == c.source && (c.typ == "" || h.Type == c.typ) {
+				return c.why
+			}
+		}
+	}
+	return ""
 }
 
 // UpgradeLeftOut counts the items each filter left out, in the order the
@@ -394,7 +417,9 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 			plan.Busy++
 		}
 	}
-	if plan.Busy >= UpgradeMaxBusy {
+	if why := upgradeHealthBlock(in.Health); why != "" {
+		plan.Skipped = why + " (fix it in the instance, then search)"
+	} else if plan.Busy >= UpgradeMaxBusy {
 		plan.Skipped = fmt.Sprintf("the Arr already has %d searches queued or running", plan.Busy)
 	}
 

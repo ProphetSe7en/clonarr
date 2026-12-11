@@ -21,6 +21,7 @@ type UpgradeReader interface {
 	ListWanted(list string, monitored bool) ([]arr.ArrWantedRecord, error)
 	ListQueue() ([]arr.ArrQueueRecord, error)
 	ListCommands() ([]arr.ArrCommand, error)
+	ListHealth() ([]arr.ArrHealth, error)
 	ListMovieFiles(movieIDs []int) ([]arr.ArrMovieFile, error)
 	ListEpisodeFiles(seriesID int) ([]arr.ArrEpisodeFile, error)
 }
@@ -101,6 +102,8 @@ func BuildUpgradePlan(c UpgradeReader, appType string, s UpgradeSettings, now ti
 	if in.Commands, err = c.ListCommands(); err != nil {
 		return nil, err
 	}
+	// Health is a help, not a need: an Arr that will not say goes on.
+	in.Health, _ = c.ListHealth()
 	return PlanUpgrade(s, in)
 }
 

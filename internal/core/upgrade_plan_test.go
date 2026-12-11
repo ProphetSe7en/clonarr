@@ -370,3 +370,29 @@ func TestPlanUpgradeSettingsErrorType(t *testing.T) {
 		t.Fatalf("want an UpgradeSettingsError, got %v", err)
 	}
 }
+
+func TestPlanUpgradeSkipsWhenTheInstanceCannotSearch(t *testing.T) {
+	in := planInput(item(1, "Alpha"))
+	in.Health = []arr.ArrHealth{{Source: "IndexerRssCheck", Type: "warning", Message: "no rss"}}
+	if p := mustPlan(t, planSettings(5), in); p.Skipped != "" {
+		t.Fatalf("an RSS warning should not stop it: %q", p.Skipped)
+	}
+	for _, h := range []arr.ArrHealth{
+		{Source: "IndexerSearchCheck", Type: "warning"},
+		{Source: "DownloadClientCheck", Type: "error"},
+		{Source: "IndexerStatusCheck", Type: "error"},
+	} {
+		in.Health = []arr.ArrHealth{h}
+		if p := mustPlan(t, planSettings(5), in); p.Skipped == "" {
+			t.Errorf("%s should skip the run", h.Source)
+		}
+	}
+	in.Health = []arr.ArrHealth{{Source: "DownloadClientCheck", Type: "warning"}, {Source: "IndexerSearchCheck", Type: "warning"}}
+	if p := mustPlan(t, planSettings(5), in); !strings.Contains(p.Skipped, "indexer") {
+		t.Errorf("no indexers should be named first: %q", p.Skipped)
+	}
+	in.Health = []arr.ArrHealth{{Source: "IndexerStatusCheck", Type: "warning"}}
+	if p := mustPlan(t, planSettings(5), in); p.Skipped != "" {
+		t.Errorf("some indexers down should not stop it: %q", p.Skipped)
+	}
+}

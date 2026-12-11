@@ -560,6 +560,10 @@ func (r *upgradeRunner) do() error {
 	if err != nil {
 		return err
 	}
+	if plan.Skipped != "" {
+		r.ur.update(func() { r.run.Skipped = plan.Skipped })
+		return nil
+	}
 	if r.ctx.Err() != nil {
 		return nil
 	}

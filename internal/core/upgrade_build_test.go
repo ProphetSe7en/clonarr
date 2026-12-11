@@ -27,6 +27,7 @@ func (f *fakeUpgradeReader) ListTags() ([]arr.ArrTag, error)                { re
 func (f *fakeUpgradeReader) ListProfiles() ([]arr.ArrQualityProfile, error) { return f.profiles, nil }
 func (f *fakeUpgradeReader) ListQueue() ([]arr.ArrQueueRecord, error)       { return nil, nil }
 func (f *fakeUpgradeReader) ListCommands() ([]arr.ArrCommand, error)        { return nil, nil }
+func (f *fakeUpgradeReader) ListHealth() ([]arr.ArrHealth, error)           { return nil, nil }
 func (f *fakeUpgradeReader) ListMovieFiles(ids []int) ([]arr.ArrMovieFile, error) {
 	return f.movieFiles, nil
 }
