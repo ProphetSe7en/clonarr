@@ -71,6 +71,12 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	refresh := r.URL.Query().Get("refresh") == "1"
 	overviewJobs.Lock()
+	// Drop what is kept for instances that are gone.
+	for id := range overviewJobs.m {
+		if _, ok := s.Core.Config.GetInstance(id); !ok {
+			delete(overviewJobs.m, id)
+		}
+	}
 	j := overviewJobs.m[inst.ID]
 	if j == nil || !overviewFresh(j, refresh) {
 		j = &overviewJob{done: make(chan struct{})}

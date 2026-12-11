@@ -307,11 +307,15 @@ export default {
     },
     // What the Upgrade Search, Rename and Recent cards need, for the cards
     // on the page only.
+    // Read again on each visit when older than a minute.
     ovLoadSide(id, force) {
       const kinds = this.ovCards().map(c => c.kind);
-      if (kinds.includes('upgrade') && (force || !this.ovUp[id])) this.ovLoadUpgrade(id);
-      if (kinds.includes('naming') && (force || !this.ovRename[id])) this.ovLoadRename(id);
-      if (kinds.includes('recent') && (force || !this.ovRecent[id])) this.ovLoadRecent(id);
+      const at = this._ovSideAt || (this._ovSideAt = {});
+      const stale = k => force || !at[k + id] || Date.now() - at[k + id] > 60000;
+      if (kinds.includes('upgrade') && stale('u')) { at['u' + id] = Date.now(); this.ovLoadUpgrade(id); }
+      else if (kinds.includes('upgrade') && this.ovUp[id] && this.ovUp[id].run && this.ovUp[id].run.running) this.ovFollowRun(id);
+      if (kinds.includes('naming') && stale('n')) { at['n' + id] = Date.now(); this.ovLoadRename(id); }
+      if (kinds.includes('recent') && stale('r')) { at['r' + id] = Date.now(); this.ovLoadRecent(id); }
     },
     async ovLoadUpgrade(id) {
       const cur = this.ovUp[id] || {};
@@ -634,6 +638,8 @@ export default {
     // and files the Arr would still upgrade.
     ovProfileRows(card) {
       const lib = this.ovLib();
+      const mkey = libMemo.key + '|prof|' + card.metric;
+      if (statMemo.has(mkey)) return statMemo.get(mkey);
       const sonarr = this.ovIsSonarr();
       const profs = {};
       this.ovScopeInstances().forEach(inst => {
@@ -667,6 +673,9 @@ export default {
       }
       const rows = Object.values(by).map(r => ({ ...r, total: r.a + r.b + r.c })).filter(r => r.total > 0);
       rows.sort((x, y) => y.total - x.total || x.name.localeCompare(y.name));
+      const max = Math.max(...rows.map(x => x.total), 1);
+      rows.forEach(r => { r.max = max; });
+      statMemo.set(mkey, rows);
       return rows;
     },
     ovProfileShown(card) {
@@ -683,8 +692,7 @@ export default {
       return [{ label: 'On disk', color: '--app-color' }, { label: 'Missing', color: '--accent-orange-bright' }, ...(this.ovIsSonarr() ? [] : [{ label: 'Not monitored', color: '--text-muted-secondary' }])];
     },
     ovProfileSegs(card, r) {
-      const max = Math.max(...this.ovProfileRows(card).map(x => x.total), 1);
-      const pct = n => n / max * 100;
+      const pct = n => n / r.max * 100;
       if (card.metric === 'cutoff') {
         return [{ n: r.a, w: pct(r.a), color: '--accent-green', label: 'At the cutoff' }, { n: r.b, w: pct(r.b), color: '--accent-orange-bright', label: 'Still upgraded' }].filter(s => s.n);
       }
@@ -822,7 +830,7 @@ export default {
       this.ovScopeInstances().forEach(i => {
         (this.ovRecent[i.id] || []).forEach(e => {
           if (e.k !== 'grab' || Date.parse(e.t) < since) return;
-          out.push(e);
+          out.push({ ...e, key: i.id + ':' + e.t + ':' + e.i + ':' + (e.key || '') });
         });
       });
       out.sort((a, b) => Date.parse(b.t) - Date.parse(a.t));

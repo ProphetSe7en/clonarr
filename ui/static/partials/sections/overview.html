@@ -2,7 +2,7 @@
       <!-- ===== Overview: cards about the library of the active app. The
            user picks, changes, moves and removes the cards. ===== -->
       <div class="page ov" x-show="currentSection === 'overview'" x-cloak
-           x-effect="if (currentSection === 'overview') { activeAppType; ovInstanceId(); ovOnShow(); }">
+           x-effect="if (currentSection === 'overview') { activeAppType; ovInstanceId(); $nextTick(() => ovOnShow()); }">
         <div class="ov-head">
           <div>
             <div class="ov-title">Overview</div>
@@ -55,7 +55,7 @@
               <div class="ov-hero-item" :class="[ovEditing ? 'is-editing' : (ovClickable(card) ? 'is-clickable' : ''), ovDragIndex === ovIdx(card) && 'is-dragging', ovDropIndex === ovIdx(card) && ovDragIndex !== ovIdx(card) && 'is-drop']"
                    :style="{ '--ov-c': ovColorVar(card.color) }"
                    :draggable="ovEditing ? 'true' : 'false'" @dragstart="ovEditing && ovDragStart(ovIdx(card), $event)" @dragover.prevent="ovDragOver(ovIdx(card))" @drop.prevent="ovDrop(ovIdx(card))" @dragend="ovDragEnd()"
-                   @click="ovCardClick(card)" :role="ovEditing ? null : 'button'" :tabindex="ovEditing ? -1 : 0" @keydown.enter="ovCardClick(card)">
+                   @click="ovCardClick(card)" :role="ovEditing ? null : 'button'" :tabindex="ovEditing ? -1 : 0" @keydown.enter="ovCardClick(card)" @keydown.space.prevent="ovCardClick(card)">
                 <div class="ov-card-tools" x-show="ovEditing">
                   <button type="button" class="ov-tool" @click.stop="ovMove(ovIdx(card), -1)" :disabled="ovMoveTarget(ovIdx(card), -1) < 0" title="Move left">&lsaquo;</button>
                   <button type="button" class="ov-tool" @click.stop="ovMove(ovIdx(card), 1)" :disabled="ovMoveTarget(ovIdx(card), 1) < 0" title="Move right">&rsaquo;</button>
@@ -99,7 +99,7 @@
               <div class="ov-card" :class="[ovEditing ? 'is-editing' : (ovClickable(card) ? 'is-clickable' : ''), ovIsWide(card) && 'ov-card-wide', ovDragIndex === ovIdx(card) && 'is-dragging', ovDropIndex === ovIdx(card) && ovDragIndex !== ovIdx(card) && 'is-drop']"
                    :style="{ '--ov-c': ovColorVar(card.color) }"
                    :draggable="ovEditing ? 'true' : 'false'" @dragstart="ovEditing && ovDragStart(ovIdx(card), $event)" @dragover.prevent="ovDragOver(ovIdx(card))" @drop.prevent="ovDrop(ovIdx(card))" @dragend="ovDragEnd()"
-                   @click="ovCardClick(card)" :role="(ovEditing || !ovClickable(card)) ? null : 'button'" :tabindex="(ovEditing || !ovClickable(card)) ? null : 0" @keydown.enter="ovCardClick(card)">
+                   @click="ovCardClick(card)" :role="(ovEditing || !ovClickable(card)) ? null : 'button'" :tabindex="(ovEditing || !ovClickable(card)) ? null : 0" @keydown.enter="ovCardClick(card)" @keydown.space.prevent="ovCardClick(card)">
                 <div class="ov-card-grip" x-show="ovEditing" title="Drag to move">&#10303;</div>
                 <div class="ov-card-tools" x-show="ovEditing">
                   <button type="button" class="ov-tool" @click.stop="ovMove(ovIdx(card), -1)" :disabled="ovMoveTarget(ovIdx(card), -1) < 0" title="Move left">&lsaquo;</button>
@@ -176,7 +176,7 @@
                   <div class="ov-recent">
                     <div class="ov-card-title">Recent upgrades</div>
                     <div class="ov-recent-sum" x-text="ovRecentRows().length ? ovRecentRows().length + ' grabbed the last 7 days' : 'Nothing grabbed the last 7 days'"></div>
-                    <template x-for="e in ovRecentRows().slice(0, 4)" :key="e.t + e.i">
+                    <template x-for="e in ovRecentRows().slice(0, 4)" :key="e.key">
                       <div class="ov-recent-row">
                         <span class="ov-recent-title" x-text="e.title"></span>
                         <span class="ov-recent-score" x-text="ovRecentScore(e)"></span>
