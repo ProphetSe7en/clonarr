@@ -301,21 +301,31 @@
                 <div class="up-card-title">History</div>
                 <button type="button" class="btn btn-sm" @click="loadUpgradeHistory(upgradeFor)">Refresh</button>
               </div>
-              <div class="up-help">What Upgrade Search has searched, grabbed and imported on this instance, newest first.</div>
+              <div class="up-help">What Upgrade Search has searched, grabbed and imported on this instance, newest first. Open a row to see the releases.</div>
               <div class="rn-muted" x-show="!upgradeHistory.length">Nothing yet.</div>
               <div class="up-filter" role="group" aria-label="Show" x-show="upgradeHistory.length">
                 <template x-for="f in upgradeHistoryFilters()" :key="f.key">
-                  <button type="button" class="up-chip" :class="{ on: upgradeHistoryFilter === f.key }" x-show="f.key === 'all' || f.key !== 'grab-failed' || f.n > 0"
+                  <button type="button" class="up-chip" :class="{ on: upgradeHistoryFilter === f.key }" x-show="f.key !== 'grab-failed' || f.n > 0"
                           @click="upgradeHistoryFilter = f.key; upgradeHistoryAll = false" x-text="f.label + ' ' + f.n"></button>
                 </template>
               </div>
               <div class="up-history" x-show="upgradeHistory.length">
                 <template x-for="(e, ei) in upgradeHistoryShown()" :key="'h' + ei">
-                  <div class="up-history-row">
-                    <span class="up-history-time" x-text="new Date(e.t).toLocaleString()"></span>
-                    <span class="up-history-kind" :class="'up-kind-' + e.k" x-text="upgradeHistoryKind(e)"></span>
-                    <span class="up-history-title" x-text="e.title + (e.note && e.k !== 'search' && e.k !== 'grab-failed' ? ' ' + e.note : '')"></span>
-                    <span class="up-history-what" x-text="upgradeHistoryWhat(e)"></span>
+                  <div class="up-history-item">
+                    <button type="button" class="up-history-row" :disabled="!upgradeHistoryHasDetail(e)" @click="upgradeHistoryToggle(e)"
+                            :aria-expanded="upgradeHistoryHasDetail(e) ? (upgradeHistoryIsOpen(e) ? 'true' : 'false') : null">
+                      <svg class="up-fold-chev" :class="{ open: upgradeHistoryIsOpen(e), hide: !upgradeHistoryHasDetail(e) }" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+                      <span class="up-history-time" x-text="new Date(e.t).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })" :title="new Date(e.t).toLocaleString()"></span>
+                      <span class="up-history-kind" :class="'up-kind-' + e.k" x-text="upgradeHistoryKind(e)"></span>
+                      <span class="up-history-title" x-text="e.title"></span>
+                      <span class="up-history-score" x-text="upgradeHistoryScore(e)"></span>
+                      <span class="up-history-what" x-text="upgradeHistoryShort(e)"></span>
+                    </button>
+                    <div class="up-history-detail" x-show="upgradeHistoryIsOpen(e)">
+                      <div class="up-grab-row" x-show="e.from"><span class="up-old" x-text="e.k === 'search' ? 'Has' : 'Old'"></span><span x-text="(e.oq ? e.oq + ' · ' : '') + e.from"></span></div>
+                      <div class="up-grab-row" x-show="e.to"><span class="up-new" x-text="e.k === 'upgrade' ? 'Now' : 'New'"></span><span x-text="(e.nq ? e.nq + ' · ' : '') + e.to"></span></div>
+                      <div class="up-grab-row" x-show="e.k === 'grab-failed' && e.note"><span class="up-old">Why</span><span x-text="e.note"></span></div>
+                    </div>
                   </div>
                 </template>
               </div>

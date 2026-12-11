@@ -51,6 +51,7 @@ export default {
     upgradeHistory: [],
     upgradeHistoryAll: false,
     upgradeHistoryFilter: 'all',
+    upgradeHistoryOpen: {},
     upgradeRunFilter: 'all',
     upgradeRowOpen: {},
     upgradeHistoryFirst: UPGRADE_HISTORY_FIRST,
@@ -80,6 +81,7 @@ export default {
         this.upgradeTagsOpen = this.upgradeSet.tags.length > 0 || this.upgradeSet.excludeTags.length > 0;
         this.upgradeHistoryAll = false;
         this.upgradeHistoryFilter = 'all';
+        this.upgradeHistoryOpen = {};
         this.upgradeRunFilter = 'all';
         this.upgradeRowOpen = {};
         this.upgradeConfigured = data.configured;
@@ -128,17 +130,8 @@ export default {
     },
 
     // One history entry as "what happened" text.
-    upgradeHistoryWhat(e) {
-      const had = (e.oq || e.os !== undefined) ? (e.oq || '?') + ', score ' + this.upgradeScore(e.os) : '';
-      if (e.k === 'search') return 'Searched' + (had ? ' (had ' + had + ')' : '') + ': ' + (e.note || '');
-      if (e.k === 'grab') return 'Grabbed ' + (e.nq || '?') + ', score ' + this.upgradeScore(e.ns) + (had ? ' (had ' + had + ')' : '') + ': ' + (e.to || '');
-      if (e.k === 'grab-failed') return 'Did not import: ' + (e.note || '') + (e.to ? ' (' + e.to + ')' : '');
-      if (e.k === 'upgrade') return 'Imported ' + (e.nq || '?') + ', score ' + this.upgradeScore(e.ns) + (had ? ' (was ' + had + ')' : '') + ': ' + (e.to || '');
-      return e.note || e.k;
-    },
-
     upgradeHistoryKind(e) {
-      return { search: 'Search', grab: 'Grab', upgrade: 'Imported', 'grab-failed': 'Failed' }[e.k] || e.k;
+      return { search: 'Searched', grab: 'Grabbed', upgrade: 'Imported', 'grab-failed': 'Failed' }[e.k] || e.k;
     },
 
     // --- Runs ---
@@ -440,9 +433,55 @@ export default {
       return parts.length ? parts.join('; ') : 'any tag';
     },
 
+    // History as shown: newest first, and for the same moment what came
+    // last first (imported, then grabbed, then searched). A search that
+    // grabbed is left out when its grab is in the list: the grab row says it.
+    upgradeHistoryList() {
+      const rank = { upgrade: 3, 'grab-failed': 3, grab: 2, search: 1 };
+      const grabbed = new Set(this.upgradeHistory.filter(e => e.k === 'grab').map(e => e.run + ':' + e.i));
+      return this.upgradeHistory
+        .map((e, n) => ({ e, n }))
+        .filter(x => !(x.e.k === 'search' && grabbed.has(x.e.run + ':' + x.e.i)))
+        .sort((a, b) => (Date.parse(b.e.t) - Date.parse(a.e.t)) || ((rank[b.e.k] || 0) - (rank[a.e.k] || 0)) || (a.n - b.n))
+        .map(x => x.e);
+    },
+
     upgradeHistoryFiltered() {
       const f = this.upgradeHistoryFilter;
-      return f === 'all' ? this.upgradeHistory : this.upgradeHistory.filter(e => e.k === f);
+      const list = this.upgradeHistoryList();
+      return f === 'all' ? list : list.filter(e => e.k === f);
+    },
+
+    // One line per event: the score, and a few words.
+    upgradeHistoryScore(e) {
+      if (e.os === undefined && e.ns === undefined) return '';
+      if (e.k === 'search' || e.ns === undefined) return this.upgradeScore(e.os);
+      return (e.os !== undefined ? this.upgradeScore(e.os) + ' → ' : '') + this.upgradeScore(e.ns);
+    },
+
+    upgradeHistoryShort(e) {
+      if (e.k === 'search') {
+        const n = e.note || '';
+        return n.startsWith('grabbed') ? 'Grabbed an upgrade' : n.charAt(0).toUpperCase() + n.slice(1);
+      }
+      const q = e.oq && e.nq && e.oq !== e.nq ? e.oq + ' → ' + e.nq : (e.nq || '');
+      if (e.k === 'grab') return q;
+      if (e.k === 'upgrade') return q ? 'Now ' + q : 'Imported';
+      if (e.k === 'grab-failed') return e.note || '';
+      return e.note || '';
+    },
+
+    upgradeHistoryHasDetail(e) {
+      return !!(e.to || e.from);
+    },
+
+    upgradeHistoryToggle(e) {
+      const k = e.t + e.k + e.i;
+      this.upgradeHistoryOpen = { ...this.upgradeHistoryOpen, [k]: !this.upgradeHistoryOpen[k] };
+    },
+
+    upgradeHistoryIsOpen(e) {
+      return !!this.upgradeHistoryOpen[e.t + e.k + e.i];
     },
 
     upgradeHistoryShown() {
@@ -451,9 +490,11 @@ export default {
     },
 
     upgradeHistoryFilters() {
-      const n = (k) => this.upgradeHistory.filter(e => e.k === k).length;
+      const list = this.upgradeHistoryList();
+      const n = (k) => list.filter(e => e.k === k).length;
       return [
-        { key: 'all', label: 'All', n: this.upgradeHistory.length },
+        { key: 'all', label: 'All', n: list.length },
+        { key: 'search', label: 'Nothing better', n: n('search') },
         { key: 'grab', label: 'Grabbed', n: n('grab') },
         { key: 'upgrade', label: 'Imported', n: n('upgrade') },
         { key: 'grab-failed', label: 'Did not import', n: n('grab-failed') },
