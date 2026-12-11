@@ -44,11 +44,12 @@ function toItem(r, instId, idx) {
 }
 
 // A movie in more than one Radarr instance counts once, as its best file:
-// highest resolution, then the best source. Tags of all copies and their
+// highest resolution, then the best source, score, HDR and audio. Tags of all copies and their
 // total size are kept.
 function fileScore(it) {
   if (!it.onDisk) return [-1];
-  return [it.res, -SOURCE_RANK.indexOf(it.source), it.band];
+  return [it.res, -SOURCE_RANK.indexOf(it.source), it.band, -HDR_ORDER.indexOf(it.hdr || 'sdr'),
+    LOSSLESS.includes(it.audio) ? 1 : 0, it.atmos ? 1 : 0];
 }
 function beats(a, b) {
   const x = fileScore(a), y = fileScore(b);
@@ -157,7 +158,7 @@ const PRESETS = [
   { id: 'p-dv', def: true, kind: 'pct', name: 'Dolby Vision', props: ['dv'], base: 'uhd', color: 'purple', detail: 'source',
     r: ['Dolby Vision', 'Share of the 4K files with Dolby Vision, split by source.'] },
   { id: 'p-lossless', def: true, kind: 'pct', name: 'Lossless audio', props: ['lossless'], base: 'disk', color: 'teal', detail: 'audio',
-    r: ['Lossless audio', 'TrueHD, DTS-HD MA, DTS:X, FLAC and PCM, split by codec.'] },
+    r: ['Lossless audio', 'TrueHD, DTS-HD MA, DTS:X, FLAC, PCM and ALAC, split by codec.'] },
   { id: 'p-atmos', def: true, kind: 'pct', name: 'Atmos', props: ['atmos'], base: 'disk', color: 'sky', detail: 'audio',
     r: ['Atmos', 'Files with Dolby Atmos, split by the codec it rides on.'] },
   { id: 'p-dv-lossless', def: 'radarr', kind: 'pct', name: 'DV and lossless', props: ['dv', 'lossless'], base: 'uhd', color: 'pink',
@@ -577,8 +578,8 @@ export default {
       return s;
     },
     ovWhatText(card) { return this.ovRuleText(card) + ' · ' + (BASES[card.base] || BASES.all).label; },
-    // Chips under a percentage card: the matching files split by source
-    // or resolution.
+    // Chips under a percentage card: the matching files split by source,
+    // resolution, HDR type or audio codec.
     ovDetailParts(card) {
       if (!card.detail) return [];
       this.ovLib();
@@ -983,6 +984,7 @@ export default {
       });
     },
     ovAddPreset(p) {
+      if (!this.ovServerLoaded) return;
       if (this.ovCards().some(c => c.id === p.id)) return;
       this.ovCards().push(normCard(JSON.parse(JSON.stringify(PRESETS.find(x => x.id === p.id)))));
       this.ovSave();
@@ -991,6 +993,7 @@ export default {
     ovOpenEditor(i) {
       const src = i == null ? normCard({ id: 'c' + Date.now(), kind: 'pct', base: 'disk', color: 'purple' }) : normCard(this.ovCards()[i]);
       const card = JSON.parse(JSON.stringify(src));
+      card.detail = card.detail || '';
       this.ovEditor = { index: i, card, advanced: card.notProps.length + card.notTags.length > 0, tagsOpen: card.tags.length > 0, tagQuery: '' };
       this.ovEditorOpen = true;
     },
@@ -1060,7 +1063,7 @@ export default {
         { key: 'hdr', label: 'HDR type' }, { key: 'audio', label: 'Audio codec' }];
     },
     ovEditorSave() {
-      if (!this.ovEditorValid()) return;
+      if (!this.ovEditorValid() || !this.ovServerLoaded) return;
       const c = this.ovEditor.card;
       c.name = (c.name || '').trim();
       if (c.kind === 'pct') c.name = this.ovEditorName();
