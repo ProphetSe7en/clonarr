@@ -115,7 +115,7 @@
          :aria-current="currentSection === 'media-management' ? 'page' : null"
          @mouseenter="showSidebarSubnav('media-management', $el)"
          @mouseleave="scheduleHideSidebarSubnav()">
-        <span class="sidebar-nav-icon"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16"/><path d="M17 4v16"/><path d="M2 9h5"/><path d="M2 14h5"/><path d="M17 9h5"/><path d="M17 14h5"/></svg></span>
+        <span class="sidebar-nav-icon"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16"/><path d="M17 4v16"/><path d="M2 9h5"/><path d="M2 14h5"/><path d="M17 9h5"/><path d="M17 14h5"/></svg><span class="up-nav-dot" x-show="upgradeActive.length && (sidebarCollapsed || !(currentSection === 'media-management' || isSidebarSectionPinned('media-management')))" x-tt="upgradeActiveTip()" @click.prevent.stop="openUpgradeActive()"></span></span>
         <span class="sidebar-nav-label" x-show="!sidebarCollapsed">Media Management</span>
         <span class="sidebar-pin" x-show="!sidebarCollapsed" :class="{ pinned: isSidebarSectionPinned('media-management') }" @click.stop.prevent="toggleSidebarSectionPin('media-management')" x-tt="isSidebarSectionPinned('media-management') ? 'Unpin this section (its pages collapse when you leave it)' : 'Pin this section so its pages stay visible while you work elsewhere'"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></span>
       </a>
@@ -128,7 +128,7 @@
            :href="navHref('media-management', { mediaTab: 'naming' })"
            x-text="activeAppType === 'sonarr' ? 'Episode Naming' : 'Movie Naming'"></a>
         <a class="sidebar-subnav-item" :class="{ active: getMediaTab(activeAppType) === 'upgrade' }"
-           :href="navHref('media-management', { mediaTab: 'upgrade' })">Upgrade Search</a>
+           :href="navHref('media-management', { mediaTab: 'upgrade' })">Upgrade Search<span class="up-nav-run" x-show="upgradeActive.length" x-tt="upgradeActiveTip()" @click.prevent.stop="openUpgradeActive()"><span class="up-nav-dot up-nav-dot-inline"></span><span x-text="upgradeActive.length ? upgradeActiveShort() : ''"></span></span></a>
       </div>
 
       <div class="sidebar-section-label" x-show="!sidebarCollapsed">Tools</div>
@@ -481,7 +481,7 @@
            :href="navHref('media-management', { mediaTab: 'naming' })" @click="sidebarSubnavPopup = ''"
            x-text="activeAppType === 'sonarr' ? 'Episode Naming' : 'Movie Naming'"></a>
         <a class="sidebar-subnav-popup-item" :class="{ active: getMediaTab(activeAppType) === 'upgrade' }"
-           :href="navHref('media-management', { mediaTab: 'upgrade' })" @click="sidebarSubnavPopup = ''">Upgrade Search</a>
+           :href="navHref('media-management', { mediaTab: 'upgrade' })" @click="sidebarSubnavPopup = ''">Upgrade Search<span class="up-nav-run" x-show="upgradeActive.length" @click.prevent.stop="sidebarSubnavPopup = ''; openUpgradeActive()"><span class="up-nav-dot up-nav-dot-inline"></span><span x-text="upgradeActive.length ? upgradeActiveShort() : ''"></span></span></a>
       </div>
     </template>
     <template x-if="sidebarSubnavPopup === 'maintenance'">

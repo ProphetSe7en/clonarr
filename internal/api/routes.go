@@ -175,6 +175,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/instances/{id}/upgrade/run/stop", s.handleUpgradeRunStop)
 	mux.HandleFunc("GET /api/instances/{id}/upgrade/state", s.handleUpgradeState)
 	mux.HandleFunc("GET /api/instances/{id}/upgrade/history", s.handleUpgradeHistory)
+	mux.HandleFunc("GET /api/upgrade/running", s.handleUpgradeRunning)
 
 	// Scoring Sandbox
 	mux.HandleFunc("POST /api/prowlarr/test", s.handleTestProwlarr)

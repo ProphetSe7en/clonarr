@@ -1001,6 +1001,11 @@ export function clonarr() {
       // on the background poll, so stable instances do not flicker bindings (e.g.
       // the Profile Editor action buttons). A manual test still shows 'testing'.
       setInterval(() => this.testAllInstances({ silent: true }), 60000);
+      // Upgrade search runs on any instance, for the sidebar indicator. A
+      // memory read in clonarr, never a request to an Arr; skipped while the
+      // tab is hidden.
+      this.loadUpgradeActive();
+      setInterval(() => { if (!document.hidden) this.loadUpgradeActive(); }, 5000);
       // Initial-state coverage: the watchers above only fire when
       // currentSection / advancedTab actually CHANGE. If the user
       // landed on the scoring tab from URL/localStorage at boot, the

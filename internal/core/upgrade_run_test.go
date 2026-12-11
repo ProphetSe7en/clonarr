@@ -542,8 +542,14 @@ func TestUpgradeRunStopDuringWait(t *testing.T) {
 		UpgradeRunDeps{Store: h.store}); err != ErrUpgradeBusy {
 		t.Errorf("a second run should be refused: %v", err)
 	}
+	if got := h.ur.Running(); len(got) != 1 || got[0].InstanceID != "inst" || got[0].AppType != "radarr" || got[0].Total != 2 {
+		t.Errorf("running while searching: %+v", got)
+	}
 	h.ur.StopRun("inst")
 	<-done
+	if got := h.ur.Running(); len(got) != 0 {
+		t.Errorf("nothing should be running once stopped: %+v", got)
+	}
 	r := h.ur.GetRun("inst")
 	if !r.Cancelled || r.StoppedAt != "Alpha" {
 		t.Fatalf("stopped run: %+v", r)

@@ -31,6 +31,10 @@ export default {
     _upgradePlanReq: 0,
     upgradeRun: null,
     upgradeConfirm: false,
+    upgradeConfirmLoading: false,
+    // Runs going on any instance, for the sidebar.
+    upgradeActive: [],
+    _upgradeActiveBusy: false,
     upgradeStarting: false,
     upgradeState: null,
     _upgradeRunPoll: null,
@@ -137,15 +141,24 @@ export default {
       } catch (e) { /* not essential */ }
     },
 
-    // The list in the confirm is read fresh, so it is what the run is
-    // about to search.
+    // The confirm opens at once and reads the list fresh inside it, so the
+    // list is what the run is about to search.
     async upgradeOpenConfirm() {
       const id = this.upgradeFor;
-      if (this.upgradeDirty()) return;
-      await this.loadUpgradePlan();
-      if (this.upgradeFor !== id) return;
-      if (!this.upgradePlan || this.upgradePlan.skipped || !this.upgradePlan.searching) return;
+      if (!id || this.upgradeDirty()) return;
       this.upgradeConfirm = true;
+      this.upgradeConfirmLoading = true;
+      try {
+        await this.loadUpgradePlan();
+      } finally {
+        this.upgradeConfirmLoading = false;
+      }
+      if (this.upgradeFor !== id) this.upgradeConfirm = false;
+    },
+
+    upgradeCanSearch() {
+      const p = this.upgradePlan;
+      return !this.upgradeConfirmLoading && !this.upgradePlanError && !!p && !p.skipped && p.searching > 0;
     },
 
     async startUpgradeRun() {
@@ -160,6 +173,7 @@ export default {
         if (this.upgradeFor !== id) return;
         this.upgradeRun = data;
         this._upgradeFollowRun(id);
+        this.loadUpgradeActive();
       } catch (e) {
         this.showToast('Could not start the search: ' + e.message, 'error', 8000);
       } finally {
@@ -202,10 +216,56 @@ export default {
             this.loadUpgradeState(id);
             this.loadUpgradeHistory(id);
             this.loadUpgradePlan();
+            this.loadUpgradeActive();
           }
         } catch (e) { /* next tick */ } finally { busy = false; }
       };
       tick();
+    },
+
+    // --- Runs on any instance (sidebar) ---
+
+    // Reads what is running; clonarr answers from memory, no Arr is asked.
+    async loadUpgradeActive() {
+      if (this._upgradeActiveBusy) return;
+      this._upgradeActiveBusy = true;
+      try {
+        const resp = await fetch('/api/upgrade/running');
+        if (resp.ok) this.upgradeActive = (await resp.json()) || [];
+      } catch (e) { /* next poll */ } finally { this._upgradeActiveBusy = false; }
+    },
+
+    upgradeActiveName(r) {
+      const inst = (this.instances || []).find(i => i.id === r.instanceId);
+      return inst ? inst.name : (r.appType === 'sonarr' ? 'Sonarr' : 'Radarr');
+    },
+
+    // "3/10", or "2 running" with more than one.
+    upgradeActiveShort() {
+      const a = this.upgradeActive;
+      if (a.length === 1) return a[0].done + '/' + a[0].total;
+      return a.length + ' running';
+    },
+
+    upgradeActiveTip() {
+      const lines = this.upgradeActive.map(r => 'Upgrade search running on ' + this.upgradeActiveName(r) + ': ' +
+        r.done + ' of ' + r.total + ' searched' + (r.current ? ', now ' + r.current : '') + '.');
+      return lines.join(' ') + ' Click to follow it.';
+    },
+
+    // Opens Upgrade Search on the instance the (first) run is on.
+    openUpgradeActive() {
+      const r = this.upgradeActive[0];
+      if (!r) return;
+      if (this.mediaInstanceId[r.appType] !== r.instanceId) {
+        this.mediaInstanceId = { ...this.mediaInstanceId, [r.appType]: r.instanceId };
+        const inst = (this.instances || []).find(i => i.id === r.instanceId);
+        if (inst) this.testInstance(inst);
+        this.loadInstanceQS(r.appType, r.instanceId);
+        this.loadInstanceNaming(r.appType);
+        this.loadNamingAutoSync(r.appType);
+      }
+      this.navigateHash(this.navHref('media-management', { appType: r.appType, mediaTab: 'upgrade' }));
     },
 
     upgradeRunSummary(run) {

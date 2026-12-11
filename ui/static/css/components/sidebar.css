@@ -587,3 +587,29 @@ body:has(.sidebar.collapsed) .sidebar-trash-popover {
   color: var(--app-color);
   border-left-color: var(--app-color);
 }
+
+/* Upgrade search running: a pulsing dot on the Media Management icon (when
+   its sub-nav is not shown) and "3/10" beside Upgrade Search. Click follows
+   the run. */
+.sidebar-nav-icon { position: relative; }
+.up-nav-dot {
+  position: absolute; top: -3px; right: -4px;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--accent-blue);
+  box-shadow: 0 0 0 2px var(--bg-card);
+  cursor: pointer;
+  animation: up-nav-pulse 1.6s ease-in-out infinite;
+}
+.up-nav-dot-inline { position: static; display: inline-block; width: 6px; height: 6px; box-shadow: none; }
+.up-nav-run {
+  display: inline-flex; align-items: center; gap: 5px;
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--accent-blue);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.up-nav-run:hover { text-decoration: underline; }
+@keyframes up-nav-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .up-nav-dot { animation: none; } }

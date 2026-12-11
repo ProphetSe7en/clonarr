@@ -259,6 +259,18 @@ func (s *Server) handleUpgradeRunGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, run)
 }
 
+// handleUpgradeRunning lists the upgrade search runs in progress on any
+// instance, for the sidebar. Read from memory only; it never asks an Arr.
+func (s *Server) handleUpgradeRunning(w http.ResponseWriter, r *http.Request) {
+	out := []core.UpgradeRunning{}
+	for _, run := range s.Core.UpgradeRuns.Running() {
+		if _, ok := s.Core.Config.GetInstance(run.InstanceID); ok {
+			out = append(out, run)
+		}
+	}
+	writeJSON(w, out)
+}
+
 func (s *Server) handleUpgradeRunStop(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if _, ok := s.Core.Config.GetInstance(id); !ok {

@@ -291,7 +291,14 @@
             <div class="modal-overlay" x-show="upgradeConfirm" x-cloak @keydown.escape.window="upgradeConfirm = false">
               <div class="modal up-confirm" role="dialog" aria-modal="true" aria-labelledby="up-confirm-title" x-trap.noscroll.inert="upgradeConfirm">
                 <h2 id="up-confirm-title" class="modal-title">Search now?</h2>
-                <div x-show="upgradePlan">
+                <div class="up-loading" x-show="upgradeConfirmLoading">
+                  <span class="up-spinner" aria-hidden="true"></span>
+                  <span x-text="upgradeSet && upgradeSet.order === 'score-lowest' ? 'Reading the list from the instance, with the score of every file. This takes a few seconds.' : 'Reading the list from the instance…'"></span>
+                </div>
+                <div class="rn-error" x-show="!upgradeConfirmLoading && upgradePlanError" x-text="upgradePlanError"></div>
+                <p class="up-help" x-show="!upgradeConfirmLoading && !upgradePlanError && upgradePlan && (upgradePlan.skipped || !upgradePlan.searching)"
+                   x-text="upgradePlan && upgradePlan.skipped ? 'Nothing is searched now: ' + upgradePlan.skipped + '.' : 'Nothing to search with these settings right now.'"></p>
+                <div x-show="upgradeCanSearch()">
                   <p class="up-help" x-text="'Searches ' + (upgradePlan ? upgradePlan.searching : 0) + ' ' + upgradeNoun(true) + ' on ' + ((instances || []).find(i => i.id === upgradeFor) || {}).name + ', one at a time, and tags each one searched with ' + (upgradeSet ? upgradeSet.searchTag : '') + '. Whatever the instance finds better than what you have, it downloads.'"></p>
                   <ul class="up-confirm-list">
                     <template x-for="b in (upgradePlan ? upgradePlan.batch.filter(x => !x.held) : [])" :key="b.id">
@@ -302,7 +309,7 @@
                 </div>
                 <div class="modal-actions">
                   <button type="button" class="btn btn-sm" @click="upgradeConfirm = false">Cancel</button>
-                  <button type="button" class="btn btn-sm btn-primary" :disabled="!!upgradeStarting" @click="startUpgradeRun()">Search</button>
+                  <button type="button" class="btn btn-sm btn-primary" :disabled="!!upgradeStarting || !upgradeCanSearch()" @click="startUpgradeRun()">Search</button>
                 </div>
               </div>
             </div>

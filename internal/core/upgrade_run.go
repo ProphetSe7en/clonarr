@@ -265,6 +265,29 @@ func (ur *UpgradeRunner) StopRun(instanceID string) bool {
 	return false
 }
 
+// UpgradeRunning is a run in progress, in short: what the sidebar shows.
+type UpgradeRunning struct {
+	InstanceID string `json:"instanceId"`
+	AppType    string `json:"appType"`
+	Done       int    `json:"done"`
+	Total      int    `json:"total"`
+	Current    string `json:"current,omitempty"`
+}
+
+// Running lists the runs in progress, by instance id.
+func (ur *UpgradeRunner) Running() []UpgradeRunning {
+	ur.mu.Lock()
+	defer ur.mu.Unlock()
+	out := []UpgradeRunning{}
+	for _, st := range ur.runs {
+		if r := st.run; r.Running {
+			out = append(out, UpgradeRunning{InstanceID: r.InstanceID, AppType: r.AppType, Done: r.Done, Total: r.Total, Current: r.Current})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].InstanceID < out[j].InstanceID })
+	return out
+}
+
 // Forget drops an instance's run (instance deleted).
 func (ur *UpgradeRunner) Forget(instanceID string) {
 	ur.mu.Lock()
