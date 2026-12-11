@@ -85,7 +85,7 @@ func (s *Server) handleUpgradeSettingsPut(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "Invalid request")
 		return
 	}
-	if len(set.Tags) > 100 || len(set.QualityProfiles) > 200 || len(set.SearchTag) > 100 || len(set.IgnoreTag) > 100 {
+	if len(set.Tags) > 100 || len(set.ExcludeTags) > 100 || len(set.QualityProfiles) > 200 || len(set.SearchTag) > 100 || len(set.IgnoreTag) > 100 {
 		writeError(w, http.StatusBadRequest, "Too many tags or profiles, or a tag name too long")
 		return
 	}

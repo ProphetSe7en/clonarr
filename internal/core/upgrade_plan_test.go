@@ -126,13 +126,14 @@ func TestPlanUpgradeFiltersAndCounts(t *testing.T) {
 	noDate := item(7, "No date", 6)
 	noDate.Released = nil
 	ok := item(8, "Fine", 6)
+	excluded := item(9, "Excluded", 6, 7)
 
-	in := planInput(unmonitored, notOut, ignored, untagged, otherProfile, tooNew, noDate, ok)
-	in.Tags = []arr.ArrTag{{ID: 5, Label: "keep"}, {ID: 6, Label: "upgrade-me"}}
-	s := UpgradeSettings{Count: 10, IgnoreTag: "Keep", Tags: []string{"upgrade-me"},
+	in := planInput(unmonitored, notOut, ignored, untagged, otherProfile, tooNew, noDate, ok, excluded)
+	in.Tags = []arr.ArrTag{{ID: 5, Label: "keep"}, {ID: 6, Label: "upgrade-me"}, {ID: 7, Label: "Remux"}}
+	s := UpgradeSettings{Count: 10, IgnoreTag: "Keep", Tags: []string{"upgrade-me"}, ExcludeTags: []string{" remux "},
 		QualityProfiles: []int{1}, AgeDays: 30}.Normalize()
 	p := mustPlan(t, s, in)
-	want := UpgradeLeftOut{Monitored: 1, NotOut: 1, IgnoreTag: 1, Tags: 1, Profile: 1, TooNew: 1, NoDate: 1}
+	want := UpgradeLeftOut{Monitored: 1, NotOut: 1, IgnoreTag: 1, Tags: 1, ExcludeTags: 1, Profile: 1, TooNew: 1, NoDate: 1}
 	if p.LeftOut != want {
 		t.Errorf("left out = %+v, want %+v", p.LeftOut, want)
 	}
@@ -250,6 +251,8 @@ func TestUpgradeSettingsValidate(t *testing.T) {
 		{Count: 1, SearchTag: "has space"},
 		{Count: 1, IgnoreTag: "Same", SearchTag: "same"},
 		{Count: 1, Tags: []string{UpgradeDefaultSearchTag}},
+		{Count: 1, ExcludeTags: []string{UpgradeDefaultSearchTag}},
+		{Count: 1, Tags: []string{"a"}, ExcludeTags: []string{"A"}},
 		{Count: 1, AgeDays: -1},
 		{Count: 1, DelaySeconds: -1},
 	}

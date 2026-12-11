@@ -18,7 +18,8 @@
 .up-chip.on { background: var(--accent-blue-strong); border-color: var(--accent-blue-strong); color: var(--text-on-accent); }
 .up-chip:disabled { opacity: .45; cursor: not-allowed; }
 .up-actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
-.up-progress-row { display: flex; margin: 12px 0 8px; }
+.up-progress-row { display: flex; align-items: center; gap: 8px; margin: 12px 0 8px; }
+.up-progress-row .rn-progress { flex: 1; }
 .up-summary { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-body); margin: 8px 0 12px; }
 .up-list { margin-bottom: 12px; }
 .up-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 7px 10px; font-size: 13px; }
@@ -62,3 +63,12 @@
 .up-history-title { color: var(--text-primary); }
 .up-history-what { color: var(--text-body); overflow-wrap: anywhere; }
 @media (max-width: 760px) { .up-history-row { grid-template-columns: 1fr; gap: 2px; } }
+.up-help-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none; border: 1px solid var(--border-subtle); border-radius: 50%; font-size: 11px; font-weight: 600; color: var(--text-muted); cursor: help; }
+.up-help-icon:hover, .up-help-icon:focus { color: var(--text-body); border-color: var(--text-muted); }
+.up-fold { display: flex; align-items: baseline; gap: 6px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; }
+.up-fold-chev { align-self: center; color: var(--text-muted); transition: transform .12s; }
+.up-fold-chev.open { transform: rotate(90deg); }
+.up-fold-sum { font-size: 12px; }
+.up-sub { margin-top: 10px; }
+.up-chip-not.on { background: var(--accent-red); border-color: var(--accent-red); color: var(--text-on-accent); }
+.up-history-more { margin-top: 8px; }

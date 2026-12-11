@@ -7,11 +7,15 @@ const UPGRADE_LEFT_OUT = [
   ['notWanted', 'not on the Wanted list'],
   ['notOut', 'not released yet'],
   ['tags', 'without any of the tags to search'],
+  ['excludeTags', 'with a tag to leave out'],
   ['ignoreTag', 'with the ignore tag'],
   ['profile', 'in another quality profile'],
   ['tooNew', 'released too recently'],
   ['noDate', 'with no release date'],
 ];
+
+// History rows shown before "Show all".
+const UPGRADE_HISTORY_FIRST = 20;
 
 export default {
   state: {
@@ -39,6 +43,9 @@ export default {
     upgradeState: null,
     _upgradeRunPoll: null,
     upgradeHistory: [],
+    upgradeHistoryAll: false,
+    upgradeHistoryFirst: UPGRADE_HISTORY_FIRST,
+    upgradeTagsOpen: false,
     _upgradeSaved: '',
   },
   methods: {
@@ -60,7 +67,9 @@ export default {
         if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || resp.statusText);
         const data = await resp.json();
         if (this.upgradeFor !== id) return;
-        this.upgradeSet = { ...data.settings, tags: data.settings.tags || [], qualityProfiles: data.settings.qualityProfiles || [] };
+        this.upgradeSet = { ...data.settings, tags: data.settings.tags || [], excludeTags: data.settings.excludeTags || [], qualityProfiles: data.settings.qualityProfiles || [] };
+        this.upgradeTagsOpen = this.upgradeSet.tags.length > 0 || this.upgradeSet.excludeTags.length > 0;
+        this.upgradeHistoryAll = false;
         this.upgradeConfigured = data.configured;
         this.upgradeCountInput = data.configured ? String(data.settings.count) : '';
         this._upgradeSaved = this._upgradeFormKey();
@@ -90,7 +99,7 @@ export default {
       const n = (v) => parseInt(v, 10) || 0;
       return JSON.stringify([String(this.upgradeCountInput || '').trim(), f.mode, f.order, f.monitored, n(f.ageDays),
         n(f.maxGrabs), n(f.delaySeconds), (f.searchTag || '').trim().toLowerCase(), (f.ignoreTag || '').trim().toLowerCase(),
-        [...(f.tags || [])].sort(), [...(f.qualityProfiles || [])].sort((a, b) => a - b)]);
+        [...(f.tags || [])].sort(), [...(f.excludeTags || [])].sort(), [...(f.qualityProfiles || [])].sort((a, b) => a - b)]);
     },
 
     upgradeDirty() {
@@ -298,6 +307,11 @@ export default {
       this.upgradeSet.tags = t.includes(label) ? t.filter(x => x !== label) : [...t, label];
     },
 
+    upgradeToggleExclude(label) {
+      const t = this.upgradeSet.excludeTags;
+      this.upgradeSet.excludeTags = t.includes(label) ? t.filter(x => x !== label) : [...t, label];
+    },
+
     upgradeToggleProfile(id) {
       const p = this.upgradeSet.qualityProfiles;
       this.upgradeSet.qualityProfiles = p.includes(id) ? p.filter(x => x !== id) : [...p, id];
@@ -328,7 +342,7 @@ export default {
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || resp.statusText);
         if (this.upgradeFor !== id) return;
-        this.upgradeSet = { ...data, tags: data.tags || [], qualityProfiles: data.qualityProfiles || [] };
+        this.upgradeSet = { ...data, tags: data.tags || [], excludeTags: data.excludeTags || [], qualityProfiles: data.qualityProfiles || [] };
         this.upgradeConfigured = true;
         this.upgradeCountInput = String(data.count);
         this._upgradeSaved = this._upgradeFormKey();
@@ -375,6 +389,25 @@ export default {
       if (!p || !p.pool) return { searched: 0, pool: 0, pct: 0 };
       const searched = p.startsOver ? 0 : p.pool - p.untagged;
       return { searched, pool: p.pool, pct: Math.floor((searched / p.pool) * 100) };
+    },
+
+    upgradeProgressText(p) {
+      const g = this.upgradeProgress(p);
+      const pct = g.searched > 0 && g.pct === 0 ? 'under 1%' : g.pct + '%';
+      return 'Already searched this turn: ' + g.searched.toLocaleString() + ' of ' + g.pool.toLocaleString() + ' (' + pct + ')';
+    },
+
+    // The tag filter, folded: "all", or what is picked.
+    upgradeTagsSummary() {
+      const s = this.upgradeSet || {};
+      const parts = [];
+      if ((s.tags || []).length) parts.push('only ' + s.tags.join(', '));
+      if ((s.excludeTags || []).length) parts.push('not ' + s.excludeTags.join(', '));
+      return parts.length ? parts.join('; ') : 'any tag';
+    },
+
+    upgradeHistoryShown() {
+      return this.upgradeHistoryAll ? this.upgradeHistory : this.upgradeHistory.slice(0, UPGRADE_HISTORY_FIRST);
     },
 
     upgradeLeftOutLines(p) {

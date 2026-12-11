@@ -77,6 +77,8 @@ type UpgradeSettings struct {
 	Monitored string `json:"monitored"`
 	// Tags: only items with any of these Arr tags (labels). Empty: all.
 	Tags []string `json:"tags,omitempty"`
+	// ExcludeTags: never items with any of these Arr tags (labels).
+	ExcludeTags []string `json:"excludeTags,omitempty"`
 	// QualityProfiles: only items with one of these profile ids. Empty: all.
 	QualityProfiles []int `json:"qualityProfiles,omitempty"`
 	// IgnoreTag: items with this Arr tag are never searched.
@@ -108,13 +110,8 @@ func (s UpgradeSettings) Normalize() UpgradeSettings {
 		s.SearchTag = UpgradeDefaultSearchTag
 	}
 	s.IgnoreTag = strings.ToLower(strings.TrimSpace(s.IgnoreTag))
-	tags := make([]string, 0, len(s.Tags))
-	for _, t := range s.Tags {
-		if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
-			tags = append(tags, t)
-		}
-	}
-	s.Tags = tags
+	s.Tags = normalizeTagLabels(s.Tags)
+	s.ExcludeTags = normalizeTagLabels(s.ExcludeTags)
 	if s.DelaySeconds == 0 {
 		s.DelaySeconds = UpgradeDefaultDelay
 	}
@@ -122,6 +119,16 @@ func (s UpgradeSettings) Normalize() UpgradeSettings {
 		s.Order = UpgradeOrderTitle
 	}
 	return s
+}
+
+func normalizeTagLabels(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, t := range in {
+		if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Validate checks normalized settings.
@@ -156,6 +163,16 @@ func (s UpgradeSettings) Validate() error {
 	for _, t := range s.Tags {
 		if t == s.SearchTag {
 			return fmt.Errorf("the search tag cannot also be one of the tags to search: each turn would only search what the last one did")
+		}
+	}
+	for _, t := range s.ExcludeTags {
+		if t == s.SearchTag {
+			return fmt.Errorf("the search tag cannot also be a tag to leave out: everything searched would drop out and the turn would never end")
+		}
+		for _, w := range s.Tags {
+			if t == w {
+				return fmt.Errorf("the tag %q cannot be both searched and left out", t)
+			}
 		}
 	}
 	if s.AgeDays < 0 || s.MaxGrabs < 0 {
@@ -290,14 +307,15 @@ type UpgradeInput struct {
 // UpgradeLeftOut counts the items each filter left out, in the order the
 // filters run: an item is counted once, by the first filter it fails.
 type UpgradeLeftOut struct {
-	Monitored int `json:"monitored"`
-	NotWanted int `json:"notWanted"`
-	NotOut    int `json:"notOut"`
-	Tags      int `json:"tags"`
-	IgnoreTag int `json:"ignoreTag"`
-	Profile   int `json:"profile"`
-	TooNew    int `json:"tooNew"`
-	NoDate    int `json:"noDate"`
+	Monitored   int `json:"monitored"`
+	NotWanted   int `json:"notWanted"`
+	NotOut      int `json:"notOut"`
+	Tags        int `json:"tags"`
+	ExcludeTags int `json:"excludeTags"`
+	IgnoreTag   int `json:"ignoreTag"`
+	Profile     int `json:"profile"`
+	TooNew      int `json:"tooNew"`
+	NoDate      int `json:"noDate"`
 }
 
 // UpgradePlanItem is one item in the next batch.
@@ -389,6 +407,14 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 		}
 		want[id] = true
 	}
+	exclude := map[int]bool{}
+	for _, label := range s.ExcludeTags {
+		id, ok := tagIDs[label]
+		if !ok {
+			return nil, &UpgradeSettingsError{fmt.Sprintf("the Arr has no tag %q", label)}
+		}
+		exclude[id] = true
+	}
 	ignoreID, hasIgnore := 0, false
 	if s.IgnoreTag != "" {
 		ignoreID, hasIgnore = tagIDs[s.IgnoreTag]
@@ -430,6 +456,8 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 			plan.LeftOut.NotOut++
 		case len(want) > 0 && !anyOf(tags, want):
 			plan.LeftOut.Tags++
+		case len(exclude) > 0 && anyOf(tags, exclude):
+			plan.LeftOut.ExcludeTags++
 		case hasIgnore && tags[ignoreID]:
 			plan.LeftOut.IgnoreTag++
 		case len(profiles) > 0 && !profiles[it.QualityProfileID]:

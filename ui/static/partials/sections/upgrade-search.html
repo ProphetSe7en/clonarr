@@ -86,13 +86,28 @@
 
               <div class="up-picks">
                 <div class="up-pick-group">
-                  <div class="up-label">Only with these tags <span class="rn-muted" x-show="!upgradeSet.tags.length">(all)</span></div>
-                  <div class="up-chips">
-                    <template x-for="t in upgradeTags" :key="t">
-                      <button type="button" class="up-chip" :class="{ on: upgradeSet.tags.includes(t) }"
-                              :disabled="t === upgradeSet.searchTag" @click="upgradeToggleTag(t)" x-text="t"></button>
-                    </template>
-                    <span class="rn-muted" x-show="!upgradeTags.length">No tags on this instance.</span>
+                  <button type="button" class="up-fold" @click="upgradeTagsOpen = !upgradeTagsOpen" :aria-expanded="upgradeTagsOpen ? 'true' : 'false'">
+                    <svg class="up-fold-chev" :class="{ open: upgradeTagsOpen }" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+                    <span class="up-label">Tags</span>
+                    <span class="rn-muted up-fold-sum" x-text="upgradeTagsSummary()"></span>
+                  </button>
+                  <div x-show="upgradeTagsOpen">
+                    <div class="up-label up-sub">Only with these tags <span class="rn-muted" x-show="!upgradeSet.tags.length">(all)</span></div>
+                    <div class="up-chips">
+                      <template x-for="t in upgradeTags" :key="t">
+                        <button type="button" class="up-chip" :class="{ on: upgradeSet.tags.includes(t) }"
+                                :disabled="t === upgradeSet.searchTag || upgradeSet.excludeTags.includes(t)" @click="upgradeToggleTag(t)" x-text="t"></button>
+                      </template>
+                      <span class="rn-muted" x-show="!upgradeTags.length">No tags on this instance.</span>
+                    </div>
+                    <div class="up-label up-sub">Not with these tags <span class="rn-muted" x-show="!upgradeSet.excludeTags.length">(none)</span></div>
+                    <div class="up-chips">
+                      <template x-for="t in upgradeTags" :key="'x' + t">
+                        <button type="button" class="up-chip up-chip-not" :class="{ on: upgradeSet.excludeTags.includes(t) }"
+                                :disabled="t === upgradeSet.searchTag || upgradeSet.tags.includes(t)" @click="upgradeToggleExclude(t)" x-text="t"></button>
+                      </template>
+                      <span class="rn-muted" x-show="!upgradeTags.length">No tags on this instance.</span>
+                    </div>
                   </div>
                 </div>
                 <div class="up-pick-group">
@@ -147,8 +162,10 @@
                   <div class="up-progress-row" x-show="upgradePlan.pool > 0">
                     <div class="rn-progress">
                       <div class="rn-progress-bar" :style="{ width: upgradeProgress(upgradePlan).pct + '%' }"></div>
-                      <span class="rn-progress-text" x-text="upgradeProgress(upgradePlan).searched.toLocaleString() + ' of ' + upgradePlan.pool.toLocaleString() + ' searched this turn (' + upgradeProgress(upgradePlan).pct + '%)'"></span>
+                      <span class="rn-progress-text" x-text="upgradeProgressText(upgradePlan)"></span>
                     </div>
+                    <span class="up-help-icon" tabindex="0" role="img" aria-label="What is a turn?"
+                          x-tt="'A turn is one round through everything that matches the settings. Each one searched gets the search tag; the next run takes the next ones without it. When the last one has been searched, the tag comes off them all and a new turn starts from the top. Anything added later joins the turn it arrives in.'">?</span>
                   </div>
                   <div class="up-summary">
                     <span x-show="upgradePlan.pool === 0" x-text="'No ' + upgradeNoun(true) + ' match the settings.'"></span>
@@ -276,7 +293,7 @@
               <div class="up-help">What Upgrade Search has searched, grabbed and imported on this instance, newest first.</div>
               <div class="rn-muted" x-show="!upgradeHistory.length">Nothing yet.</div>
               <div class="up-history" x-show="upgradeHistory.length">
-                <template x-for="(e, ei) in upgradeHistory" :key="'h' + ei">
+                <template x-for="(e, ei) in upgradeHistoryShown()" :key="'h' + ei">
                   <div class="up-history-row">
                     <span class="up-history-time" x-text="new Date(e.t).toLocaleString()"></span>
                     <span class="up-history-kind" :class="'up-kind-' + e.k" x-text="upgradeHistoryKind(e)"></span>
@@ -285,6 +302,9 @@
                   </div>
                 </template>
               </div>
+              <button type="button" class="btn btn-sm up-history-more" x-show="upgradeHistory.length > upgradeHistoryFirst"
+                      @click="upgradeHistoryAll = !upgradeHistoryAll"
+                      x-text="upgradeHistoryAll ? 'Show the latest ' + upgradeHistoryFirst : 'Show all (' + upgradeHistory.length + ')'"></button>
             </div>
 
             <!-- Confirm before searching: lists what will be searched. -->
