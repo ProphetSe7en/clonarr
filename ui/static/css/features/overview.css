@@ -171,3 +171,5 @@
   .ov-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ov-prof-row { grid-template-columns: minmax(90px, 1fr) 1.4fr auto; }
 }
+.ov-ed-detail-tags { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; }
+.ov-ed-detail-tags .ov-picks { max-height: 160px; overflow-y: auto; }

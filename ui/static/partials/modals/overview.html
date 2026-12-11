@@ -154,6 +154,18 @@
               <option :value="d.key" x-text="d.label" :selected="d.key === (ovEditor.card.detail || '')"></option>
             </template>
           </select>
+          <template x-if="ovEditor.card.kind === 'pct' && ovEditor.card.detail === 'tags'">
+            <div class="ov-ed-detail-tags">
+              <div class="ov-ed-sub">One chip per tag, for example tags another tool writes for the Dolby Vision profile.</div>
+              <div class="ov-picks">
+                <template x-for="t in ovAllTags()" :key="t">
+                  <button type="button" class="ov-pick is-tag" :class="ovEditor.card.detailTags.includes(t) && 'is-on'" :style="{ '--pick-c': ovTagColor() }"
+                          @click="ovToggle(ovEditor.card.detailTags, t)"><i></i><span x-text="t"></span></button>
+                </template>
+                <span class="ov-ed-sub" x-show="!ovAllTags().length">No tags in this library</span>
+              </div>
+            </div>
+          </template>
           <label class="ov-ed-label">Name</label>
           <input type="text" class="input" maxlength="80" x-model="ovEditor.card.name" :placeholder="ovEditorName()">
           <label class="ov-ed-label" x-show="ovEditor.card.kind === 'pct' || ovEditor.card.kind === 'num'">Colour</label>

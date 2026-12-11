@@ -8,8 +8,13 @@
 const SOURCE_LABELS = { remux: 'Remux', bluray: 'Bluray', web: 'WEB', tv: 'TV', dvd: 'DVD', other: 'Other' };
 const SOURCE_RANK = ['Remux', 'Bluray', 'WEB', 'TV', 'DVD', 'Other', ''];
 const BAND_LABELS = ['Under the minimum score', 'Between minimum and cutoff', 'At the cutoff score'];
+// Dolby Vision is kept with the layer under it, as the Arr reports it;
+// the Arr does not tell the DV profile (7, 8.1) or FEL and MEL.
+const isDv = h => h === 'dv' || (h || '').startsWith('dv-');
+const hdrGroup = h => (isDv(h) ? 'dv' : h);
 const HDR_LABELS = { dv: 'Dolby Vision', hdr10p: 'HDR10+', hdr10: 'HDR10', hdr: 'Other HDR', sdr: 'SDR' };
 const HDR_ORDER = ['dv', 'hdr10p', 'hdr10', 'hdr', 'sdr'];
+const DV_LABELS = { 'dv-hdr10': 'DV + HDR10', 'dv-hdr10p': 'DV + HDR10+', dv: 'DV only (profile 5)', 'dv-hlg': 'DV + HLG', 'dv-sdr': 'DV + SDR' };
 // Audio the way the Arr names it. Lossless: the codecs that keep every bit
 // of the disc's sound.
 const AUDIO_LABELS = { 'DTS-X': 'DTS:X' };
@@ -48,7 +53,7 @@ function toItem(r, instId, idx) {
 // total size are kept.
 function fileScore(it) {
   if (!it.onDisk) return [-1];
-  return [it.res, -SOURCE_RANK.indexOf(it.source), it.band, -HDR_ORDER.indexOf(it.hdr || 'sdr'),
+  return [it.res, -SOURCE_RANK.indexOf(it.source), it.band, -HDR_ORDER.indexOf(hdrGroup(it.hdr) || 'sdr'),
     LOSSLESS.includes(it.audio) ? 1 : 0, it.atmos ? 1 : 0];
 }
 function beats(a, b) {
@@ -83,7 +88,7 @@ const defaultShown = {};
 const PROPS = {
   uhd:      { label: '4K',                         color: '--app-color',            test: it => it.res === 2160 },
   hd:       { label: '1080p',                      color: '--accent-sky',           test: it => it.res === 1080 },
-  dv:       { label: 'Dolby Vision',               color: '--accent-purple',        test: it => it.hdr === 'dv' },
+  dv:       { label: 'Dolby Vision',               color: '--accent-purple',        test: it => isDv(it.hdr) },
   hdr:      { label: 'HDR (any)',                  color: '--accent-orange-bright', test: it => !!it.hdr && it.hdr !== 'sdr' },
   atmos:    { label: 'Atmos',                      color: '--accent-sky',           test: it => it.atmos },
   lossless: { label: 'Lossless audio',             color: '--accent-teal',          test: it => LOSSLESS.includes(it.audio) },
@@ -155,8 +160,8 @@ const PRESETS = [
     r: ['1080p', 'Share of the files that are 1080p, split by source.'] },
   { id: 'p-4k', def: true, kind: 'pct', name: '4K', props: ['uhd'], base: 'disk', color: 'app', detail: 'source',
     r: ['4K', 'Share of the files that are 4K, split by source.'] },
-  { id: 'p-dv', def: true, kind: 'pct', name: 'Dolby Vision', props: ['dv'], base: 'uhd', color: 'purple', detail: 'source',
-    r: ['Dolby Vision', 'Share of the 4K files with Dolby Vision, split by source.'] },
+  { id: 'p-dv', def: true, kind: 'pct', name: 'Dolby Vision', props: ['dv'], base: 'uhd', color: 'purple', detail: 'dv',
+    r: ['Dolby Vision', 'Share of the 4K files with Dolby Vision, split by the layer under it (HDR10, HDR10+, none).'] },
   { id: 'p-lossless', def: true, kind: 'pct', name: 'Lossless audio', props: ['lossless'], base: 'disk', color: 'teal', detail: 'audio',
     r: ['Lossless audio', 'TrueHD, DTS-HD MA, DTS:X, FLAC, PCM and ALAC, split by codec.'] },
   { id: 'p-atmos', def: true, kind: 'pct', name: 'Atmos', props: ['atmos'], base: 'disk', color: 'sky', detail: 'audio',
@@ -175,15 +180,8 @@ const PRESETS = [
     r: ['Per profile', 'Titles per quality profile, on disk and missing. Profiles clonarr syncs are marked.'] },
   { id: 'res-src', def: true, kind: 'bars', bars: ['resolution', 'source', 'hdr', 'audio', 'score'], name: '',
     r: ['Breakdown of the files', 'How the files on disk split up by resolution, source, HDR, audio and score against the profile.'] },
-  { id: 'n-waiting', radarrOnly: true, kind: 'num', set: 'waiting', show: 'count', color: 'sky',
-    r: ['Not available yet', 'Missing movies that are not out yet, by the minimum availability Radarr is set to.'] },
-  { id: 'n-unmon', kind: 'num', set: 'unmon', show: 'count', color: 'purple',
-    r: ['Not monitored', 'Movies Radarr does not look for.'],
-    s: ['Series not monitored', 'Series Sonarr does not look for.'] },
   { id: 'cutoff', kind: 'profiles', metric: 'cutoff',
     r: ['Cutoff per profile', 'Per quality profile: files at the cutoff, and files the Arr would still upgrade.'] },
-  { id: 'p-atcut', kind: 'pct', name: 'At the cutoff score', props: ['atcut'], base: 'disk', color: 'teal',
-    r: ['At the cutoff score', 'Files whose score has reached the profile\'s upgrade cutoff.'] },
   { id: 'recent', kind: 'recent', color: 'green',
     r: ['Recent upgrades', 'What Upgrade Search grabbed the last 7 days, with the old and new score.'] },
 ];
@@ -583,14 +581,28 @@ export default {
     ovDetailParts(card) {
       if (!card.detail) return [];
       this.ovLib();
-      const mkey = libMemo.key + '|detail|' + JSON.stringify([card.detail, card.props, card.tags, card.notProps, card.notTags, card.match, card.base]);
+      const mkey = libMemo.key + '|detail|' + JSON.stringify([card.detail, card.detailTags, card.props, card.tags, card.notProps, card.notTags, card.match, card.base]);
       if (statMemo.has(mkey)) return statMemo.get(mkey);
       const base = BASES[card.base] || BASES.all;
       const by = {};
+      // Tags: one chip per chosen tag, in the order picked; a title with
+      // two of them counts in both.
+      if (card.detail === 'tags') {
+        const want = card.detailTags || [];
+        const n = want.map(() => 0);
+        for (const it of this.ovLib()) {
+          if (!it.onDisk || !base.test(it) || !this.ovMatch(it, card)) continue;
+          want.forEach((t, i) => { if (it.tags.includes(t)) n[i] += this.ovWeight(it, card); });
+        }
+        const out = want.map((t, i) => ({ label: t, n: n[i] }));
+        statMemo.set(mkey, out);
+        return out;
+      }
       for (const it of this.ovLib()) {
         if (!it.onDisk || !base.test(it) || !this.ovMatch(it, card)) continue;
         const k = card.detail === 'res' ? this.ovResLabel(it)
-          : card.detail === 'hdr' ? (HDR_LABELS[it.hdr] || 'Unknown')
+          : card.detail === 'hdr' ? (HDR_LABELS[hdrGroup(it.hdr)] || 'Unknown')
+          : card.detail === 'dv' ? (isDv(it.hdr) ? DV_LABELS[it.hdr] : 'No Dolby Vision')
             : card.detail === 'audio' ? (AUDIO_LABELS[it.audio] || it.audio || 'Unknown') : it.source;
         by[k] = (by[k] || 0) + this.ovWeight(it, card);
       }
@@ -684,7 +696,7 @@ export default {
           { 2160: '--app-color', 1080: '--accent-sky', 720: '--accent-teal', 480: '--accent-pink' }) },
         source: { key: 'source', title: 'Source', parts: split(it => it.source, ['Remux', 'Bluray', 'WEB', 'TV', 'DVD', 'Other'], {},
           { Remux: '--accent-green', Bluray: '--accent-sky', WEB: '--accent-orange-bright', TV: '--accent-pink', DVD: '--accent-purple' }) },
-        hdr: { key: 'hdr', title: 'Video', parts: split(it => it.hdr || 'unknown', [...HDR_ORDER, 'unknown'], { ...HDR_LABELS, unknown: 'Unknown' },
+        hdr: { key: 'hdr', title: 'Video', parts: split(it => hdrGroup(it.hdr) || 'unknown', [...HDR_ORDER, 'unknown'], { ...HDR_LABELS, unknown: 'Unknown' },
           { dv: '--accent-purple', hdr10p: '--accent-teal', hdr10: '--accent-sky', hdr: '--accent-pink', sdr: '--accent-orange-bright' }) },
         audio: { key: 'audio', title: 'Audio', parts: audioParts() },
         score: { key: 'score', title: 'Score', parts: split(it => it.band, [2, 1, 0], BAND_LABELS,
@@ -994,6 +1006,7 @@ export default {
       const src = i == null ? normCard({ id: 'c' + Date.now(), kind: 'pct', base: 'disk', color: 'purple' }) : normCard(this.ovCards()[i]);
       const card = JSON.parse(JSON.stringify(src));
       card.detail = card.detail || '';
+      if (!Array.isArray(card.detailTags)) card.detailTags = [];
       this.ovEditor = { index: i, card, advanced: card.notProps.length + card.notTags.length > 0, tagsOpen: card.tags.length > 0, tagQuery: '' };
       this.ovEditorOpen = true;
     },
@@ -1060,7 +1073,8 @@ export default {
     },
     ovDetailList() {
       return [{ key: '', label: 'Nothing' }, { key: 'source', label: 'Source' }, { key: 'res', label: 'Resolution' },
-        { key: 'hdr', label: 'HDR type' }, { key: 'audio', label: 'Audio codec' }];
+        { key: 'hdr', label: 'HDR type' }, { key: 'dv', label: 'Layer under Dolby Vision' },
+        { key: 'audio', label: 'Audio codec' }, { key: 'tags', label: 'Tags you pick' }];
     },
     ovEditorSave() {
       if (!this.ovEditorValid() || !this.ovServerLoaded) return;
@@ -1070,6 +1084,8 @@ export default {
       if (c.kind === 'bars' || c.kind === 'profiles') { c.props = []; c.tags = []; c.notProps = []; c.notTags = []; }
       if (c.kind !== 'num') { delete c.set; delete c.show; }
       if (c.kind !== 'pct' || !c.detail) delete c.detail;
+      if (c.detail !== 'tags' || !(c.detailTags || []).length) delete c.detailTags;
+      if (c.detail === 'tags' && !c.detailTags) delete c.detail;
       if (c.kind !== 'pct') delete c.base;
       if (c.kind !== 'bars') delete c.bars;
       if (c.kind !== 'profiles') delete c.metric;
@@ -1079,7 +1095,7 @@ export default {
       // offer the original again.
       const preset = PRESETS.find(p => p.id === c.id);
       if (preset) {
-        const what = x => { const n = normCard(x); return JSON.stringify([n.kind, n.props, n.tags, n.notProps, n.notTags, n.match, n.base || '', n.bars || [], n.set || '', n.show || '', n.metric || '', n.detail || '']); };
+        const what = x => { const n = normCard(x); return JSON.stringify([n.kind, n.props, n.tags, n.notProps, n.notTags, n.match, n.base || '', n.bars || [], n.set || '', n.show || '', n.metric || '', n.detail || '', n.detailTags || []]); };
         if (what(c) !== what(preset)) c.id = 'c' + Date.now();
       }
       const cards = this.ovCards();

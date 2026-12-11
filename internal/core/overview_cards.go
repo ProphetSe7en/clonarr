@@ -33,8 +33,10 @@ type OverviewCard struct {
 	// Metric of a profiles card: "disk" (on disk and missing) or "cutoff".
 	Metric string `json:"metric,omitempty"`
 	// Detail: chips under a percentage card, split by "source", "res",
-	// "hdr" or "audio".
-	Detail string `json:"detail,omitempty"`
+	// "hdr", "dv" (the layer under Dolby Vision), "audio" or "tags"
+	// (one chip per tag in DetailTags).
+	Detail     string   `json:"detail,omitempty"`
+	DetailTags []string `json:"detailTags,omitempty"`
 }
 
 // OverviewCards is the saved page: cards per app. An app with no entry has
@@ -99,7 +101,7 @@ func ValidateOverviewCards(cards []OverviewCard) error {
 			return fmt.Errorf("%s: number settings are not valid", where)
 		case !overviewOneOf(c.Match, "", "all", "any"), !overviewOneOf(c.Base, "", "all", "disk", "uhd"):
 			return fmt.Errorf("%s: match or base is not valid", where)
-		case !overviewOneOf(c.Metric, "", "disk", "cutoff"), !overviewOneOf(c.Detail, "", "source", "res", "hdr", "audio"):
+		case !overviewOneOf(c.Metric, "", "disk", "cutoff"), !overviewOneOf(c.Detail, "", "source", "res", "hdr", "dv", "audio", "tags"):
 			return fmt.Errorf("%s: metric or detail is not valid", where)
 		case c.Color != "" && !overviewKeyRe.MatchString(c.Color):
 			return fmt.Errorf("%s: colour is not valid", where)
@@ -114,7 +116,7 @@ func ValidateOverviewCards(cards []OverviewCard) error {
 				return err
 			}
 		}
-		for _, list := range [][]string{c.Tags, c.NotTags} {
+		for _, list := range [][]string{c.Tags, c.NotTags, c.DetailTags} {
 			if len(list) > overviewMaxList {
 				return fmt.Errorf("%s: too many tags", where)
 			}

@@ -121,7 +121,7 @@ func TestValidateOverviewCards(t *testing.T) {
 
 func TestOverviewHdrAndAudio(t *testing.T) {
 	hdr := map[string]string{
-		"": "sdr", "DV HDR10": "dv", "DV HDR10Plus": "dv", "DV": "dv", "DV HLG": "dv",
+		"": "sdr", "DV HDR10": "dv-hdr10", "DV HDR10Plus": "dv-hdr10p", "DV": "dv", "DV HLG": "dv-hlg", "DV SDR": "dv-sdr",
 		"HDR10Plus": "hdr10p", "HDR10": "hdr10", "PQ": "hdr", "HLG": "hdr",
 	}
 	for in, want := range hdr {

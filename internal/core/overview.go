@@ -32,8 +32,10 @@ type OverviewRow struct {
 	Size   int64    `json:"size,omitempty"`
 	Res    int      `json:"res,omitempty"`    // 2160 / 1080 / 720 / 480, 0 unknown
 	Source string   `json:"source,omitempty"` // remux / bluray / web / tv / dvd / other
-	// From the Arr's own probe of the file (mediaInfo). Hdr: dv / hdr10p /
-	// hdr10 / hdr (other HDR) / sdr, empty when unknown. Audio: the codec
+	// From the Arr's own probe of the file (mediaInfo). Hdr: dv (Dolby
+	// Vision with no fallback layer), dv-hdr10 / dv-hdr10p / dv-hlg / dv-sdr
+	// (Dolby Vision over that layer), hdr10p / hdr10 / hdr (other HDR) /
+	// sdr, empty when unknown. Audio: the codec
 	// as the Arr names it, without "Atmos" ("TrueHD", "DTS-HD MA", "EAC3").
 	Hdr   string `json:"hdr,omitempty"`
 	Audio string `json:"audio,omitempty"`
@@ -187,13 +189,24 @@ func overviewRes(r int) int {
 }
 
 // OverviewHdr reads the HDR type the Arr gives a file ("DV HDR10",
-// "HDR10Plus", "HDR10", "PQ", "HLG", or empty for SDR).
+// "HDR10Plus", "HDR10", "PQ", "HLG", or empty for SDR). For Dolby Vision
+// it keeps the layer under it; the Arr does not tell the DV profile.
 func OverviewHdr(t string) string {
 	u := strings.ToUpper(strings.TrimSpace(t))
 	switch {
 	case u == "":
 		return "sdr"
 	case strings.HasPrefix(u, "DV") || strings.Contains(u, "DOVI"):
+		switch {
+		case strings.Contains(u, "HDR10PLUS") || strings.Contains(u, "HDR10+"):
+			return "dv-hdr10p"
+		case strings.Contains(u, "HDR10"):
+			return "dv-hdr10"
+		case strings.Contains(u, "HLG"):
+			return "dv-hlg"
+		case strings.Contains(u, "SDR"):
+			return "dv-sdr"
+		}
 		return "dv"
 	case strings.Contains(u, "HDR10PLUS") || strings.Contains(u, "HDR10+"):
 		return "hdr10p"
