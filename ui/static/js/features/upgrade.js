@@ -251,7 +251,14 @@ export default {
       this._upgradeActiveBusy = true;
       try {
         const resp = await fetch('/api/upgrade/running');
-        if (resp.ok) this.upgradeActive = (await resp.json()) || [];
+        if (resp.ok) {
+          const now = (await resp.json()) || [];
+          // A run on the shown instance ended (maybe started in another
+          // tab): the list on the page is from before it.
+          const was = this.upgradeActive.some(r => r.instanceId === this.upgradeFor);
+          if (was && !now.some(r => r.instanceId === this.upgradeFor)) this._upgradePlanAt = 0;
+          this.upgradeActive = now;
+        }
       } catch (e) { /* next poll */ } finally { this._upgradeActiveBusy = false; }
     },
 
@@ -373,6 +380,7 @@ export default {
       const req = (this._upgradePlanReq || 0) + 1;
       this._upgradePlanReq = req;
       const current = () => this._upgradePlanReq === req && this.upgradeFor === id;
+      const key = id + '|' + this._upgradeSaved;
       this.upgradePlanLoading = true;
       this.upgradePlanError = '';
       try {
@@ -382,7 +390,7 @@ export default {
         if (current()) {
           this.upgradePlan = data;
           this._upgradePlanAt = Date.now();
-          this._upgradePlanKey = id + '|' + this._upgradeSaved;
+          this._upgradePlanKey = key;
         }
       } catch (e) {
         if (current()) {
