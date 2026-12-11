@@ -826,8 +826,13 @@ type UpgradeResult struct {
 func (r *upgradeRunner) result(id int, name string, before UpgradeSnapshot, grabs []UpgradeGrab, note string) {
 	var had UpgradeGrab
 	describeOld(&had, before.Files)
+	at := r.sentAt
+	r.sentAt = time.Time{}
+	if at.IsZero() {
+		at = r.now().UTC()
+	}
 	res := UpgradeResult{ItemID: id, Title: name, Quality: had.OldQuality, Score: had.OldScore,
-		Release: had.OldRelease, Files: len(before.Files), Grabs: len(grabs), At: r.now().UTC()}
+		Release: had.OldRelease, Files: len(before.Files), Grabs: len(grabs), At: at}
 	switch {
 	case note != "":
 		res.Outcome, res.Note = UpgradeResultNotDone, note
@@ -845,8 +850,6 @@ func (r *upgradeRunner) result(id int, name string, before UpgradeSnapshot, grab
 		res.Note = "nothing found"
 	}
 	r.ur.update(func() { r.run.Results = append(r.run.Results, res) })
-	at := r.sentAt
-	r.sentAt = time.Time{}
 	r.log(LibraryEvent{Time: at, Kind: LibraryEventSearch, Item: id, Title: name, From: res.Release,
 		OldQuality: res.Quality, OldScore: res.Score, OldCFs: had.OldScored, Note: res.Note})
 }
