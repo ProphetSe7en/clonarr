@@ -267,7 +267,7 @@
                             <template x-for="(g, gi) in row.grabs" :key="'g' + gi">
                               <div class="up-grab">
                                 <div class="up-grab-title" x-show="row.grabs.length > 1 || g.episodes" x-text="upgradeGrabLine(g)"></div>
-                                <div class="up-grab-row"><span class="up-old">Old</span><span x-text="(g.oldQuality || '?') + ' · score ' + upgradeScore(g.oldScore) + (g.oldRelease ? ' · ' + g.oldRelease : '')"></span></div>
+                                <div class="up-grab-row"><span class="up-old">Old</span><span x-text="upgradeOldText(g)"></span></div>
                                 <div class="up-grab-row" x-show="upgradeGrabCfs(g, 'old')"><span class="up-old"></span><span class="rn-muted" x-text="upgradeGrabCfs(g, 'old')"></span></div>
                                 <div class="up-grab-row"><span class="up-new">New</span><span x-text="(g.newQuality || '?') + ' · score ' + upgradeScore(g.newScore) + ' · ' + g.release"></span></div>
                                 <div class="up-grab-row" x-show="upgradeGrabCfs(g, 'new')"><span class="up-new"></span><span class="rn-muted" x-text="upgradeGrabCfs(g, 'new')"></span></div>

@@ -96,7 +96,10 @@ type LibraryEvent struct {
 	RunID      string    `json:"run,omitempty"` // the clonarr run that did it
 	// Upgrade Search: the custom formats that gave the old and new score,
 	// and the download that ties a grab to its import.
-	OldCFs   []UpgradeCF `json:"ocf,omitempty"`
+	OldCFs []UpgradeCF `json:"ocf,omitempty"`
+	// OldFiles: how many files the old side was (Sonarr); the old quality,
+	// score and release are the lowest-scoring one's. 0 or 1: one file.
+	OldFiles int         `json:"of,omitempty"`
 	NewCFs   []UpgradeCF `json:"ncf,omitempty"`
 	Download string      `json:"dl,omitempty"`
 	Note     string      `json:"note,omitempty"`

@@ -568,7 +568,8 @@ export default {
     upgradeStepText(e, r) {
       const rel = (q, name) => [q, name].filter(Boolean).join(' · ');
       if (e.k === 'search') {
-        const had = e.from || e.oq ? 'Had ' + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : 'Had no file';
+        const many = e.of > 1 ? e.of + ' files, lowest: ' : '';
+        const had = e.from || e.oq ? 'Had ' + many + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : 'Had no file';
         const n = e.note || '';
         return had + (n && !n.startsWith('grabbed') ? '. ' + this.upgradeNote(n) : '');
       }
@@ -601,6 +602,14 @@ export default {
       n = n || '';
       if (n === 'nothing better found') n = 'no upgrade found';
       return n.charAt(0).toUpperCase() + n.slice(1);
+    },
+
+    // What a grab replaces: one file, or for several (a season pack) how
+    // many, with the lowest-scoring one's quality, score and release.
+    upgradeOldText(g) {
+      const n = (g.oldFiles || []).length;
+      const lead = n > 1 ? n + ' files, lowest: ' : '';
+      return lead + (g.oldQuality || '?') + ' · score ' + this.upgradeScore(g.oldScore) + (g.oldRelease ? ' · ' + g.oldRelease : '');
     },
 
     upgradeAiringNote(b) {

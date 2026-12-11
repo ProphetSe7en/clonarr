@@ -851,7 +851,7 @@ func (r *upgradeRunner) result(id int, name string, before UpgradeSnapshot, grab
 	}
 	r.ur.update(func() { r.run.Results = append(r.run.Results, res) })
 	r.log(LibraryEvent{Time: at, Kind: LibraryEventSearch, Item: id, Title: name, From: res.Release,
-		OldQuality: res.Quality, OldScore: res.Score, OldCFs: had.OldScored, Note: res.Note})
+		OldQuality: res.Quality, OldScore: res.Score, OldCFs: had.OldScored, OldFiles: res.Files, Note: res.Note})
 }
 
 // errUpgradeStopping: the run was stopped before the next search was sent.
@@ -1227,7 +1227,7 @@ func (r *upgradeRunner) took(grabs []UpgradeGrab) {
 		ns := g.NewScore
 		events = append(events, LibraryEvent{Time: g.Grabbed.UTC(), Kind: LibraryEventGrab, Item: g.ItemID, Title: g.Title,
 			From: g.OldRelease, To: g.Release, OldQuality: g.OldQuality, NewQuality: g.NewQuality,
-			OldScore: g.OldScore, NewScore: &ns, OldCFs: g.OldScored, NewCFs: g.NewScored, Download: g.Download,
+			OldScore: g.OldScore, NewScore: &ns, OldCFs: g.OldScored, NewCFs: g.NewScored, Download: g.Download, OldFiles: len(g.OldFiles),
 			Note: g.Episodes, Key: "grab:" + upgradeKeyPart(g.Download, r.run.ID) + ":" + g.Release})
 	}
 	r.ur.update(func() { r.run.Grabs = append(r.run.Grabs, grabs...) })
