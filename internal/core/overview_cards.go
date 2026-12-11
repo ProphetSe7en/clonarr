@@ -32,6 +32,8 @@ type OverviewCard struct {
 	Show string `json:"show,omitempty"`
 	// Metric of a profiles card: "disk" (on disk and missing) or "cutoff".
 	Metric string `json:"metric,omitempty"`
+	// Detail: chips under a percentage card, split by "source" or "res".
+	Detail string `json:"detail,omitempty"`
 }
 
 // OverviewCards is the saved page: cards per app. An app with no entry has
@@ -96,8 +98,8 @@ func ValidateOverviewCards(cards []OverviewCard) error {
 			return fmt.Errorf("%s: number settings are not valid", where)
 		case !overviewOneOf(c.Match, "", "all", "any"), !overviewOneOf(c.Base, "", "all", "disk", "uhd"):
 			return fmt.Errorf("%s: match or base is not valid", where)
-		case !overviewOneOf(c.Metric, "", "disk", "cutoff"):
-			return fmt.Errorf("%s: metric is not valid", where)
+		case !overviewOneOf(c.Metric, "", "disk", "cutoff"), !overviewOneOf(c.Detail, "", "source", "res"):
+			return fmt.Errorf("%s: metric or detail is not valid", where)
 		case c.Color != "" && !overviewKeyRe.MatchString(c.Color):
 			return fmt.Errorf("%s: colour is not valid", where)
 		}

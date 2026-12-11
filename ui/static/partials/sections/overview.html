@@ -15,8 +15,12 @@
           </div>
         </div>
 
-        <div class="ov-meta" x-show="ovInstances().length > 1">
+        <div class="ov-meta" x-show="ovInstances().length">
+          <img class="ov-meta-icon" :src="ovIsSonarr() ? 'icons/sonarr.png' : 'icons/radarrNew.png'" alt="">
           <span x-text="ovAppName() + ':'"></span>
+          <template x-if="ovInstances().length === 1">
+            <strong class="ov-meta-one" x-text="ovInstances()[0].name"></strong>
+          </template>
           <template x-if="ovInstanceButtons()">
             <div class="ov-seg ov-inst" role="group" aria-label="Instance">
               <template x-for="inst in ovInstances()" :key="inst.id">
@@ -49,7 +53,7 @@
         </div>
 
         <div x-show="ovHasData()">
-          <!-- Row along the top: numbers, Upgrade Search, sync, rename -->
+          <!-- Row along the top: the number cards -->
           <div class="ov-hero" x-show="ovHeroCards().length">
             <template x-for="card in ovHeroCards()" :key="card.id">
               <div class="ov-hero-item" :class="[ovEditing ? 'is-editing' : (ovClickable(card) ? 'is-clickable' : ''), ovDragIndex === ovIdx(card) && 'is-dragging', ovDropIndex === ovIdx(card) && ovDragIndex !== ovIdx(card) && 'is-drop']"
@@ -68,32 +72,11 @@
                     <div class="ov-hero-label" x-text="ovNumLabel(card)"></div>
                   </div>
                 </template>
-                <template x-if="card.kind === 'upgrade'">
-                  <div>
-                    <div class="ov-hero-n" :class="ovUpRunning() && 'is-live'"><span class="ov-live" x-show="ovUpRunning()" aria-hidden="true"></span><span x-text="ovUpMain()"></span></div>
-                    <div class="ov-hero-label" x-text="ovUpLabel()"></div>
-                    <div class="ov-hero-sub" x-text="ovUpSub()"></div>
-                  </div>
-                </template>
-                <template x-if="card.kind === 'sync'">
-                  <div>
-                    <div class="ov-hero-n" x-text="ovSyncRules().length"></div>
-                    <div class="ov-hero-label" x-text="ovSyncRules().length === 1 ? 'profile synced by clonarr' : 'profiles synced by clonarr'"></div>
-                    <div class="ov-hero-sub" :class="ovSyncFailed().length && 'is-bad'" x-text="ovSyncSub()"></div>
-                  </div>
-                </template>
-                <template x-if="card.kind === 'naming'">
-                  <div>
-                    <div class="ov-hero-n" x-text="ovRenameMain()"></div>
-                    <div class="ov-hero-label" x-text="ovRenameLabel()"></div>
-                    <div class="ov-hero-sub" :class="ovRenameWarn() && 'is-warn'" x-text="ovRenameSub()"></div>
-                  </div>
-                </template>
               </div>
             </template>
           </div>
 
-          <!-- The grid: percentages, bars, per profile, recent upgrades -->
+          <!-- The grid: rings, bars, per profile, recent upgrades -->
           <div class="ov-grid" x-init="ovWatchGrid($el)" :style="ovGridStyle()">
             <template x-for="card in ovGridCards()" :key="card.id">
               <div class="ov-card" :class="[ovEditing ? 'is-editing' : (ovClickable(card) ? 'is-clickable' : ''), ovIsWide(card) && 'ov-card-wide', ovDragIndex === ovIdx(card) && 'is-dragging', ovDropIndex === ovIdx(card) && ovDragIndex !== ovIdx(card) && 'is-drop']"
@@ -109,16 +92,86 @@
                 </div>
 
                 <template x-if="card.kind === 'pct'">
+                  <div>
                   <div class="ov-card-top">
                     <svg class="ov-ring" viewBox="0 0 72 72" aria-hidden="true">
                       <circle cx="36" cy="36" r="30" class="ov-ring-bg"/>
-                      <circle cx="36" cy="36" r="30" class="ov-ring-fg" x-show="!ovRing(card).empty" :stroke-dasharray="ovRing(card).dash"/>
+                      <circle cx="36" cy="36" r="30" class="ov-ring-fg" x-show="!ovRingOf(ovStats(card).pct).empty" :stroke-dasharray="ovRingOf(ovStats(card).pct).dash"/>
                     </svg>
-                    <div class="ov-ring-pct"><span x-text="ovPctShown(card)"></span><small x-show="ovStats(card).den">%</small></div>
+                    <div class="ov-ring-pct"><span x-text="ovPctShown(card)"></span><small x-show="ovPctShown(card) !== '–'">%</small></div>
                     <div class="ov-card-head">
                       <div class="ov-card-name" x-text="card.name"></div>
                       <div class="ov-card-of" x-text="ovOfText(card)"></div>
                       <div class="ov-card-what" x-text="ovWhatText(card)"></div>
+                    </div>
+                  </div>
+                  <template x-if="ovDetailParts(card).length">
+                    <div class="ov-card-detail"><div class="ov-chips">
+                      <template x-for="(p, pi) in ovDetailParts(card)" :key="pi">
+                        <span class="ov-chip" :class="[p.bad && 'is-bad', p.warn && 'is-warn']"><span x-text="p.label"></span> <strong x-show="p.n !== '' && p.n !== undefined" x-text="typeof p.n === 'number' ? ovFmt(p.n) : p.n"></strong></span>
+                      </template>
+                    </div></div>
+                  </template>
+                  </div>
+                </template>
+
+                <template x-if="card.kind === 'upgrade'">
+                  <div>
+                  <div class="ov-card-top">
+                    <svg class="ov-ring" viewBox="0 0 72 72" aria-hidden="true">
+                      <circle cx="36" cy="36" r="30" class="ov-ring-bg"/>
+                      <circle cx="36" cy="36" r="30" class="ov-ring-fg" x-show="!ovRingOf(ovUpValue() ? ovUpValue().pct : 0).empty" :stroke-dasharray="ovRingOf(ovUpValue() ? ovUpValue().pct : 0).dash"/>
+                    </svg>
+                    <div class="ov-ring-pct"><span x-text="ovUpPct()"></span><small x-show="ovUpPct() !== '–'">%</small></div>
+                    <div class="ov-card-head">
+                      <div class="ov-card-name"><span class="ov-live" x-show="ovUpRunning()" aria-hidden="true"></span>Upgrade Search</div>
+                      <div class="ov-card-of" x-text="ovUpOf()"></div>
+                      <div class="ov-card-what" x-text="ovUpWhat()"></div>
+                    </div>
+                  </div>
+                  <template x-if="ovUpChips().length">
+                    <div class="ov-card-detail"><div class="ov-chips">
+                      <template x-for="(p, pi) in ovUpChips()" :key="pi">
+                        <span class="ov-chip" :class="[p.bad && 'is-bad', p.warn && 'is-warn']"><span x-text="p.label"></span> <strong x-show="p.n !== '' && p.n !== undefined" x-text="typeof p.n === 'number' ? ovFmt(p.n) : p.n"></strong></span>
+                      </template>
+                    </div></div>
+                  </template>
+                  </div>
+                </template>
+
+                <template x-if="card.kind === 'sync'">
+                  <div>
+                  <div class="ov-card-top">
+                    <svg class="ov-ring" viewBox="0 0 72 72" aria-hidden="true">
+                      <circle cx="36" cy="36" r="30" class="ov-ring-bg"/>
+                      <circle cx="36" cy="36" r="30" class="ov-ring-fg" x-show="!ovRingOf(ovSyncRingPct()).empty" :stroke-dasharray="ovRingOf(ovSyncRingPct()).dash"/>
+                    </svg>
+                    <div class="ov-ring-pct"><span x-text="ovSyncPct()"></span><small x-show="ovSyncPct() !== '–'">%</small></div>
+                    <div class="ov-card-head">
+                      <div class="ov-card-name">Profile sync</div>
+                      <div class="ov-card-of" x-text="ovSyncOf()"></div>
+                      <div class="ov-card-what" :class="ovSyncFailed().length && 'is-bad'" x-text="ovSyncWhat()"></div>
+                    </div>
+                  </div>
+                  <template x-if="ovSyncChips().length">
+                    <div class="ov-card-detail"><div class="ov-chips">
+                      <template x-for="(p, pi) in ovSyncChips()" :key="pi">
+                        <span class="ov-chip" :class="[p.bad && 'is-bad', p.warn && 'is-warn']"><span x-text="p.label"></span> <strong x-show="p.n !== '' && p.n !== undefined" x-text="typeof p.n === 'number' ? ovFmt(p.n) : p.n"></strong></span>
+                      </template>
+                    </div></div>
+                  </template>
+                  </div>
+                </template>
+
+                <template x-if="card.kind === 'naming'">
+                  <div class="ov-card-top">
+                    <div class="ov-badge" :class="ovRenameOn() && 'is-on'" aria-hidden="true">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                    </div>
+                    <div class="ov-card-head">
+                      <div class="ov-card-name">Rename</div>
+                      <div class="ov-card-of" x-text="ovRenameOf()"></div>
+                      <div class="ov-card-what" :class="ovRenameWarn() && 'is-warn'" x-text="ovRenameWhat()"></div>
                     </div>
                   </div>
                 </template>

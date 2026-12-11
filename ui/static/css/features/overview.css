@@ -43,7 +43,7 @@
 .ov-card.is-drop { border-color: var(--app-color); border-style: solid; box-shadow: 0 0 0 2px var(--app-color) inset; }
 .ov-card-wide { grid-column: 1 / -1; }
 .ov-card-grip { position: absolute; top: 8px; left: 10px; font-size: 14px; color: var(--text-muted-secondary); line-height: 1; user-select: none; }
-.ov-card-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.ov-card-title { font-size: 12px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; color: var(--text-muted-secondary); }
 .ov-card-top { display: flex; align-items: center; gap: 16px; position: relative; }
 .ov-ring { width: 72px; height: 72px; flex-shrink: 0; transform: rotate(-90deg); }
 .ov-ring-bg { fill: none; stroke: var(--bg-muted); stroke-width: 7; }
@@ -54,6 +54,20 @@
 .ov-card-name { font-size: 15px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-card-of { font-size: 13px; color: var(--text-body); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .ov-card-what { font-size: 12px; color: var(--text-muted-secondary); margin-top: 3px; }
+.ov-card-what.is-bad { color: var(--accent-red); }
+.ov-card-what.is-warn { color: var(--accent-orange-bright); }
+.ov-card-name { display: flex; align-items: center; gap: 8px; }
+.ov-card-detail { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--bg-muted); }
+.ov-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ov-chip { font-size: 12px; color: var(--text-secondary); background: var(--bg-elevated); border: 1px solid var(--border-muted); border-radius: 999px; padding: 2px 9px; }
+.ov-chip strong { color: var(--text-primary); font-weight: 600; }
+.ov-chip.is-bad { color: var(--accent-red); border-color: var(--accent-red-strong); }
+.ov-chip.is-warn { color: var(--accent-orange-bright); }
+/* A card without a percentage (Rename) keeps the ring's place with an icon */
+.ov-badge { width: 72px; height: 72px; flex-shrink: 0; border-radius: 50%; border: 7px solid var(--bg-muted); display: flex; align-items: center; justify-content: center; color: var(--text-muted-secondary); box-sizing: border-box; }
+.ov-badge.is-on { border-color: color-mix(in srgb, var(--ov-c) 70%, transparent); color: var(--ov-c); }
+.ov-meta-icon { width: 18px; height: 18px; object-fit: contain; }
+.ov-meta-one { color: var(--text-body); font-weight: 500; }
 
 .ov-card-tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; z-index: 1; }
 .ov-tool { font-size: 12px; line-height: 1; padding: 4px 7px; border-radius: 6px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-secondary); cursor: pointer; }
@@ -67,6 +81,7 @@
 
 /* Breakdown bars */
 .ov-bars .ov-card-title { margin-bottom: 14px; }
+.ov-recent .ov-card-title { margin-bottom: 2px; }
 .ov-bar-row { display: grid; grid-template-columns: 90px 1fr; gap: 6px 14px; align-items: center; margin-bottom: 14px; }
 .ov-bar-row:last-child { margin-bottom: 2px; }
 .ov-bar-title { font-size: 13px; color: var(--text-secondary); }
@@ -90,7 +105,7 @@
 .ov-more:hover { text-decoration: underline; }
 
 /* Recent upgrades */
-.ov-recent-sum { font-size: 12.5px; color: var(--text-muted-secondary); margin: 4px 0 8px; }
+.ov-recent-sum { font-size: 13px; color: var(--text-muted-secondary); margin: 4px 0 8px; }
 .ov-recent-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; padding: 3px 0; border-top: 1px solid var(--bg-muted); }
 .ov-recent-title { color: var(--text-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-recent-score { color: var(--accent-green); font-variant-numeric: tabular-nums; white-space: nowrap; }

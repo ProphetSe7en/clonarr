@@ -106,7 +106,7 @@ const NUM_SETS = {
 };
 
 // Cards that sit in the row along the top.
-const HERO_KINDS = ['num', 'upgrade', 'sync', 'naming'];
+const HERO_KINDS = ['num'];
 // Cards that take a whole row in the grid.
 const WIDE_KINDS = ['bars', 'profiles'];
 // Cards with settings to change.
@@ -125,36 +125,38 @@ const PRESETS = [
   { id: 'n-file', def: true, kind: 'num', set: 'file', show: 'count', color: 'app',
     r: ['On disk', 'Movies that have a file.'],
     s: ['Episodes on disk', 'Episodes that have a file.'] },
+  { id: 'n-size', def: true, kind: 'num', set: 'all', show: 'size', color: 'app',
+    r: ['Size on disk', 'How much space the files take.'] },
   { id: 'n-missing', def: true, kind: 'num', set: 'missing', show: 'count', color: 'orange',
     r: ['Missing', 'Monitored movies with no file, out or not. The same count as Wanted, Missing in Radarr.'],
     s: ['Missing episodes', 'Monitored episodes that have aired but have no file. The same count as Wanted, Missing in Sonarr.'] },
   { id: 'upgrade', def: true, kind: 'upgrade', color: 'green',
-    r: ['Upgrade Search', 'How far this turn has come, and the next run. Live while a search is going.'] },
+    r: ['Upgrade Search', 'How far this turn has come, the next run, and what the last run grabbed. Live while a search is going.'] },
   { id: 'sync', def: true, kind: 'sync', color: 'sky',
-    r: ['Profile sync', 'The quality profiles clonarr keeps in sync, and any that failed.'] },
+    r: ['Profile sync', 'How many of the profiles clonarr keeps in sync are up to date, and any that failed.'] },
+  { id: 'p-4k', def: true, kind: 'pct', name: '4K', props: ['uhd'], base: 'disk', color: 'app', detail: 'source',
+    r: ['4K', 'Share of the files that are 4K, split by source.'] },
+  { id: 'p-remux', def: true, kind: 'pct', name: 'Remux', props: ['remux'], base: 'disk', color: 'green', detail: 'res',
+    r: ['Remux', 'Untouched copies of the disc, split by resolution.'] },
+  { id: 'p-web', def: true, kind: 'pct', name: 'WEB', props: ['web'], base: 'disk', color: 'orange', detail: 'res',
+    r: ['WEB', 'Files from streaming services, split by resolution.'] },
+  { id: 'naming', def: true, kind: 'naming', color: 'teal',
+    r: ['Rename', 'Automatic rename and its next run, and whether the naming changed since the files were last checked.'] },
   { id: 'profiles', def: true, kind: 'profiles', metric: 'disk',
     r: ['Per profile', 'Titles per quality profile, on disk and missing. Profiles clonarr syncs are marked.'] },
-  { id: 'n-size', kind: 'num', set: 'all', show: 'size', color: 'app',
-    r: ['Size on disk', 'How much space the files take.'] },
+  { id: 'res-src', def: true, kind: 'bars', bars: ['resolution', 'source', 'score'], name: '',
+    r: ['Resolution, source and score', 'How the files on disk split up by resolution, source and score against the profile.'] },
   { id: 'n-waiting', radarrOnly: true, kind: 'num', set: 'waiting', show: 'count', color: 'sky',
     r: ['Not available yet', 'Missing movies that are not out yet, by the minimum availability Radarr is set to.'] },
   { id: 'n-unmon', kind: 'num', set: 'unmon', show: 'count', color: 'purple',
     r: ['Not monitored', 'Movies Radarr does not look for.'],
     s: ['Series not monitored', 'Series Sonarr does not look for.'] },
-  { id: 'naming', kind: 'naming', color: 'teal',
-    r: ['Rename', 'Automatic rename and its next run, and whether the naming changed since the files were last checked.'] },
   { id: 'cutoff', kind: 'profiles', metric: 'cutoff',
     r: ['Cutoff per profile', 'Per quality profile: files at the cutoff, and files the Arr would still upgrade.'] },
-  { id: 'score', kind: 'bars', bars: ['score'], name: 'Score against the profile',
-    r: ['Score against the profile', 'Files under the profile\'s minimum score, between minimum and cutoff, and at the cutoff.'] },
-  { id: 'res-src', kind: 'bars', bars: ['resolution', 'source'], name: '',
-    r: ['Resolution and source', 'How the files on disk split up by resolution and source.'] },
+  { id: 'p-atcut', kind: 'pct', name: 'At the cutoff score', props: ['atcut'], base: 'disk', color: 'teal',
+    r: ['At the cutoff score', 'Files whose score has reached the profile\'s upgrade cutoff.'] },
   { id: 'recent', kind: 'recent', color: 'green',
     r: ['Recent upgrades', 'What Upgrade Search grabbed the last 7 days, with the old and new score.'] },
-  { id: 'p-4k', kind: 'pct', name: '4K', props: ['uhd'], base: 'disk', color: 'app',
-    r: ['4K', 'Share of the files that are 4K.'] },
-  { id: 'p-remux', kind: 'pct', name: 'Remux', props: ['remux'], base: 'disk', color: 'green',
-    r: ['Remux', 'Share of the files that are untouched copies of the disc.'] },
 ];
 const DEFAULT_CARDS = PRESETS.filter(p => p.def);
 
@@ -552,6 +554,24 @@ export default {
       return s;
     },
     ovWhatText(card) { return this.ovRuleText(card) + ' · ' + (BASES[card.base] || BASES.all).label; },
+    // Chips under a percentage card: the matching files split by source
+    // or resolution.
+    ovDetailParts(card) {
+      if (!card.detail) return [];
+      const base = BASES[card.base] || BASES.all;
+      const by = {};
+      for (const it of this.ovLib()) {
+        if (!it.onDisk || !base.test(it) || !this.ovMatch(it, card)) continue;
+        const k = card.detail === 'res' ? this.ovResLabel(it) : it.source;
+        by[k] = (by[k] || 0) + this.ovWeight(it, card);
+      }
+      return Object.entries(by).sort((a, b) => b[1] - a[1]).map(([label, n]) => ({ label, n }));
+    },
+    ovRingOf(pct) {
+      const p = Math.max(0, Math.min(100, pct || 0));
+      const c = 2 * Math.PI * 30;
+      return { dash: (p / 100) * c + ' ' + c, empty: p === 0 };
+    },
 
     // --- Number cards ---
     ovNumSets() { return NUM_SETS[this.ovApp()]; },
@@ -599,7 +619,7 @@ export default {
       if (card.show === 'size') {
         const head = set === 'all' || set === 'file' ? '' : words[set] + ', ';
         if (rule) return head + 'with ' + rule;
-        return head ? head + 'on disk' : 'on disk';
+        return head ? head + 'in size' : 'in size';
       }
       if (!rule) return words[set];
       return words[set] + ', ' + rule;
@@ -717,7 +737,7 @@ export default {
       return this.ovProfileSegs(card, r).map(s => s.label + ': ' + this.ovFmt(s.n) + ' ' + unit).join(' · ');
     },
 
-    // --- Upgrade Search card ---
+    // --- Upgrade Search card: a ring of how far this turn has come ---
     ovUpFor() { return this.ovScopeInstances().map(i => ({ inst: i, d: this.ovUp[i.id] || {} })); },
     ovUpRunning() {
       return this.ovUpFor().find(x => x.d.run && x.d.run.running) || null;
@@ -730,35 +750,87 @@ export default {
         pool += d.plan.pool;
         searched += d.plan.startsOver ? d.plan.pool : d.plan.pool - d.plan.untagged;
       }
-      return any ? { searched, pool } : null;
+      return any ? { searched, pool, pct: pool ? searched / pool * 100 : 0 } : null;
     },
-    ovUpMain() {
+    ovUpSetup() { const l = this.ovUpFor(); return l.length > 0 && l.every(x => x.d.planError === 'setup'); },
+    ovUpPct() {
       const v = this.ovUpValue();
-      if (v) return this.ovFmt(v.searched) + ' / ' + this.ovFmt(v.pool);
-      const list = this.ovUpFor();
-      if (list.some(x => x.d.loading)) return '…';
-      if (list.length && list.every(x => x.d.planError === 'setup')) return 'Not set up';
-      return '–';
+      return v && v.pool ? this.ovPctText(v.pct) : '–';
     },
-    ovUpLabel() {
-      const run = this.ovUpRunning();
-      if (run) return 'Searching now';
-      return this.ovUpValue() ? 'searched this turn' : 'Upgrade Search';
+    ovUpOf() {
+      const v = this.ovUpValue();
+      if (v) return this.ovFmt(v.searched) + ' of ' + this.ovFmt(v.pool) + ' ' + (this.ovIsSonarr() ? 'series' : 'movies') + ' searched this turn';
+      if (this.ovUpFor().some(x => x.d.loading)) return 'Reading…';
+      if (this.ovUpSetup()) return 'Not set up yet';
+      const err = this.ovUpFor().find(x => x.d.planError);
+      return err ? 'Could not read: ' + err.d.planError : 'Not set up yet';
     },
-    ovUpSub() {
+    ovUpWhat() {
       const run = this.ovUpRunning();
       if (run) {
         const r = run.d.run;
-        const what = r.current ? r.current : (r.step || 'Starting');
-        return what + (r.total ? ' (' + Math.min(r.done + 1, r.total) + ' of ' + r.total + ')' : '');
+        return 'Searching now: ' + (r.current || r.step || 'starting') + (r.total ? ' (' + Math.min(r.done + 1, r.total) + ' of ' + r.total + ')' : '');
       }
-      const list = this.ovUpFor();
-      const err = list.find(x => x.d.planError && x.d.planError !== 'setup');
-      if (err) return 'Could not read: ' + err.d.planError;
-      if (list.length && list.every(x => x.d.planError === 'setup')) return 'Set it up under Media Management';
-      const next = list.map(x => x.d.state && x.d.state.nextAuto).filter(Boolean).map(t => Date.parse(t)).sort((a, b) => a - b)[0];
-      if (next) return 'Next run ' + this.ovWhen(next);
-      return 'Manual only';
+      if (this.ovUpSetup()) return 'Set it up under Media Management';
+      const next = this.ovUpFor().map(x => x.d.state && x.d.state.nextAuto).filter(Boolean).map(t => Date.parse(t)).sort((a, b) => a - b)[0];
+      return next ? 'Next run ' + this.ovWhen(next) : 'Runs when you start it';
+    },
+    ovUpChips() {
+      let searched = 0, grabbed = 0, waiting = 0, last = 0;
+      for (const { d } of this.ovUpFor()) {
+        const r = d.run;
+        if (r && !r.never && !r.running) {
+          searched += (r.searched || []).length;
+          grabbed += (r.grabs || []).length;
+          last = Math.max(last, Date.parse(r.finished || r.started || '') || 0);
+        }
+        waiting += ((d.state && d.state.pending) || []).length;
+      }
+      const out = [];
+      if (last) out.push({ label: 'Last run ' + this.ovAgo(last), n: '' });
+      if (last) out.push({ label: 'Searched', n: searched });
+      if (last) out.push({ label: 'Grabbed', n: grabbed });
+      if (waiting) out.push({ label: 'Waiting to import', n: waiting });
+      return out;
+    },
+
+    // --- Sync card: a ring of the synced profiles that are up to date ---
+    ovSyncRules() {
+      const ids = this.ovScopeInstances().map(i => i.id);
+      return (this.autoSyncRules || []).filter(r => r.enabled && ids.includes(r.instanceId));
+    },
+    ovSyncFailed() { return this.ovSyncRules().filter(r => r.lastSyncError); },
+    ovSyncPending(r) { return !r.lastSyncError && r.updatedAt && (!r.lastSyncTime || r.updatedAt > r.lastSyncTime); },
+    ovSyncOk() { return this.ovSyncRules().filter(r => !r.lastSyncError && !this.ovSyncPending(r)).length; },
+    ovSyncPct() {
+      const n = this.ovSyncRules().length;
+      return n ? this.ovPctText(this.ovSyncOk() / n * 100) : '–';
+    },
+    ovSyncRingPct() { const n = this.ovSyncRules().length; return n ? this.ovSyncOk() / n * 100 : 0; },
+    ovSyncOf() {
+      const n = this.ovSyncRules().length;
+      if (!n) return 'No profile synced by clonarr yet';
+      return this.ovSyncOk() + ' of ' + n + ' ' + (n === 1 ? 'profile' : 'profiles') + ' in sync';
+    },
+    ovSyncWhat() {
+      const rules = this.ovSyncRules();
+      if (!rules.length) return 'Add one under Profiles';
+      const failed = this.ovSyncFailed().length;
+      if (failed) return failed + ' failed on the last sync';
+      const pending = rules.filter(r => this.ovSyncPending(r)).length;
+      if (pending) return pending + ' with changes not synced yet';
+      const last = rules.map(r => Date.parse(r.lastSyncTime || '')).filter(n => !isNaN(n)).sort((a, b) => b - a)[0];
+      return last ? 'Last sync ' + this.ovAgo(last) : 'In sync';
+    },
+    ovSyncChips() {
+      const name = r => {
+        const p = (((this.ovData[r.instanceId] || {}).profiles) || []).find(x => x.id === r.arrProfileId);
+        return p ? p.name : 'Profile ' + r.arrProfileId;
+      };
+      const rules = [...this.ovSyncRules()].sort((a, b) => (b.lastSyncError ? 1 : 0) - (a.lastSyncError ? 1 : 0));
+      const out = rules.slice(0, 5).map(r => ({ label: name(r), bad: !!r.lastSyncError, warn: this.ovSyncPending(r) }));
+      if (rules.length > 5) out.push({ label: '+ ' + (rules.length - 5) + ' more' });
+      return out;
     },
     ovWhen(ms) {
       const d = new Date(ms), now = new Date(this.ovNow);
@@ -802,21 +874,20 @@ export default {
 
     // --- Rename card ---
     ovRenameFor() { return this.ovScopeInstances().map(i => ({ inst: i, d: this.ovRename[i.id] || {} })); },
-    ovRenameMain() {
+    ovRenameNext() {
       const on = this.ovRenameFor().filter(x => x.d.auto && x.d.auto.every);
-      if (!on.length) return 'Off';
-      const next = on.map(x => Date.parse(x.d.auto.next || '')).filter(n => !isNaN(n)).sort((a, b) => a - b)[0];
-      return next ? this.ovWhen(next) : 'On';
+      return on.map(x => Date.parse(x.d.auto.next || '')).filter(n => !isNaN(n)).sort((a, b) => a - b)[0] || 0;
     },
-    ovRenameLabel() {
-      return this.ovRenameFor().some(x => x.d.auto && x.d.auto.every) ? 'next automatic rename' : 'automatic rename';
-    },
-    ovRenameSub() {
-      const offer = this.ovRenameFor().find(x => x.d.offer && (x.d.offer.formats || []).length);
-      if (offer) return 'The naming changed: check the files';
-      return 'Naming unchanged since the last check';
+    ovRenameOn() { return this.ovRenameFor().some(x => x.d.auto && x.d.auto.every); },
+    ovRenameOf() {
+      if (!this.ovRenameOn()) return 'Automatic rename is off';
+      const next = this.ovRenameNext();
+      return next ? 'Next automatic rename ' + this.ovWhen(next) : 'Automatic rename is on';
     },
     ovRenameWarn() { return this.ovRenameFor().some(x => x.d.offer && (x.d.offer.formats || []).length); },
+    ovRenameWhat() {
+      return this.ovRenameWarn() ? 'The naming changed: check the files' : 'Naming unchanged since the last check';
+    },
     ovGoRename() {
       const id = this.ovInstanceId() || ((this.ovScopeInstances()[0] || {}).id);
       if (id) this.mediaInstanceId[this.activeAppType] = id;
