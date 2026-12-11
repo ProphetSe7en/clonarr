@@ -328,6 +328,7 @@
                     </div>
                   </div>
                 </template>
+                <div class="rn-muted up-history-none" x-show="!upgradeHistoryFiltered().length">None.</div>
               </div>
               <button type="button" class="btn btn-sm up-history-more" x-show="upgradeHistoryFiltered().length > upgradeHistoryFirst"
                       @click="upgradeHistoryAll = !upgradeHistoryAll"

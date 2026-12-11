@@ -56,7 +56,7 @@
 .up-history { display: flex; flex-direction: column; max-height: 480px; overflow-y: auto; margin-top: 8px; border: 1px solid var(--border-subtle); border-radius: 6px; }
 .up-history-item { border-bottom: 1px solid var(--border-subtle); }
 .up-history-item:last-child { border-bottom: none; }
-.up-history-row { display: grid; grid-template-columns: 14px 130px 72px minmax(160px, 1.6fr) 130px 1.4fr; gap: 10px; width: 100%; padding: 6px 10px; border: 0; background: none; color: var(--text-body); font-size: 12px; text-align: left; align-items: baseline; cursor: pointer; }
+.up-history-row { display: grid; grid-template-columns: 14px 130px 72px minmax(160px, 1.6fr) 130px 1.4fr; gap: 10px; width: 100%; padding: 6px 10px; border: 0; background: none; color: var(--text-body); font: inherit; font-size: 12px; text-align: left; align-items: baseline; cursor: pointer; }
 .up-history-row:disabled { cursor: default; color: var(--text-body); opacity: 1; }
 .up-history-row:not(:disabled):hover { background: var(--bg-elevated); }
 .up-history-row .up-fold-chev { align-self: center; }
@@ -88,7 +88,7 @@
 .up-res-grabbed { border-left-color: var(--accent-orange); }
 .up-res-imported { border-left-color: var(--accent-green); }
 .up-res-failed, .up-res-not-done { border-left-color: var(--accent-red); }
-.up-res-line { display: grid; grid-template-columns: 16px 76px minmax(160px, 1.4fr) 140px 2fr; gap: 10px; align-items: baseline; width: 100%; padding: 7px 10px; border: 0; background: none; color: var(--text-body); font-size: 13px; text-align: left; cursor: pointer; }
+.up-res-line { display: grid; grid-template-columns: 16px 76px minmax(160px, 1.4fr) 140px 2fr; gap: 10px; align-items: baseline; width: 100%; padding: 7px 10px; border: 0; background: none; color: var(--text-body); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .up-res-line:disabled { cursor: default; color: var(--text-body); opacity: 1; }
 .up-res-line:not(:disabled):hover { background: var(--bg-elevated); }
 .up-res-line .up-fold-chev { align-self: center; }
@@ -103,3 +103,4 @@
 .up-res-detail .up-grab { margin-top: 0; }
 @media (max-width: 900px) { .up-res-line { grid-template-columns: 16px 1fr; } .up-res-time, .up-res-score, .up-res-state { grid-column: 2; } }
 .up-res-detail .up-old, .up-res-detail .up-new { width: 56px; flex: none; }
+.up-history-none { padding: 8px 10px; font-size: 12px; }

@@ -441,7 +441,7 @@ export default {
       const grabbed = new Set(this.upgradeHistory.filter(e => e.k === 'grab').map(e => e.run + ':' + e.i));
       return this.upgradeHistory
         .map((e, n) => ({ e, n }))
-        .filter(x => !(x.e.k === 'search' && grabbed.has(x.e.run + ':' + x.e.i)))
+        .filter(x => !(x.e.k === 'search' && (x.e.note || '').startsWith('grabbed') && grabbed.has(x.e.run + ':' + x.e.i)))
         .sort((a, b) => (Date.parse(b.e.t) - Date.parse(a.e.t)) || ((rank[b.e.k] || 0) - (rank[a.e.k] || 0)) || (a.n - b.n))
         .map(x => x.e);
     },
@@ -476,12 +476,12 @@ export default {
     },
 
     upgradeHistoryToggle(e) {
-      const k = e.t + e.k + e.i;
+      const k = e.key || (e.t + e.k + e.i);
       this.upgradeHistoryOpen = { ...this.upgradeHistoryOpen, [k]: !this.upgradeHistoryOpen[k] };
     },
 
     upgradeHistoryIsOpen(e) {
-      return !!this.upgradeHistoryOpen[e.t + e.k + e.i];
+      return !!this.upgradeHistoryOpen[e.key || (e.t + e.k + e.i)];
     },
 
     upgradeHistoryShown() {
@@ -494,7 +494,7 @@ export default {
       const n = (k) => list.filter(e => e.k === k).length;
       return [
         { key: 'all', label: 'All', n: list.length },
-        { key: 'search', label: 'Nothing better', n: n('search') },
+        { key: 'search', label: 'Searched', n: n('search') },
         { key: 'grab', label: 'Grabbed', n: n('grab') },
         { key: 'upgrade', label: 'Imported', n: n('upgrade') },
         { key: 'grab-failed', label: 'Did not import', n: n('grab-failed') },
