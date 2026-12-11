@@ -158,7 +158,7 @@
             <div class="ov-ed-detail-tags">
               <div class="ov-ed-sub">One chip per tag, for example tags another tool writes for the Dolby Vision profile.</div>
               <div class="ov-picks">
-                <template x-for="t in ovAllTags()" :key="t">
+                <template x-for="t in ovDetailTagChoices()" :key="t">
                   <button type="button" class="ov-pick is-tag" :class="ovEditor.card.detailTags.includes(t) && 'is-on'" :style="{ '--pick-c': ovTagColor() }"
                           @click="ovToggle(ovEditor.card.detailTags, t)"><i></i><span x-text="t"></span></button>
                 </template>

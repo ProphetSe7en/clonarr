@@ -14,7 +14,7 @@ const isDv = h => h === 'dv' || (h || '').startsWith('dv-');
 const hdrGroup = h => (isDv(h) ? 'dv' : h);
 const HDR_LABELS = { dv: 'Dolby Vision', hdr10p: 'HDR10+', hdr10: 'HDR10', hdr: 'Other HDR', sdr: 'SDR' };
 const HDR_ORDER = ['dv', 'hdr10p', 'hdr10', 'hdr', 'sdr'];
-const DV_LABELS = { 'dv-hdr10': 'DV + HDR10', 'dv-hdr10p': 'DV + HDR10+', dv: 'DV only (profile 5)', 'dv-hlg': 'DV + HLG', 'dv-sdr': 'DV + SDR' };
+const DV_LABELS = { 'dv-hdr10': 'DV + HDR10', 'dv-hdr10p': 'DV + HDR10+', dv: 'DV, no fallback', 'dv-hlg': 'DV + HLG', 'dv-sdr': 'DV + SDR' };
 // Audio the way the Arr names it. Lossless: the codecs that keep every bit
 // of the disc's sound.
 const AUDIO_LABELS = { 'DTS-X': 'DTS:X' };
@@ -1054,13 +1054,19 @@ export default {
     ovEditorTags() {
       const q = (this.ovEditor.tagQuery || '').trim().toLowerCase();
       const c = this.ovEditor.card;
-      const all = this.ovAllTags();
+      const all = [...new Set([...c.tags, ...c.notTags, ...this.ovAllTags()])];
       return q ? all.filter(t => t.toLowerCase().includes(q) || c.tags.includes(t) || c.notTags.includes(t)) : all;
     },
     ovTagSummary() {
       const t = this.ovEditor.card.tags;
       if (!t.length) return 'Tags on the ' + (this.ovIsSonarr() ? 'series in Sonarr' : 'movie in Radarr');
       return t.length <= 3 ? t.join(', ') : t.slice(0, 3).join(', ') + ' and ' + (t.length - 3) + ' more';
+    },
+    // Tags for the chip split: the library's, plus picked ones that are gone
+    // from it, so they can still be turned off.
+    ovDetailTagChoices() {
+      const picked = (this.ovEditor.card && this.ovEditor.card.detailTags) || [];
+      return [...new Set([...picked, ...this.ovAllTags()])];
     },
     ovTagColor() { return 'var(' + TAG_COLOR + ')'; },
     ovBaseList() { return Object.entries(BASES).map(([k, v]) => ({ key: k, label: v.label })); },
