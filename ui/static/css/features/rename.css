@@ -104,3 +104,4 @@
 .rn-extras { margin-top: 2px; font-size: 12px; color: var(--text-muted); }
 .rn-extras summary { cursor: pointer; }
 .rn-extras .rn-run-line { margin-left: 14px; }
+.rn-entry-offer { border-color: var(--app-color); background: color-mix(in srgb, var(--app-color) 8%, var(--bg-card, var(--bg-page))); }

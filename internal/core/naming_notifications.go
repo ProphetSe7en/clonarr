@@ -16,6 +16,18 @@ func namingField(label, value string) string {
 	return label + "\n```\n" + value + "\n```\n"
 }
 
+// namingRenameHint follows a naming format change: the Arr renames new
+// files only.
+const namingRenameHint = "Files already in the library keep their old names; Check files on the Naming page shows which would get a new one."
+
+// namingUpdateWhen says whether a guide update also applies on its own.
+func namingUpdateWhen(cfg Config, instanceID, field string) string {
+	if _, ok := cfg.NamingAutoSync[instanceID][field]; ok {
+		return ", or it applies on the next scheduled sync"
+	}
+	return ""
+}
+
 // appColor is the Arr app's brand colour for a notification embed, matching the
 // UI's --sonarr-color / --radarr-color.
 func appColor(appType string) int {
@@ -97,6 +109,9 @@ func (app *App) NotifyNamingAutoSync(instanceName, appType string, changes []Nam
 			namingField(oldLabel, old) +
 			namingField(newLabel, c.NewPattern) +
 			"Diff\n```\n" + namingDiffMarked(c.OldPattern, c.NewPattern) + "\n```"
+		if c.Reason != "drift" {
+			msg += "\n" + namingRenameHint
+		}
 		payload := NotificationPayload{
 			Title:    title,
 			Message:  msg,
@@ -300,7 +315,7 @@ func (app *App) NotifyNamingUpdateAvailable(events []namingDriftEvent) {
 				msg += namingField("New", f.Expected) +
 					"Diff\n```\n" + namingDiffMarked(f.Current, f.Expected) + "\n```\n"
 			}
-			msg += "\nApply it from Movie/Episode Naming (Update all / Sync now), or it applies on the next scheduled sync."
+			msg += "\nApply it from Movie/Episode Naming (Update all / Sync now)" + namingUpdateWhen(cfg, ev.InstanceID, f.Field) + ". " + namingRenameHint
 
 			payload := NotificationPayload{
 				Title:    "Naming update available · " + NamingFieldLabel(f.Field),

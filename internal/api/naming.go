@@ -133,6 +133,21 @@ func (s *Server) applyNamingFields(inst core.Instance, fields map[string]string,
 	if err != nil {
 		return nil, prev, err
 	}
+	// Files named under the old formats keep their names: remember it, so
+	// the Naming page offers a file check. A rollback counts too.
+	var changed []string
+	for field, pattern := range fields {
+		if pattern != "" && prev[field] != pattern {
+			changed = append(changed, core.NamingFieldLabel(field))
+		}
+	}
+	if len(changed) > 0 {
+		if _, ok := s.Core.Config.GetInstance(inst.ID); ok {
+			if err := s.Core.Library.AddRenameOffer(inst.ID, changed, replacedBy == "auto-sync", time.Now()); err != nil {
+				log.Printf("naming: could not note the rename offer for %s: %v", inst.Name, err)
+			}
+		}
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	s.Core.Config.Update(func(cfg *core.Config) {
 		if cfg.NamingApplied == nil {

@@ -15,12 +15,14 @@
         <!-- File check entry: a quiet strip near the top so the check is
              found without scrolling past the guide cards. -->
         <template x-if="mediaInstanceId[activeAppType]">
-          <div class="rn-entry">
+          <div class="rn-entry" :class="{ 'rn-entry-offer': renameOffers[mediaInstanceId[activeAppType]] }">
             <svg class="rn-entry-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4"/><path d="M14 3v5h5"/><circle cx="17" cy="17" r="3"/><path d="m21 21-1.8-1.8"/></svg>
             <div class="rn-entry-text">
-              <div class="rn-entry-title">Do my files need renaming?</div>
-              <div class="rn-entry-sub" x-text="'Checks your ' + (activeAppType === 'sonarr' ? 'episode files and series folders' : 'movie files and folders') + ' against the naming formats set on this instance. Only reads; nothing is renamed.'"></div>
+              <div class="rn-entry-title" x-text="renameOffers[mediaInstanceId[activeAppType]] ? 'The naming changed: see which files now get a new name?' : 'Do my files need renaming?'"></div>
+              <div class="rn-entry-sub" x-text="renameOffers[mediaInstanceId[activeAppType]] ? renameOfferText(renameOffers[mediaInstanceId[activeAppType]]) : 'Checks your ' + (activeAppType === 'sonarr' ? 'episode files and series folders' : 'movie files and folders') + ' against the naming formats set on this instance. Only reads; nothing is renamed.'"></div>
             </div>
+            <button type="button" class="btn btn-sm" x-show="renameOffers[mediaInstanceId[activeAppType]]"
+              @click="dismissRenameOffer(mediaInstanceId[activeAppType])">Not now</button>
             <button type="button" class="btn btn-sm"
               :disabled="instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
               @click="openRenameCheck(activeAppType)">Check files</button>

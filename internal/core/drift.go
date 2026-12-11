@@ -592,6 +592,10 @@ func (d *DriftRunner) runNamingDrift(checkDrift, checkUpdate bool) error {
 	if len(namingPass.detectedUpdates) > 0 {
 		if cfg := d.app.Config.Get(); cfg.ProfileSync != nil && cfg.ProfileSync.Mode == ProfileSyncModeNotify {
 			d.app.NotifyNamingUpdateAvailable(namingPass.detectedUpdates)
+		} else {
+			// Auto and Delayed only apply formats with auto-sync on; one
+			// synced by hand would change in the guide without a word.
+			d.app.NotifyNamingUpdateAvailable(namingUnbound(namingPass.detectedUpdates, cfg.NamingAutoSync))
 		}
 	}
 	// Fields that are both drifted AND update-available get one combined message
@@ -603,6 +607,24 @@ func (d *DriftRunner) runNamingDrift(checkDrift, checkUpdate bool) error {
 		}
 	}
 	return nil
+}
+
+// namingUnbound keeps the fields of events that have no auto-sync binding.
+func namingUnbound(events []namingDriftEvent, bound map[string]map[string]NamingFieldBinding) []namingDriftEvent {
+	var out []namingDriftEvent
+	for _, ev := range events {
+		var keep []namingDriftField
+		for _, f := range ev.Fields {
+			if _, ok := bound[ev.InstanceID][f.Field]; !ok {
+				keep = append(keep, f)
+			}
+		}
+		if len(keep) > 0 {
+			ev.Fields = keep
+			out = append(out, ev)
+		}
+	}
+	return out
 }
 
 // RunNamingDriftOnce runs ONLY the naming drift+update pass (not CF/profile drift),

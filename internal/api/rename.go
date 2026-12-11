@@ -61,7 +61,41 @@ func (s *Server) handleRenameScanStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Instance not found")
 		return
 	}
+	// The files are being checked: the offer after a naming change is met.
+	if err := s.Core.Library.ClearRenameOffer(inst.ID); err != nil {
+		log.Printf("rename: could not clear the rename offer for %s: %v", inst.Name, err)
+	}
 	writeJSON(w, scan)
+}
+
+// handleRenameOffer says whether a naming change on the instance has not
+// been followed by a file check yet.
+func (s *Server) handleRenameOffer(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.Core.Config.GetInstance(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "Instance not found")
+		return
+	}
+	o, err := s.Core.Library.RenameOfferFor(inst.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not read the rename offer")
+		return
+	}
+	writeJSON(w, map[string]any{"offer": o})
+}
+
+// handleRenameOfferDismiss closes the offer without a check.
+func (s *Server) handleRenameOfferDismiss(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.Core.Config.GetInstance(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "Instance not found")
+		return
+	}
+	if err := s.Core.Library.ClearRenameOffer(inst.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not dismiss")
+		return
+	}
+	writeJSON(w, map[string]any{"offer": nil})
 }
 
 func (s *Server) handleRenameScanGet(w http.ResponseWriter, r *http.Request) {

@@ -28,11 +28,36 @@ export default {
     // A run going on while the check is closed: { instanceId, name, run }.
     renameBg: null,
     _renameBgPoll: null,
+    // A naming change not yet followed by a file check, per instance id.
+    renameOffers: {},
   },
   methods: {
     renameInstanceName() {
       const inst = (this.instances || []).find(i => i.id === this.renameInstanceId);
       return inst ? inst.name : '';
+    },
+
+    async loadRenameOffer(id) {
+      if (!id) return;
+      try {
+        const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/rename/offer');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        this.renameOffers = { ...this.renameOffers, [id]: data.offer || null };
+      } catch (e) { /* the strip shows its plain text */ }
+    },
+
+    async dismissRenameOffer(id) {
+      this.renameOffers = { ...this.renameOffers, [id]: null };
+      await fetch('/api/instances/' + encodeURIComponent(id) + '/rename/offer', { method: 'DELETE' }).catch(() => {});
+    },
+
+    renameOfferText(o) {
+      if (!o) return '';
+      const list = o.formats.length > 2 ? o.formats.length + ' naming formats' : o.formats.join(' and ');
+      return list + (o.formats.length === 1 ? ' was' : ' were') + ' changed'
+        + (o.guide ? ' by a TRaSH guide update' : '') + ' on ' + new Date(o.since).toLocaleDateString()
+        + '. Files already in the library keep their old names; the check shows which would get a new one.';
     },
 
     async openRenameCheck(appType) {
@@ -162,6 +187,8 @@ export default {
         }
         this.renameScan = await resp.json();
         this.renameExpanded = {};
+        // The check is the answer to the offer; the server cleared it too.
+        this.renameOffers = { ...this.renameOffers, [this.renameInstanceId]: null };
         this._renameStartPoll();
       } finally {
         this.renameStarting = false;
