@@ -267,6 +267,11 @@ export default {
           const was = this.upgradeActive.some(r => r.instanceId === this.upgradeFor);
           if (was && !now.some(r => r.instanceId === this.upgradeFor)) this._upgradePlanAt = 0;
           this.upgradeActive = now;
+          // A run on the shown instance started elsewhere (another tab):
+          // read it so the card shows it and follows it to the end.
+          if (this.upgradeFor && !this.upgradeRunningHere() && !this._upgradeRunPoll && now.some(r => r.instanceId === this.upgradeFor)) {
+            this.loadUpgradeRun(this.upgradeFor);
+          }
         }
       } catch (e) { /* next poll */ } finally { this._upgradeActiveBusy = false; }
     },

@@ -309,7 +309,7 @@
               <div class="rn-muted" x-show="!upgradeHistory.length">Nothing yet.</div>
               <div class="up-filter" role="group" aria-label="Show" x-show="upgradeHistory.length">
                 <template x-for="f in upgradeHistoryFilters()" :key="f.key">
-                  <button type="button" class="up-chip" :class="{ on: upgradeHistoryFilter === f.key }" x-show="(f.key !== 'grab-failed' && f.key !== 'last') || f.n > 0"
+                  <button type="button" class="up-chip" :class="{ on: upgradeHistoryFilter === f.key }" x-show="(f.key !== 'grab-failed' && f.key !== 'last') || f.n > 0 || upgradeHistoryFilter === f.key"
                           @click="upgradeHistoryFilter = f.key; upgradeHistoryAll = false" x-text="f.label + ' ' + f.n"></button>
                 </template>
               </div>
