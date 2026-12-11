@@ -248,7 +248,7 @@ func (s *LibraryStore) CheckIdentity(instanceID string, id LibraryIdentity) (boo
 	}
 	reset := old != (LibraryIdentity{})
 	if reset {
-		for _, name := range []string{"files.json", "events.json", upgradeStateFile} {
+		for _, name := range []string{"files.json", "events.json", upgradeStateFile, upgradeScheduleFile, renameOfferFile} {
 			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return false, err
 			}

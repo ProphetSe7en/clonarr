@@ -55,8 +55,9 @@ export default {
     renameOfferText(o) {
       if (!o) return '';
       const list = o.formats.length > 2 ? o.formats.length + ' naming formats' : o.formats.join(' and ');
-      return list + (o.formats.length === 1 ? ' was' : ' were') + ' changed'
-        + (o.guide ? ' by a TRaSH guide update' : '') + ' on ' + new Date(o.since).toLocaleDateString()
+      const g = (o.guide || []).length;
+      const by = !g ? '' : g === o.formats.length ? ' by a TRaSH guide update' : ' (' + o.guide.join(', ') + ' by a TRaSH guide update)';
+      return list + (o.formats.length === 1 ? ' was' : ' were') + ' changed' + by + ' since ' + new Date(o.since).toLocaleDateString()
         + '. Files already in the library keep their old names; the check shows which would get a new one.';
     },
 

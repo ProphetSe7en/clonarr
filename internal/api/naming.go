@@ -135,15 +135,26 @@ func (s *Server) applyNamingFields(inst core.Instance, fields map[string]string,
 	}
 	// Files named under the old formats keep their names: remember it, so
 	// the Naming page offers a file check. A rollback counts too.
-	var changed []string
+	// A guide update: auto-sync applying a new pattern of the scheme
+	// clonarr last applied (not a drift correction, which puts the same
+	// pattern back, nor a first apply).
+	applied := s.Core.Config.Get().NamingApplied[inst.ID]
+	var changed, guide []string
 	for field, pattern := range fields {
-		if pattern != "" && prev[field] != pattern {
-			changed = append(changed, core.NamingFieldLabel(field))
+		if pattern == "" || prev[field] == pattern {
+			continue
+		}
+		label := core.NamingFieldLabel(field)
+		changed = append(changed, label)
+		rec, had := applied[field]
+		sc, set := schemes[field]
+		if replacedBy == "auto-sync" && had && rec.Fingerprint != "" && rec.Fingerprint != namingFingerprint(pattern) && (!set || rec.Scheme == sc) {
+			guide = append(guide, label)
 		}
 	}
 	if len(changed) > 0 {
 		if _, ok := s.Core.Config.GetInstance(inst.ID); ok {
-			if err := s.Core.Library.AddRenameOffer(inst.ID, changed, replacedBy == "auto-sync", time.Now()); err != nil {
+			if err := s.Core.Library.AddRenameOffer(inst.ID, changed, guide, time.Now()); err != nil {
 				log.Printf("naming: could not note the rename offer for %s: %v", inst.Name, err)
 			}
 		}

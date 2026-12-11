@@ -19,8 +19,8 @@ type RenameOffer struct {
 	// Formats are the naming formats changed, by label, e.g. "Standard
 	// Episode Format".
 	Formats []string `json:"formats"`
-	// Guide is set when a TRaSH guide update made (one of) the changes.
-	Guide bool `json:"guide,omitempty"`
+	// Guide lists the formats a TRaSH guide update changed.
+	Guide []string `json:"guide,omitempty"`
 }
 
 const renameOfferFile = "rename-offer.json"
@@ -43,8 +43,9 @@ func (s *LibraryStore) RenameOfferFor(instanceID string) (*RenameOffer, error) {
 	return &o, nil
 }
 
-// AddRenameOffer records changed formats, adding to an open offer.
-func (s *LibraryStore) AddRenameOffer(instanceID string, formats []string, guide bool, now time.Time) error {
+// AddRenameOffer records changed formats, adding to an open offer; guide
+// are those of them a TRaSH guide update changed.
+func (s *LibraryStore) AddRenameOffer(instanceID string, formats, guide []string, now time.Time) error {
 	if len(formats) == 0 {
 		return nil
 	}
@@ -73,8 +74,21 @@ func (s *LibraryStore) AddRenameOffer(instanceID string, formats []string, guide
 		}
 	}
 	sort.Strings(o.Formats)
-	o.Guide = o.Guide || guide
+	o.Guide = mergeSorted(o.Guide, guide)
 	return libraryWriteJSON(path, o)
+}
+
+func mergeSorted(a, b []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range append(append([]string{}, a...), b...) {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ClearRenameOffer closes the offer: the files were checked, or the user
