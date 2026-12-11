@@ -668,7 +668,7 @@ func TestUpgradeFollowGrabsBetweenRuns(t *testing.T) {
 		h.mu.Unlock()
 	}}
 	// Nothing yet: both still waiting.
-	if err := h.ur.FollowGrabs("inst", "radarr", f, deps); err != nil {
+	if err := h.ur.FollowGrabs("inst", LibraryIdentity{AppType: "radarr", URL: "http://radarr"}, f, deps); err != nil {
 		t.Fatal(err)
 	}
 	if g := h.ur.GetRun("inst").Grabs; g[0].Status != UpgradeGrabbed || g[1].Status != UpgradeGrabbed {
@@ -681,7 +681,7 @@ func TestUpgradeFollowGrabsBetweenRuns(t *testing.T) {
 		arr.ArrHistoryRecord{EventType: arr.HistoryDownloadFailed, Date: time.Now().UTC(), MovieID: 2, DownloadID: r.Grabs[1].Download,
 			Data: map[string]string{"message": "tracker said no"}})
 	f.mu.Unlock()
-	if err := h.ur.FollowGrabs("inst", "radarr", f, deps); err != nil {
+	if err := h.ur.FollowGrabs("inst", LibraryIdentity{AppType: "radarr", URL: "http://radarr"}, f, deps); err != nil {
 		t.Fatal(err)
 	}
 	g := h.ur.GetRun("inst").Grabs
@@ -705,11 +705,26 @@ func TestUpgradeFollowGrabsBetweenRuns(t *testing.T) {
 	if !kinds[LibraryEventUpgrade] || !kinds[LibraryEventGrabFailed] {
 		t.Errorf("library log kinds: %v", kinds)
 	}
+	// The instance now points at another Arr: the folder is reset and
+	// nothing is asked.
+	_ = h.store.SetUpgradeState("inst", UpgradeState{Pending: []UpgradeGrab{{ItemID: 1, Download: "DLX", Grabbed: time.Now().UTC()}}})
+	f.mu.Lock()
+	f.historyErr = fmt.Errorf("should not be asked")
+	f.mu.Unlock()
+	if err := h.ur.FollowGrabs("inst", LibraryIdentity{AppType: "radarr", URL: "http://other"}, f, deps); err != nil {
+		t.Errorf("a changed identity should reset quietly: %v", err)
+	}
+	if st, _ := h.store.UpgradeStateFor("inst"); len(st.Pending) != 0 {
+		t.Errorf("state should be reset with the identity: %+v", st)
+	}
+	f.mu.Lock()
+	f.historyErr = nil
+	f.mu.Unlock()
 	// Nothing waiting: no reads at all.
 	f.mu.Lock()
 	f.historyErr = fmt.Errorf("should not be asked")
 	f.mu.Unlock()
-	if err := h.ur.FollowGrabs("inst", "radarr", f, deps); err != nil {
+	if err := h.ur.FollowGrabs("inst", LibraryIdentity{AppType: "radarr", URL: "http://radarr"}, f, deps); err != nil {
 		t.Errorf("nothing waiting should not ask the Arr: %v", err)
 	}
 }
@@ -722,7 +737,7 @@ func TestUpgradeFollowGrabsSkipsDuringRun(t *testing.T) {
 	f.historyErr = fmt.Errorf("should not be asked")
 	lk := h.ur.workLock("inst")
 	lk.Lock()
-	err := h.ur.FollowGrabs("inst", "radarr", f, UpgradeRunDeps{Store: h.store})
+	err := h.ur.FollowGrabs("inst", LibraryIdentity{AppType: "radarr", URL: "http://radarr"}, f, UpgradeRunDeps{Store: h.store})
 	lk.Unlock()
 	if err != nil {
 		t.Errorf("should skip quietly while a run goes: %v", err)

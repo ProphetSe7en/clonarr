@@ -302,6 +302,18 @@ func (ur *UpgradeRunner) Forget(instanceID string) {
 		st.cancel()
 	}
 	delete(ur.runs, instanceID)
+	delete(ur.work, instanceID)
+}
+
+// TryExclusive holds the instance against runs and grab follow-ups, for
+// work on its library folder such as an identity check. ok is false while
+// one of them is working; unlock must be called when ok.
+func (ur *UpgradeRunner) TryExclusive(instanceID string) (unlock func(), ok bool) {
+	lk := ur.workLock(instanceID)
+	if !lk.TryLock() {
+		return nil, false
+	}
+	return lk.Unlock, true
 }
 
 func (ur *UpgradeRunner) workLock(instanceID string) *sync.Mutex {
@@ -1236,7 +1248,11 @@ const UpgradeFollowEvery = 10 * time.Minute
 // imported, failed or is stuck. It only reads from the Arr. It does nothing
 // when nothing is waiting, or while a run goes on the instance (the run
 // checks them itself). The latest run's grabs show the outcome.
-func (ur *UpgradeRunner) FollowGrabs(instanceID, appType string, w UpgradeWriter, deps UpgradeRunDeps) error {
+//
+// ident is the instance as configured now: when it no longer matches what
+// the library folder was made for (the URL was pointed at another Arr), the
+// folder is reset and nothing is checked.
+func (ur *UpgradeRunner) FollowGrabs(instanceID string, ident LibraryIdentity, w UpgradeWriter, deps UpgradeRunDeps) error {
 	if deps.Store == nil {
 		return errors.New("no library store")
 	}
@@ -1245,6 +1261,10 @@ func (ur *UpgradeRunner) FollowGrabs(instanceID, appType string, w UpgradeWriter
 		return nil
 	}
 	defer lk.Unlock()
+	if reset, err := deps.Store.CheckIdentity(instanceID, ident); err != nil || reset {
+		return err
+	}
+	appType := ident.AppType
 	st, err := deps.Store.UpgradeStateFor(instanceID)
 	if err != nil || len(st.Pending) == 0 {
 		return err

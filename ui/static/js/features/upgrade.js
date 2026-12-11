@@ -475,6 +475,7 @@ export default {
       if (gs.length && gs.every(g => g.status === 'imported')) return { kind: 'imported', text: 'Imported' };
       if (has('not-imported')) return { kind: 'failed', text: 'Did not import: ' + (gs.find(g => g.status === 'not-imported').why || '') };
       if (has('stuck')) return { kind: 'grabbed', text: 'Stuck in the queue: ' + (gs.find(g => g.status === 'stuck').why || '') };
+      if (gs.length && gs.every(g => !g.download)) return { kind: 'grabbed', text: 'Grabbed (import not followed)' };
       return { kind: 'grabbed', text: 'Grabbed, waiting for import' };
     },
 
@@ -490,6 +491,7 @@ export default {
       if (g.status === 'imported') return 'Imported as ' + (g.importedQuality || '?') + ', score ' + this.upgradeScore(g.importedScore);
       if (g.status === 'not-imported') return 'Did not import: ' + (g.why || '');
       if (g.status === 'stuck') return 'Stuck in the queue: ' + (g.why || '');
+      if (!g.download) return 'Grabbed. The instance gave no download id, so the import is not followed.';
       return 'Grabbed, waiting for import. Checked every 10 minutes.';
     },
 
@@ -517,13 +519,15 @@ export default {
 
     // While grabs wait to import, the page picks up what the background
     // follow-up found. Memory and file reads in clonarr only.
-    upgradeStatusTick() {
+    async upgradeStatusTick() {
       const id = this.upgradeFor;
       if (!id || document.hidden || this.currentSection !== 'media-management' || this.getMediaTab(this.activeAppType) !== 'upgrade') return;
       if (this.upgradeRun && this.upgradeRun.running) return;
       if (!(this.upgradeState && this.upgradeState.pending && this.upgradeState.pending.length)) return;
+      // State first, then the run and history: a follow-up that finished
+      // between the reads still shows on the rows.
+      await this.loadUpgradeState(id);
       this.loadUpgradeRun(id);
-      this.loadUpgradeState(id);
       this.loadUpgradeHistory(id);
     },
 

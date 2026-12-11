@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"clonarr/internal/core"
@@ -175,7 +176,15 @@ func (s *Server) handleUpgradeRunStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lib := s.Core.Library
-	if _, err := lib.CheckIdentity(inst.ID, core.LibraryIdentity{AppType: inst.Type, URL: inst.URL}); err != nil {
+	// Not while a grab follow-up works on the folder.
+	unlock, free := s.Core.UpgradeRuns.TryExclusive(inst.ID)
+	if !free {
+		writeError(w, http.StatusConflict, "Upgrade search is checking earlier grabs on this instance; try again in a moment")
+		return
+	}
+	_, err = lib.CheckIdentity(inst.ID, core.LibraryIdentity{AppType: inst.Type, URL: inst.URL})
+	unlock()
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not open the library log: "+err.Error())
 		return
 	}
@@ -271,6 +280,9 @@ func (s *Server) upgradeAlive(id string) func() bool {
 	}
 }
 
+// upgradeFollowErrs keeps the last follow-up error per instance id.
+var upgradeFollowErrs sync.Map
+
 // RunUpgradeFollow checks, on every instance with grabs waiting from an
 // upgrade search, whether they imported. Read only towards the Arr; called
 // every core.UpgradeFollowEvery.
@@ -284,11 +296,22 @@ func (s *Server) RunUpgradeFollow() {
 			continue
 		}
 		client := core.NewArrClientFor(inst, s.Core.HTTPClient)
-		err = s.Core.UpgradeRuns.FollowGrabs(inst.ID, inst.Type, client, core.UpgradeRunDeps{
+		err = s.Core.UpgradeRuns.FollowGrabs(inst.ID, core.LibraryIdentity{AppType: inst.Type, URL: inst.URL}, client, core.UpgradeRunDeps{
 			Store: s.Core.Library, Record: s.upgradeRecord(inst.ID), Alive: s.upgradeAlive(inst.ID),
 		})
+		// One line per new problem, not one every 10 minutes while an
+		// instance stays down.
+		msg := ""
 		if err != nil {
-			log.Printf("upgrade: could not check the waiting grabs on %s: %v", inst.Name, err)
+			msg = err.Error()
+		}
+		if prev, _ := upgradeFollowErrs.Load(inst.ID); prev != msg {
+			upgradeFollowErrs.Store(inst.ID, msg)
+			if msg != "" {
+				log.Printf("upgrade: could not check the waiting grabs on %s: %v", inst.Name, err)
+			} else if prev != nil && prev != "" {
+				log.Printf("upgrade: waiting grabs on %s checked again", inst.Name)
+			}
 		}
 	}
 }
