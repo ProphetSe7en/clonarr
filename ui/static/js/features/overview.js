@@ -535,11 +535,6 @@ export default {
       return out;
     },
     ovPctShown(card) { return this.ovStats(card).den ? this.ovPctText(this.ovStats(card).pct) : '–'; },
-    ovRing(card) {
-      const pct = Math.max(0, Math.min(100, this.ovStats(card).pct));
-      const c = 2 * Math.PI * 30;
-      return { dash: (pct / 100) * c + ' ' + c, empty: pct === 0 };
-    },
     ovOfText(card) {
       const s = this.ovStats(card);
       const base = card.base === 'uhd' ? '4K ' : '';
@@ -558,6 +553,9 @@ export default {
     // or resolution.
     ovDetailParts(card) {
       if (!card.detail) return [];
+      this.ovLib();
+      const mkey = libMemo.key + '|detail|' + JSON.stringify([card.detail, card.props, card.tags, card.notProps, card.notTags, card.match, card.base]);
+      if (statMemo.has(mkey)) return statMemo.get(mkey);
       const base = BASES[card.base] || BASES.all;
       const by = {};
       for (const it of this.ovLib()) {
@@ -565,7 +563,9 @@ export default {
         const k = card.detail === 'res' ? this.ovResLabel(it) : it.source;
         by[k] = (by[k] || 0) + this.ovWeight(it, card);
       }
-      return Object.entries(by).sort((a, b) => b[1] - a[1]).map(([label, n]) => ({ label, n }));
+      const out = Object.entries(by).sort((a, b) => b[1] - a[1]).map(([label, n]) => ({ label, n }));
+      statMemo.set(mkey, out);
+      return out;
     },
     ovRingOf(pct) {
       const p = Math.max(0, Math.min(100, pct || 0));
@@ -763,7 +763,7 @@ export default {
       if (this.ovUpFor().some(x => x.d.loading)) return 'Reading…';
       if (this.ovUpSetup()) return 'Not set up yet';
       const err = this.ovUpFor().find(x => x.d.planError);
-      return err ? 'Could not read: ' + err.d.planError : 'Not set up yet';
+      return err ? 'Could not read: ' + err.d.planError : 'Reading…';
     },
     ovUpWhat() {
       const run = this.ovUpRunning();
@@ -846,22 +846,6 @@ export default {
       location.hash = this.navHref('media-management', { mediaTab: 'upgrade' });
     },
 
-    // --- Sync card ---
-    ovSyncRules() {
-      const ids = this.ovScopeInstances().map(i => i.id);
-      return (this.autoSyncRules || []).filter(r => r.enabled && ids.includes(r.instanceId));
-    },
-    ovSyncFailed() { return this.ovSyncRules().filter(r => r.lastSyncError); },
-    ovSyncSub() {
-      const rules = this.ovSyncRules();
-      if (!rules.length) return 'No profile synced yet';
-      const failed = this.ovSyncFailed().length;
-      if (failed) return failed + ' failed on the last sync';
-      const pending = rules.filter(r => r.updatedAt && (!r.lastSyncTime || r.updatedAt > r.lastSyncTime)).length;
-      if (pending) return pending + ' with changes not synced yet';
-      const last = rules.map(r => Date.parse(r.lastSyncTime || '')).filter(n => !isNaN(n)).sort((a, b) => b - a)[0];
-      return last ? 'All in sync · last ' + this.ovAgo(last) : 'All in sync';
-    },
     ovAgo(ms) {
       const m = Math.max(0, Math.round((this.ovNow - ms) / 60000));
       if (m < 1) return 'just now';
@@ -1038,7 +1022,7 @@ export default {
       if (c.kind === 'pct') c.name = this.ovEditorName();
       if (c.kind === 'bars' || c.kind === 'profiles') { c.props = []; c.tags = []; c.notProps = []; c.notTags = []; }
       if (c.kind !== 'num') { delete c.set; delete c.show; }
-      if (c.kind !== 'pct') delete c.base;
+      if (c.kind !== 'pct') { delete c.base; delete c.detail; }
       if (c.kind !== 'bars') delete c.bars;
       if (c.kind !== 'profiles') delete c.metric;
       if (c.kind === 'num' && this.ovNumSet(c).noFile) { c.props = []; c.notProps = []; c.show = 'count'; }
