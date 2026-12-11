@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"clonarr/internal/arr"
 )
@@ -436,6 +437,9 @@ type upgradeRunner struct {
 	now        func() time.Time
 	state      UpgradeState
 	tagID      int
+	// sentAt is when the search being handled was sent; its log entry
+	// carries it, so it comes before the grabs made while it ran.
+	sentAt time.Time
 	// cfScores is profile id -> custom format id -> score, read once.
 	cfScores map[int]map[int]int
 	cfRead   bool
@@ -708,6 +712,7 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 	// time when it gives one (its history uses its clock), else ours from
 	// before sending, less 2 s for rounding, as the script does.
 	sent := r.now().UTC()
+	r.sentAt = sent
 	var ids []int
 	var queued []time.Time
 	// Several searches (seasons) go one at a time, each waited for, as
@@ -838,7 +843,9 @@ func (r *upgradeRunner) result(id int, name string, before UpgradeSnapshot, grab
 		res.Note = "nothing found"
 	}
 	r.ur.update(func() { r.run.Results = append(r.run.Results, res) })
-	r.log(LibraryEvent{Kind: LibraryEventSearch, Item: id, Title: name, From: res.Release,
+	at := r.sentAt
+	r.sentAt = time.Time{}
+	r.log(LibraryEvent{Time: at, Kind: LibraryEventSearch, Item: id, Title: name, From: res.Release,
 		OldQuality: res.Quality, OldScore: res.Score, OldCFs: had.OldScored, Note: res.Note})
 }
 
@@ -916,6 +923,9 @@ func (r *upgradeRunner) wait(ids []int, limit time.Duration) (string, error) {
 			}
 			if c.Finished() {
 				ended[id] = c.Status
+			} else if c.Message != "" {
+				// What the Arr says it is doing, e.g. which season it is on.
+				r.say(upgradeArrName(r.appType) + ": " + upgradeShort(c.Message, 160))
 			}
 		}
 		if len(ended) == len(ids) {
@@ -961,6 +971,7 @@ func (r *upgradeRunner) finishLast() (bool, error) {
 		r.ur.update(func() { r.run.Notes = append(r.run.Notes, u.Title+" is no longer in the Arr; its search is let go.") })
 		return false, r.save()
 	}
+	r.sentAt = u.Since
 	grabs, err := r.grabs(u.ID, u.Title, u.Since, u.Before, u.Seen)
 	if err != nil {
 		return false, err
@@ -1208,7 +1219,7 @@ func (r *upgradeRunner) took(grabs []UpgradeGrab) {
 			r.state.Pending = append(r.state.Pending, g)
 		}
 		ns := g.NewScore
-		events = append(events, LibraryEvent{Kind: LibraryEventGrab, Item: g.ItemID, Title: g.Title,
+		events = append(events, LibraryEvent{Time: g.Grabbed.UTC(), Kind: LibraryEventGrab, Item: g.ItemID, Title: g.Title,
 			From: g.OldRelease, To: g.Release, OldQuality: g.OldQuality, NewQuality: g.NewQuality,
 			OldScore: g.OldScore, NewScore: &ns, OldCFs: g.OldScored, NewCFs: g.NewScored, Download: g.Download,
 			Note: g.Episodes, Key: "grab:" + upgradeKeyPart(g.Download, r.run.ID) + ":" + g.Release})
@@ -1455,6 +1466,25 @@ func upgradeCommands(id int, units []UpgradeSearch) []arr.SearchCommand {
 		}
 	}
 	return out
+}
+
+func upgradeArrName(appType string) string {
+	if appType == "sonarr" {
+		return "Sonarr"
+	}
+	return "Radarr"
+}
+
+// upgradeShort cuts s to at most n bytes on a rune boundary.
+func upgradeShort(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
 }
 
 func upgradeKeyPart(download, runID string) string {

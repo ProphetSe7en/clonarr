@@ -796,3 +796,12 @@ func TestUpgradeRunSonarrSeasonsOneAtATime(t *testing.T) {
 		t.Errorf("a failed season search should end the item: %v", f2.searched)
 	}
 }
+
+func TestUpgradeShort(t *testing.T) {
+	if got := upgradeShort("  Searching indexers for [Show : S14]. 13 active indexers ", 160); got != "Searching indexers for [Show : S14]. 13 active indexers" {
+		t.Errorf("short = %q", got)
+	}
+	if got := upgradeShort("71° nord", 3); got != "71…" {
+		t.Errorf("cut inside a rune: %q", got)
+	}
+}

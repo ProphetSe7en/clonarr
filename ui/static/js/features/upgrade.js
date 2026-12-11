@@ -478,8 +478,28 @@ export default {
           r.events.push(e);
         }
       }
+      // A row's steps: the search, then each grab followed by what came of
+      // it (its import or failure), then anything else, each in time order.
+      const at = (e) => Date.parse(e.t) || 0;
       for (const r of rows) {
-        r.events.sort((a, b) => ((rank[a.k] || 0) - (rank[b.k] || 0)) || ((Date.parse(a.t) || 0) - (Date.parse(b.t) || 0)));
+        const byTime = [...r.events].sort((a, b) => at(a) - at(b));
+        const after = {};
+        const rest = [];
+        for (const e of byTime) {
+          if (e.k === 'upgrade' || e.k === 'grab-failed') {
+            const d = dl(e);
+            if (d) { (after[d] = after[d] || []).push(e); continue; }
+          }
+          rest.push(e);
+        }
+        const out = byTime.filter(e => e.k === 'search');
+        for (const e of rest) {
+          if (e.k === 'search') continue;
+          out.push(e);
+          if (e.k === 'grab' && after[dl(e)]) { out.push(...after[dl(e)]); delete after[dl(e)]; }
+        }
+        for (const d in after) out.push(...after[d]);
+        r.events = out;
         Object.assign(r, this._upgradeRowSummary(r.events));
       }
       rows.sort((a, b) => b.at - a.at);
@@ -495,6 +515,7 @@ export default {
       const search = of('search')[0];
       const grabs = of('grab'), ups = of('upgrade'), fails = of('grab-failed');
       const last = evs.reduce((a, e) => ((Date.parse(e.t) || 0) >= (Date.parse(a.t) || 0) ? e : a), evs[0]);
+      const byTime = [...evs].sort((a, b) => (Date.parse(a.t) || 0) - (Date.parse(b.t) || 0));
       const first = search || evs[0];
       let status = 'search';
       if (grabs.length || ups.length || fails.length) {
@@ -503,7 +524,7 @@ export default {
         else if (fails.length && ups.length + fails.length >= n) status = 'grab-failed';
         else status = 'grab';
       }
-      const end = ups[ups.length - 1] || grabs[grabs.length - 1];
+      const end = [...byTime].reverse().find(e => e.k === 'upgrade') || [...byTime].reverse().find(e => e.k === 'grab');
       const old = first.os !== undefined ? first.os : (end ? end.os : undefined);
       let score = old === undefined ? '' : this.upgradeScore(old);
       if (end && end.ns !== undefined) score = (old === undefined ? '' : score + ' → ') + this.upgradeScore(end.ns);
@@ -511,6 +532,10 @@ export default {
       const q = (e) => (e.oq && e.nq && e.oq !== e.nq ? e.oq + ' → ' + e.nq : (e.nq || ''));
       if (status === 'search') {
         what = this.upgradeNote(search && search.note);
+      } else if (grabs.length > 1) {
+        const waiting = Math.max(grabs.length - ups.length - fails.length, 0);
+        what = grabs.length + ' grabbed: ' + [ups.length ? ups.length + ' imported' : '', waiting ? waiting + ' waiting' : '',
+          fails.length ? fails.length + ' did not import' : ''].filter(Boolean).join(', ');
       } else if (status === 'grab') {
         what = 'Waiting for import' + (end && q(end) ? ': ' + q(end) : '');
       } else if (status === 'upgrade') {
@@ -550,7 +575,7 @@ export default {
       if (e.k === 'grab') return rel(e.nq, e.to) + ', score ' + this.upgradeScore(e.ns) + (e.note ? ' (' + e.note + ')' : '');
       if (e.k === 'upgrade') {
         const grabbed = r.events.some(g => g.k === 'grab' && g.to === e.to);
-        return 'Imported as ' + (grabbed ? (e.nq || '?') : rel(e.nq, e.to)) + ', score ' + this.upgradeScore(e.ns);
+        return 'Imported as ' + (grabbed ? (e.nq || '?') : rel(e.nq, e.to)) + ', score ' + this.upgradeScore(e.ns) + (e.note ? ' (' + e.note + ')' : '');
       }
       if (e.k === 'grab-failed') return (e.note || 'Did not import') + (e.to ? ': ' + e.to : '');
       return e.note || '';
@@ -618,6 +643,13 @@ export default {
       const gs = this.upgradeResultGrabs(res);
       const has = (s) => gs.some(g => g.status === s);
       if (gs.length && gs.every(g => g.status === 'imported')) return { kind: 'imported', text: 'Imported' };
+      if (gs.length > 1) {
+        const n = (st) => gs.filter(g => g.status === st).length;
+        const waiting = n('grabbed') + n('stuck');
+        const kind = waiting ? 'grabbed' : (n('imported') ? 'imported' : 'failed');
+        return { kind, text: gs.length + ' grabbed: ' + [n('imported') ? n('imported') + ' imported' : '', waiting ? waiting + ' waiting' : '',
+          n('not-imported') ? n('not-imported') + ' did not import' : ''].filter(Boolean).join(', ') };
+      }
       if (has('not-imported')) return { kind: 'failed', text: 'Did not import: ' + (gs.find(g => g.status === 'not-imported').why || '') };
       if (has('stuck')) return { kind: 'grabbed', text: 'Stuck in the queue: ' + (gs.find(g => g.status === 'stuck').why || '') };
       if (gs.length && gs.every(g => !g.download)) return { kind: 'grabbed', text: 'Grabbed (import not followed)' };
