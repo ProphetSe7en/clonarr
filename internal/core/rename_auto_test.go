@@ -3,6 +3,7 @@ package core
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"clonarr/internal/core/renamecheck"
 )
@@ -33,16 +34,46 @@ func TestRenameAutoPicks(t *testing.T) {
 	}
 }
 
+func TestRenameAutoNextAfter(t *testing.T) {
+	loc := time.FixedZone("X", 3600)
+	now := time.Date(2026, 12, 11, 22, 0, 0, 0, loc) // a Friday
+	cases := []struct {
+		a    RenameAuto
+		want time.Time
+	}{
+		{RenameAuto{Every: "daily", At: "04:00"}, time.Date(2026, 12, 12, 4, 0, 0, 0, loc)},
+		{RenameAuto{Every: "daily", At: "23:30"}, time.Date(2026, 12, 11, 23, 30, 0, 0, loc)},
+		{RenameAuto{Every: "weekly", At: "04:00", Weekday: 0}, time.Date(2026, 12, 13, 4, 0, 0, 0, loc)},
+		{RenameAuto{Every: "weekly", At: "23:00", Weekday: 5}, time.Date(2026, 12, 11, 23, 0, 0, 0, loc)},
+		{RenameAuto{Every: "weekly", At: "21:00", Weekday: 5}, time.Date(2026, 12, 18, 21, 0, 0, 0, loc)},
+		{RenameAuto{Every: "monthly", At: "04:00", Day: 1}, time.Date(2027, 1, 1, 4, 0, 0, 0, loc)},
+		{RenameAuto{Every: "monthly", At: "23:00", Day: 11}, time.Date(2026, 12, 11, 23, 0, 0, 0, loc)},
+	}
+	for _, c := range cases {
+		if got := c.a.Normalize().NextAfter(now, loc); !got.Equal(c.want) {
+			t.Errorf("%+v: got %v, want %v", c.a, got, c.want)
+		}
+	}
+	if !(RenameAuto{}).Normalize().NextAfter(now, loc).IsZero() {
+		t.Error("off has a next time")
+	}
+}
+
 func TestRenameAutoSettings(t *testing.T) {
 	a := RenameAuto{Every: "weekly"}.Normalize()
 	if a.Max != RenameAutoDefaultMax || a.Validate() != nil || a.Interval() == 0 {
 		t.Errorf("weekly default: %+v", a)
 	}
-	if (RenameAuto{Every: "hourly", Max: 5}).Validate() == nil {
+	if (RenameAuto{Every: "hourly", Max: 5}).Normalize().Validate() == nil {
 		t.Error("unknown interval passed")
 	}
-	if (RenameAuto{Max: RenameRunMaxItems + 1}).Validate() == nil {
+	if (RenameAuto{Max: RenameRunMaxItems + 1}).Normalize().Validate() == nil {
 		t.Error("too many per run passed")
+	}
+	for _, bad := range []RenameAuto{{Every: "daily", At: "25:00"}, {Every: "weekly", Weekday: 7}, {Every: "monthly", Day: 29}} {
+		if bad.Normalize().Validate() == nil {
+			t.Errorf("%+v passed", bad)
+		}
 	}
 }
 

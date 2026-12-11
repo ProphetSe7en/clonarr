@@ -118,3 +118,4 @@
 .rn-auto-help, .rn-auto-warn { flex: 1 1 100%; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
 .rn-auto-warn { color: var(--accent-orange, var(--text-primary)); }
 .rn-auto-actions { flex: 1 1 100%; }
+.rn-auto-time { width: 110px; }

@@ -21,6 +21,7 @@ const (
 	RenameEveryMonthly = "monthly"
 
 	RenameAutoDefaultMax = 50
+	RenameAutoDefaultAt  = "04:00"
 )
 
 // RenameAuto is an instance's automatic rename setting and schedule.
@@ -30,6 +31,12 @@ type RenameAuto struct {
 	Max int `json:"max,omitempty"`
 	// IgnoreTag: items with this Arr tag are left alone.
 	IgnoreTag string `json:"ignoreTag,omitempty"`
+	// At is the time of day, "HH:MM" in clonarr's time zone (TZ).
+	At string `json:"at,omitempty"`
+	// Weekday (weekly): 0 Sunday to 6 Saturday.
+	Weekday int `json:"weekday"`
+	// Day (monthly): day of the month, 1 to 28 so every month has it.
+	Day int `json:"day,omitempty"`
 	// Next is when the next run is due; nil when off.
 	Next *time.Time `json:"next,omitempty"`
 }
@@ -53,7 +60,56 @@ func (a RenameAuto) Normalize() RenameAuto {
 		a.Max = RenameAutoDefaultMax
 	}
 	a.IgnoreTag = strings.ToLower(strings.TrimSpace(a.IgnoreTag))
+	a.At = strings.TrimSpace(a.At)
+	if a.At == "" {
+		a.At = RenameAutoDefaultAt
+	}
+	if a.Day == 0 {
+		a.Day = 1
+	}
 	return a
+}
+
+// clock parses At; ok false when it is not a valid HH:MM.
+func (a RenameAuto) clock() (h, m int, ok bool) {
+	t, err := time.Parse("15:04", a.At)
+	if err != nil {
+		return 0, 0, false
+	}
+	return t.Hour(), t.Minute(), true
+}
+
+// NextAfter is the first time the schedule comes round after t, in loc:
+// the next day at At (daily), the next Weekday at At (weekly), the next
+// Day of a month at At (monthly). Zero when off or invalid.
+func (a RenameAuto) NextAfter(t time.Time, loc *time.Location) time.Time {
+	h, m, ok := a.clock()
+	if !ok || a.Interval() == 0 {
+		return time.Time{}
+	}
+	t = t.In(loc)
+	at := func(y int, mo time.Month, d int) time.Time { return time.Date(y, mo, d, h, m, 0, 0, loc) }
+	switch a.Every {
+	case RenameEveryDaily:
+		c := at(t.Year(), t.Month(), t.Day())
+		if !c.After(t) {
+			c = at(t.Year(), t.Month(), t.Day()+1)
+		}
+		return c
+	case RenameEveryWeekly:
+		days := (a.Weekday - int(t.Weekday()) + 7) % 7
+		c := at(t.Year(), t.Month(), t.Day()+days)
+		if !c.After(t) {
+			c = at(t.Year(), t.Month(), t.Day()+days+7)
+		}
+		return c
+	default: // monthly
+		c := at(t.Year(), t.Month(), a.Day)
+		if !c.After(t) {
+			c = at(t.Year(), t.Month()+1, a.Day)
+		}
+		return c
+	}
 }
 
 // Validate checks normalized settings.
@@ -65,6 +121,15 @@ func (a RenameAuto) Validate() error {
 	}
 	if a.Max < 1 || a.Max > RenameRunMaxItems {
 		return fmt.Errorf("at most 1 to %d items per run", RenameRunMaxItems)
+	}
+	if _, _, ok := a.clock(); !ok {
+		return fmt.Errorf("the time must be HH:MM, e.g. 04:00")
+	}
+	if a.Weekday < 0 || a.Weekday > 6 {
+		return errors.New("the weekday must be 0 (Sunday) to 6")
+	}
+	if a.Day < 1 || a.Day > 28 {
+		return errors.New("the day of the month must be 1 to 28")
 	}
 	if a.IgnoreTag != "" && !tagLabelRe.MatchString(a.IgnoreTag) {
 		return errors.New("the tag can only have letters, digits and -")

@@ -55,12 +55,12 @@ func (s *Server) handleRenameAutoPut(w http.ResponseWriter, r *http.Request) {
 	renameSchedMu.Lock()
 	defer renameSchedMu.Unlock()
 	prev, _ := s.Core.Library.RenameAutoFor(inst.ID)
-	// Turned on or a new interval: the first run is one interval from now.
+	// Turned on or a new time: the first run is the next time it comes round.
 	switch {
 	case in.Every == core.RenameEveryOff:
 		in.Next = nil
-	case prev.Every != in.Every || prev.Next == nil:
-		t := time.Now().Add(in.Interval()).UTC()
+	case prev.Every != in.Every || prev.At != in.At || prev.Weekday != in.Weekday || prev.Day != in.Day || prev.Next == nil:
+		t := in.NextAfter(time.Now(), time.Local).UTC()
 		in.Next = &t
 	default:
 		in.Next = prev.Next
@@ -119,7 +119,7 @@ func (s *Server) renameDue(inst core.Instance) (core.RenameAuto, bool) {
 	}
 	now := time.Now()
 	if a.Next == nil {
-		t := now.Add(a.Interval()).UTC()
+		t := a.NextAfter(now, time.Local).UTC()
 		a.Next = &t
 		_ = s.Core.Library.SetRenameAuto(inst.ID, a)
 		return a, false
@@ -127,11 +127,9 @@ func (s *Server) renameDue(inst core.Instance) (core.RenameAuto, bool) {
 	if now.Before(*a.Next) {
 		return a, false
 	}
-	next := a.Next.Add(a.Interval())
-	if !next.After(now) {
-		next = now.Add(a.Interval())
-	}
-	next = next.UTC()
+	// Due (or missed while clonarr was down): run once, then the next time
+	// it comes round.
+	next := a.NextAfter(now, time.Local).UTC()
 	a.Next = &next
 	if err := s.Core.Library.SetRenameAuto(inst.ID, a); err != nil {
 		log.Printf("rename: could not save the schedule for %s: %v", inst.Name, err)

@@ -45,11 +45,20 @@
                   <option value="weekly">Weekly</option>
                   <option value="monthly">Monthly</option>
                 </select></label>
+              <label class="rn-auto-field" x-show="renameAutoForm.every === 'weekly'"><span>On</span>
+                <select class="input" x-model="renameAutoForm.weekday">
+                  <option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option>
+                  <option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option>
+                </select></label>
+              <label class="rn-auto-field" x-show="renameAutoForm.every === 'monthly'"><span>Day of the month</span>
+                <input type="number" class="input rn-auto-num" min="1" max="28" x-model="renameAutoForm.day"></label>
+              <label class="rn-auto-field" x-show="renameAutoForm.every"><span>At</span>
+                <input type="time" class="input rn-auto-time" x-model="renameAutoForm.at"></label>
               <label class="rn-auto-field"><span>At most, per run</span>
                 <input type="number" class="input rn-auto-num" min="1" :max="renameAuto.maxLimit" x-model="renameAutoForm.max"></label>
               <label class="rn-auto-field"><span>Skip items tagged</span>
                 <input type="text" class="input rn-auto-text" maxlength="100" x-model="renameAutoForm.ignoreTag" placeholder="none"></label>
-              <div class="rn-auto-help">Each run checks the files as Check files does and renames only what is safe: anything marked to look at first is left alone and counted. The rest past the limit waits for the next run. The first run is one interval after saving.</div>
+              <div class="rn-auto-help">Each run checks the files as Check files does and renames only what is safe: anything marked to look at first is left alone and counted. The rest past the limit waits for the next run. Times are in clonarr's time zone; a run missed while clonarr was down runs once when it is back.</div>
               <div class="rn-auto-warn" x-show="renameAutoForm.every && !(renameAuto.every)">Renaming goes through the Arr and cannot be undone by it: a file name that came with the release is not given back. clonarr's log keeps every old name.</div>
               <div class="rn-auto-actions">
                 <button type="button" class="btn btn-sm btn-primary" :disabled="!!renameAutoSaving || !renameAutoDirty()" @click="saveRenameAuto(mediaInstanceId[activeAppType])">Save</button>

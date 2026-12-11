@@ -60,23 +60,39 @@ export default {
         if (!resp.ok) return;
         const a = await resp.json();
         this.renameAuto = a;
-        this.renameAutoForm = { every: a.every || '', max: String(a.max || 50), ignoreTag: a.ignoreTag || '' };
+        this.renameAutoForm = this._renameAutoFormOf(a);
         if (this.renameAutoFor !== id) this.renameAutoOpen = false;
         this.renameAutoFor = id;
       } catch (e) { /* the row stays as it was */ }
     },
 
+    _renameAutoFormOf(a) {
+      return { every: a.every || '', max: String(a.max || 50), ignoreTag: a.ignoreTag || '',
+        at: a.at || '04:00', weekday: String(a.weekday || 0), day: String(a.day || 1) };
+    },
+
     renameAutoDirty() {
       const a = this.renameAuto, f = this.renameAutoForm;
       if (!a || !f) return false;
-      return (a.every || '') !== f.every || String(a.max) !== String(f.max).trim() || (a.ignoreTag || '') !== f.ignoreTag.trim().toLowerCase();
+      if ((a.every || '') !== f.every) return true;
+      if (!f.every) return false;
+      return String(a.max) !== String(f.max).trim() || (a.ignoreTag || '') !== f.ignoreTag.trim().toLowerCase()
+        || (a.at || '04:00') !== f.at || String(a.weekday || 0) !== f.weekday || String(a.day || 1) !== String(f.day).trim();
+    },
+
+    renameAutoWhen(a) {
+      const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const at = a.at || '04:00';
+      if (a.every === 'daily') return 'Daily at ' + at;
+      if (a.every === 'weekly') return 'Every ' + days[a.weekday || 0] + ' at ' + at;
+      if (a.every === 'monthly') return 'Monthly on day ' + (a.day || 1) + ' at ' + at;
+      return '';
     },
 
     renameAutoSummary() {
       const a = this.renameAuto;
       if (!a || !a.every) return 'Off: files are only renamed when you start it.';
-      const every = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' }[a.every] || a.every;
-      return every + ', at most ' + a.max + ' per run' + (a.ignoreTag ? ', not tagged ' + a.ignoreTag : '')
+      return this.renameAutoWhen(a) + ', at most ' + a.max + ' per run' + (a.ignoreTag ? ', not tagged ' + a.ignoreTag : '')
         + (a.next ? '. Next: ' + new Date(a.next).toLocaleString() : '') + '.';
     },
 
@@ -94,13 +110,14 @@ export default {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/rename/auto', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ every: f.every, max, ignoreTag: f.ignoreTag }),
+          body: JSON.stringify({ every: f.every, max, ignoreTag: f.ignoreTag, at: f.at,
+            weekday: parseInt(f.weekday, 10) || 0, day: parseInt(f.day, 10) || 1 }),
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || resp.statusText);
         if (this.renameAutoFor !== id) return;
         this.renameAuto = data;
-        this.renameAutoForm = { every: data.every || '', max: String(data.max), ignoreTag: data.ignoreTag || '' };
+        this.renameAutoForm = this._renameAutoFormOf(data);
         this.renameAutoOpen = false;
         this.showToast(data.every ? 'Automatic rename saved.' : 'Automatic rename is off.', 'success', 3000);
       } catch (e) {
