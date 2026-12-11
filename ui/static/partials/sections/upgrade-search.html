@@ -229,29 +229,40 @@
                     </div>
                   </template>
 
-                  <div class="up-grabs" x-show="upgradeRun.grabs.length">
-                    <div class="up-label">Grabbed</div>
-                    <template x-for="(g, gi) in upgradeRun.grabs" :key="'g' + gi">
-                      <div class="up-grab">
-                        <div class="up-grab-title" x-text="upgradeGrabLine(g)"></div>
-                        <div class="up-grab-row"><span class="up-old">Old</span><span x-text="(g.oldQuality || '?') + ' · score ' + upgradeScore(g.oldScore) + (g.oldRelease ? ' · ' + g.oldRelease : '')"></span></div>
-                        <div class="up-grab-row" x-show="g.oldCfs && g.oldCfs.length"><span class="up-old"></span><span class="rn-muted" x-text="(g.oldCfs || []).join(', ')"></span></div>
-                        <div class="up-grab-row"><span class="up-new">New</span><span x-text="(g.newQuality || '?') + ' · score ' + upgradeScore(g.newScore) + ' · ' + g.release"></span></div>
-                        <div class="up-grab-row" x-show="g.newCfs && g.newCfs.length"><span class="up-new"></span><span class="rn-muted" x-text="(g.newCfs || []).join(', ')"></span></div>
-                      </div>
-                    </template>
-                  </div>
-
                   <div class="up-list-block" x-show="(upgradeRun.results || []).length">
-                    <div class="up-label">Searched</div>
-                    <template x-for="(res, ri) in (upgradeRun.results || [])" :key="'r' + ri">
-                      <div class="up-result" :class="'up-result-' + res.outcome">
-                        <div class="up-grab-title" x-text="res.title"></div>
-                        <div class="up-grab-row" x-show="res.files"><span class="up-old">Has</span><span x-text="(res.quality || '?') + ' · score ' + upgradeScore(res.score) + (res.release ? ' · ' + res.release : '') + (res.files > 1 ? ' (lowest of ' + res.files + ' files)' : '')"></span></div>
-                        <div class="up-grab-row" x-show="!res.files"><span class="up-old">Has</span><span>no file</span></div>
-                        <div class="up-grab-row"><span class="up-old">Result</span><span class="up-result-note" x-text="res.note"></span></div>
-                      </div>
-                    </template>
+                    <div class="up-filter" role="group" aria-label="Show">
+                      <template x-for="f in upgradeRunFilters()" :key="f.key">
+                        <button type="button" class="up-chip" :class="{ on: upgradeRunFilter === f.key }" x-show="f.key === 'all' || f.n > 0"
+                                @click="upgradeRunFilter = f.key" x-text="f.label + ' ' + f.n"></button>
+                      </template>
+                    </div>
+                    <div class="up-res-list">
+                      <template x-for="row in upgradeRunRows()" :key="'r' + row.i">
+                        <div class="up-res" :class="'up-res-' + upgradeResultState(row.res).kind">
+                          <button type="button" class="up-res-line" :disabled="!row.grabs.length" @click="upgradeToggleRow(row.i)"
+                                  :aria-expanded="row.grabs.length ? (upgradeRowOpen[row.i] ? 'true' : 'false') : null">
+                            <svg class="up-fold-chev" :class="{ open: upgradeRowOpen[row.i], hide: !row.grabs.length }" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+                            <span class="up-res-time" x-text="row.res.at ? new Date(row.res.at).toLocaleTimeString() : ''"></span>
+                            <span class="up-res-title" x-text="row.res.title"></span>
+                            <span class="up-res-score" x-text="upgradeResultScore(row.res, row.grabs)"></span>
+                            <span class="up-res-state" x-text="upgradeResultState(row.res).text"></span>
+                          </button>
+                          <div class="up-res-detail" x-show="upgradeRowOpen[row.i] && row.grabs.length">
+                            <template x-for="(g, gi) in row.grabs" :key="'g' + gi">
+                              <div class="up-grab">
+                                <div class="up-grab-title" x-show="row.grabs.length > 1 || g.episodes" x-text="upgradeGrabLine(g)"></div>
+                                <div class="up-grab-row"><span class="up-old">Old</span><span x-text="(g.oldQuality || '?') + ' · score ' + upgradeScore(g.oldScore) + (g.oldRelease ? ' · ' + g.oldRelease : '')"></span></div>
+                                <div class="up-grab-row" x-show="g.oldCfs && g.oldCfs.length"><span class="up-old"></span><span class="rn-muted" x-text="(g.oldCfs || []).join(', ')"></span></div>
+                                <div class="up-grab-row"><span class="up-new">New</span><span x-text="(g.newQuality || '?') + ' · score ' + upgradeScore(g.newScore) + ' · ' + g.release"></span></div>
+                                <div class="up-grab-row" x-show="g.newCfs && g.newCfs.length"><span class="up-new"></span><span class="rn-muted" x-text="(g.newCfs || []).join(', ')"></span></div>
+                                <div class="up-grab-row"><span class="up-old">Status</span><span x-text="upgradeGrabStatus(g)"></span></div>
+                              </div>
+                            </template>
+                          </div>
+                        </div>
+                      </template>
+                      <div class="rn-muted" x-show="!upgradeRunRows().length">None.</div>
+                    </div>
                   </div>
                   <div class="up-list-block" x-show="upgradeRun.held.length">
                     <div class="up-label">Held back: a download is in the queue</div>
@@ -292,19 +303,25 @@
               </div>
               <div class="up-help">What Upgrade Search has searched, grabbed and imported on this instance, newest first.</div>
               <div class="rn-muted" x-show="!upgradeHistory.length">Nothing yet.</div>
+              <div class="up-filter" role="group" aria-label="Show" x-show="upgradeHistory.length">
+                <template x-for="f in upgradeHistoryFilters()" :key="f.key">
+                  <button type="button" class="up-chip" :class="{ on: upgradeHistoryFilter === f.key }" x-show="f.key === 'all' || f.key !== 'grab-failed' || f.n > 0"
+                          @click="upgradeHistoryFilter = f.key; upgradeHistoryAll = false" x-text="f.label + ' ' + f.n"></button>
+                </template>
+              </div>
               <div class="up-history" x-show="upgradeHistory.length">
                 <template x-for="(e, ei) in upgradeHistoryShown()" :key="'h' + ei">
                   <div class="up-history-row">
                     <span class="up-history-time" x-text="new Date(e.t).toLocaleString()"></span>
                     <span class="up-history-kind" :class="'up-kind-' + e.k" x-text="upgradeHistoryKind(e)"></span>
-                    <span class="up-history-title" x-text="e.title + (e.note && e.k !== 'search' ? ' ' + e.note : '')"></span>
+                    <span class="up-history-title" x-text="e.title + (e.note && e.k !== 'search' && e.k !== 'grab-failed' ? ' ' + e.note : '')"></span>
                     <span class="up-history-what" x-text="upgradeHistoryWhat(e)"></span>
                   </div>
                 </template>
               </div>
-              <button type="button" class="btn btn-sm up-history-more" x-show="upgradeHistory.length > upgradeHistoryFirst"
+              <button type="button" class="btn btn-sm up-history-more" x-show="upgradeHistoryFiltered().length > upgradeHistoryFirst"
                       @click="upgradeHistoryAll = !upgradeHistoryAll"
-                      x-text="upgradeHistoryAll ? 'Show the latest ' + upgradeHistoryFirst : 'Show all (' + upgradeHistory.length + ')'"></button>
+                      x-text="upgradeHistoryAll ? 'Show the latest ' + upgradeHistoryFirst : 'Show all (' + upgradeHistoryFiltered().length + ')'"></button>
             </div>
 
             <!-- Confirm before searching: lists what will be searched. -->

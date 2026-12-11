@@ -94,6 +94,9 @@ const (
 	UpgradeGrabbed     = "grabbed"
 	UpgradeImported    = "imported"
 	UpgradeNotImported = "not-imported"
+	// UpgradeStuck is shown on a grab still waiting in the queue with a
+	// reason; it stays "grabbed" in the state.
+	UpgradeStuck = "stuck"
 )
 
 // UpgradeGrab is one release a search grabbed, against what it replaces.
@@ -231,6 +234,9 @@ type UpgradeRunner struct {
 	runs   map[string]*upgradeRunState
 	Timing UpgradeTiming
 	now    func() time.Time
+	// work is held, per instance, by a run while it goes and by a grab
+	// follow-up, so the two never touch the state file at once.
+	work map[string]*sync.Mutex
 }
 
 type upgradeRunState struct {
@@ -240,7 +246,7 @@ type upgradeRunState struct {
 
 // NewUpgradeRunner makes a runner with the script's timings.
 func NewUpgradeRunner() *UpgradeRunner {
-	return &UpgradeRunner{runs: map[string]*upgradeRunState{}, Timing: defaultUpgradeTiming, now: time.Now}
+	return &UpgradeRunner{runs: map[string]*upgradeRunState{}, Timing: defaultUpgradeTiming, now: time.Now, work: map[string]*sync.Mutex{}}
 }
 
 // GetRun returns a copy of the instance's latest run, or nil.
@@ -296,6 +302,20 @@ func (ur *UpgradeRunner) Forget(instanceID string) {
 		st.cancel()
 	}
 	delete(ur.runs, instanceID)
+}
+
+func (ur *UpgradeRunner) workLock(instanceID string) *sync.Mutex {
+	ur.mu.Lock()
+	defer ur.mu.Unlock()
+	if ur.work == nil {
+		ur.work = map[string]*sync.Mutex{}
+	}
+	lk := ur.work[instanceID]
+	if lk == nil {
+		lk = &sync.Mutex{}
+		ur.work[instanceID] = lk
+	}
+	return lk
 }
 
 func (ur *UpgradeRunner) update(fn func()) {
@@ -361,6 +381,9 @@ func (ur *UpgradeRunner) StartRun(shutdown context.Context, instanceID, appType 
 				deps.Done()
 			}
 		}()
+		lk := ur.workLock(instanceID)
+		lk.Lock()
+		defer lk.Unlock()
 		r := &upgradeRunner{ur: ur, run: run, appType: appType, w: w, s: s, t: timing, ctx: stopCtx,
 			store: deps.Store, record: deps.Record, alive: deps.Alive, instanceID: instanceID, now: ur.now}
 		if err := r.do(); err != nil {
@@ -699,6 +722,8 @@ type UpgradeResult struct {
 	Release string `json:"release,omitempty"`
 	Files   int    `json:"files"`
 	Grabs   int    `json:"grabs"`
+	// At is when the search finished (or stopped).
+	At time.Time `json:"at"`
 }
 
 // result records what a search came to, on the run and in the library log.
@@ -707,7 +732,7 @@ func (r *upgradeRunner) result(id int, name string, before UpgradeSnapshot, grab
 	var had UpgradeGrab
 	describeOld(&had, before.Files)
 	res := UpgradeResult{ItemID: id, Title: name, Quality: had.OldQuality, Score: had.OldScore,
-		Release: had.OldRelease, Files: len(before.Files), Grabs: len(grabs)}
+		Release: had.OldRelease, Files: len(before.Files), Grabs: len(grabs), At: r.now().UTC()}
 	switch {
 	case note != "":
 		res.Outcome, res.Note = UpgradeResultNotDone, note
@@ -1162,12 +1187,14 @@ func (r *upgradeRunner) follow() error {
 				p.Why = p.Why[:200]
 			}
 			notImported = append(notImported, p)
+			events = append(events, grabFailedEvent(p, h.Date))
 			continue
 		}
 		if now.Sub(p.Grabbed) > r.t.Follow {
 			p.Status = UpgradeNotImported
 			p.Why = fmt.Sprintf("not imported after %d days", int(r.t.Follow.Hours()/24))
 			notImported = append(notImported, p)
+			events = append(events, grabFailedEvent(p, now.UTC()))
 			continue
 		}
 		still = append(still, p)
@@ -1195,6 +1222,72 @@ func (r *upgradeRunner) follow() error {
 
 // stuckReason returns the Arr's messages for a download stuck in its queue,
 // or "" when it is not stuck.
+func grabFailedEvent(p UpgradeGrab, at time.Time) LibraryEvent {
+	return LibraryEvent{Time: at, Kind: LibraryEventGrabFailed, Item: p.ItemID, Title: p.Title,
+		From: p.OldRelease, To: p.Release, OldQuality: p.OldQuality, NewQuality: p.NewQuality,
+		OldScore: p.OldScore, Note: p.Why, Key: "failed:" + p.Download}
+}
+
+// UpgradeFollowEvery is how often grabs still waiting to import are
+// checked between runs.
+const UpgradeFollowEvery = 10 * time.Minute
+
+// FollowGrabs checks the grabs earlier runs left waiting, between runs: what
+// imported, failed or is stuck. It only reads from the Arr. It does nothing
+// when nothing is waiting, or while a run goes on the instance (the run
+// checks them itself). The latest run's grabs show the outcome.
+func (ur *UpgradeRunner) FollowGrabs(instanceID, appType string, w UpgradeWriter, deps UpgradeRunDeps) error {
+	if deps.Store == nil {
+		return errors.New("no library store")
+	}
+	lk := ur.workLock(instanceID)
+	if !lk.TryLock() {
+		return nil
+	}
+	defer lk.Unlock()
+	st, err := deps.Store.UpgradeStateFor(instanceID)
+	if err != nil || len(st.Pending) == 0 {
+		return err
+	}
+	scratch := &UpgradeRun{ID: fmt.Sprintf("upgrade-follow-%d", time.Now().UnixNano()), InstanceID: instanceID, AppType: appType}
+	r := &upgradeRunner{ur: ur, run: scratch, appType: appType, w: w, t: ur.Timing, ctx: context.Background(),
+		store: deps.Store, record: deps.Record, alive: deps.Alive, instanceID: instanceID, now: ur.now, state: st}
+	if err := r.follow(); err != nil {
+		return err
+	}
+	ur.update(func() {
+		if last := ur.runs[instanceID]; last != nil && !last.run.Running {
+			markGrabs(last.run, scratch, r.state.Pending)
+		}
+	})
+	return nil
+}
+
+// markGrabs sets, on a finished run's grabs, what became of them.
+func markGrabs(run, found *UpgradeRun, waiting []UpgradeGrab) {
+	by := map[string]UpgradeGrab{}
+	for _, g := range waiting {
+		g.Status, g.Why = UpgradeGrabbed, ""
+		by[g.Download] = g
+	}
+	for _, g := range found.Imported {
+		by[g.Download] = g
+	}
+	for _, g := range found.NotImported {
+		by[g.Download] = g
+	}
+	for _, g := range found.Stuck {
+		g.Status = UpgradeStuck
+		by[g.Download] = g
+	}
+	for i, g := range run.Grabs {
+		if f, ok := by[g.Download]; ok && g.Download != "" {
+			run.Grabs[i].Status, run.Grabs[i].Why = f.Status, f.Why
+			run.Grabs[i].ImportedQuality, run.Grabs[i].ImportedScore = f.ImportedQuality, f.ImportedScore
+		}
+	}
+}
+
 func stuckReason(queue []arr.ArrQueueRecord, download string) string {
 	if download == "" {
 		return ""

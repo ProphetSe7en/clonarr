@@ -1006,6 +1006,8 @@ export function clonarr() {
       // tab is hidden.
       this.loadUpgradeActive();
       setInterval(() => { if (!document.hidden) this.loadUpgradeActive(); }, 5000);
+      // Upgrade Search page: pick up what the background grab follow-up found.
+      setInterval(() => this.upgradeStatusTick(), 60000);
       // Initial-state coverage: the watchers above only fire when
       // currentSection / advancedTab actually CHANGE. If the user
       // landed on the scoring tab from URL/localStorage at boot, the

@@ -495,6 +495,26 @@ func main() {
 		}
 	})
 
+	// Upgrade Search grab follow-up: between runs, check every
+	// core.UpgradeFollowEvery whether grabs a run left waiting have imported.
+	// Read only towards the Arr; nothing to do when nothing waits.
+	utils.SafeGo("upgrade-grab-follow", func() {
+		first := time.NewTimer(time.Minute)
+		defer first.Stop()
+		tick := time.NewTicker(core.UpgradeFollowEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-first.C:
+				server.RunUpgradeFollow()
+			case <-tick.C:
+				server.RunUpgradeFollow()
+			}
+		}
+	})
+
 	// Middleware chain — outermost first:
 	//   [BasePath] → SecurityHeaders → CSRF → Auth → mux
 	// withBasePath wraps the chain only when URL_BASE is set: it 301-redirects

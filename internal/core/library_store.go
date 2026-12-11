@@ -45,6 +45,7 @@ const (
 	LibraryEventSearch       = "search"        // clonarr asked the Arr to search
 	LibraryEventGrab         = "grab"          // a search grabbed a release
 	LibraryEventUpgrade      = "upgrade"       // a file was replaced by a better one
+	LibraryEventGrabFailed   = "grab-failed"   // a grab clonarr followed never imported
 )
 
 // Where an event came from.

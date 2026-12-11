@@ -180,14 +180,7 @@ func (s *Server) handleUpgradeRunStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := inst.ID
-	record := func(events []core.LibraryEvent) {
-		if _, ok := s.Core.Config.GetInstance(id); !ok {
-			return
-		}
-		if _, err := lib.AppendEvents(id, events, time.Time{}); err != nil {
-			log.Printf("upgrade: could not write %d event(s) to the library log: %v", len(events), err)
-		}
-	}
+	record := s.upgradeRecord(id)
 	ctx, cancel := context.WithCancel(context.Background())
 	if ch := s.Core.ShutdownCh; ch != nil {
 		go func() {
@@ -202,10 +195,7 @@ func (s *Server) handleUpgradeRunStart(w http.ResponseWriter, r *http.Request) {
 	run, err := s.Core.UpgradeRuns.StartRun(ctx, inst.ID, inst.Type, client, set, core.UpgradeRunDeps{
 		Store:  lib,
 		Record: record,
-		Alive: func() bool {
-			_, ok := s.Core.Config.GetInstance(id)
-			return ok
-		},
+		Alive:  s.upgradeAlive(id),
 		Done: func() {
 			cancel()
 			if run := s.Core.UpgradeRuns.GetRun(id); run != nil {
@@ -261,6 +251,48 @@ func (s *Server) handleUpgradeRunGet(w http.ResponseWriter, r *http.Request) {
 
 // handleUpgradeRunning lists the upgrade search runs in progress on any
 // instance, for the sidebar. Read from memory only; it never asks an Arr.
+// upgradeRecord writes a run's events to the instance's library log, while
+// the instance exists.
+func (s *Server) upgradeRecord(id string) func([]core.LibraryEvent) {
+	return func(events []core.LibraryEvent) {
+		if _, ok := s.Core.Config.GetInstance(id); !ok {
+			return
+		}
+		if _, err := s.Core.Library.AppendEvents(id, events, time.Time{}); err != nil {
+			log.Printf("upgrade: could not write %d event(s) to the library log: %v", len(events), err)
+		}
+	}
+}
+
+func (s *Server) upgradeAlive(id string) func() bool {
+	return func() bool {
+		_, ok := s.Core.Config.GetInstance(id)
+		return ok
+	}
+}
+
+// RunUpgradeFollow checks, on every instance with grabs waiting from an
+// upgrade search, whether they imported. Read only towards the Arr; called
+// every core.UpgradeFollowEvery.
+func (s *Server) RunUpgradeFollow() {
+	for _, inst := range s.Core.Config.Get().Instances {
+		if inst.Type != "radarr" && inst.Type != "sonarr" {
+			continue
+		}
+		st, err := s.Core.Library.UpgradeStateFor(inst.ID)
+		if err != nil || len(st.Pending) == 0 {
+			continue
+		}
+		client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+		err = s.Core.UpgradeRuns.FollowGrabs(inst.ID, inst.Type, client, core.UpgradeRunDeps{
+			Store: s.Core.Library, Record: s.upgradeRecord(inst.ID), Alive: s.upgradeAlive(inst.ID),
+		})
+		if err != nil {
+			log.Printf("upgrade: could not check the waiting grabs on %s: %v", inst.Name, err)
+		}
+	}
+}
+
 func (s *Server) handleUpgradeRunning(w http.ResponseWriter, r *http.Request) {
 	out := []core.UpgradeRunning{}
 	for _, run := range s.Core.UpgradeRuns.Running() {
@@ -307,7 +339,7 @@ func (s *Server) handleUpgradeHistory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Instance not found")
 		return
 	}
-	events, err := s.Core.Library.ListEvents(id, time.Time{}, core.LibraryEventSearch, core.LibraryEventGrab, core.LibraryEventUpgrade)
+	events, err := s.Core.Library.ListEvents(id, time.Time{}, core.LibraryEventSearch, core.LibraryEventGrab, core.LibraryEventUpgrade, core.LibraryEventGrabFailed)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not read the library log")
 		return

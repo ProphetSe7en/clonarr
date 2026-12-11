@@ -50,6 +50,9 @@ export default {
     _upgradeRunPoll: null,
     upgradeHistory: [],
     upgradeHistoryAll: false,
+    upgradeHistoryFilter: 'all',
+    upgradeRunFilter: 'all',
+    upgradeRowOpen: {},
     upgradeHistoryFirst: UPGRADE_HISTORY_FIRST,
     upgradeTagsOpen: false,
     _upgradeSaved: '',
@@ -76,6 +79,9 @@ export default {
         this.upgradeSet = { ...data.settings, tags: data.settings.tags || [], excludeTags: data.settings.excludeTags || [], qualityProfiles: data.settings.qualityProfiles || [] };
         this.upgradeTagsOpen = this.upgradeSet.tags.length > 0 || this.upgradeSet.excludeTags.length > 0;
         this.upgradeHistoryAll = false;
+        this.upgradeHistoryFilter = 'all';
+        this.upgradeRunFilter = 'all';
+        this.upgradeRowOpen = {};
         this.upgradeConfigured = data.configured;
         this.upgradeCountInput = data.configured ? String(data.settings.count) : '';
         this._upgradeSaved = this._upgradeFormKey();
@@ -126,12 +132,13 @@ export default {
       const had = (e.oq || e.os !== undefined) ? (e.oq || '?') + ', score ' + this.upgradeScore(e.os) : '';
       if (e.k === 'search') return 'Searched' + (had ? ' (had ' + had + ')' : '') + ': ' + (e.note || '');
       if (e.k === 'grab') return 'Grabbed ' + (e.nq || '?') + ', score ' + this.upgradeScore(e.ns) + (had ? ' (had ' + had + ')' : '') + ': ' + (e.to || '');
+      if (e.k === 'grab-failed') return 'Did not import: ' + (e.note || '') + (e.to ? ' (' + e.to + ')' : '');
       if (e.k === 'upgrade') return 'Imported ' + (e.nq || '?') + ', score ' + this.upgradeScore(e.ns) + (had ? ' (was ' + had + ')' : '') + ': ' + (e.to || '');
       return e.note || e.k;
     },
 
     upgradeHistoryKind(e) {
-      return { search: 'Search', grab: 'Grab', upgrade: 'Upgrade' }[e.k] || e.k;
+      return { search: 'Search', grab: 'Grab', upgrade: 'Imported', 'grab-failed': 'Failed' }[e.k] || e.k;
     },
 
     // --- Runs ---
@@ -142,7 +149,9 @@ export default {
         if (!resp.ok) return;
         const run = await resp.json();
         if (this.upgradeFor !== id) return;
+        const prev = this.upgradeRun;
         this.upgradeRun = run.never ? null : run;
+        if (!prev || !run.id || prev.id !== run.id) { this.upgradeRowOpen = {}; this.upgradeRunFilter = 'all'; }
         if (run.running) this._upgradeFollowRun(id);
       } catch (e) { /* shown on the next poll */ }
     },
@@ -192,6 +201,8 @@ export default {
         this.upgradeConfirm = false;
         if (this.upgradeFor !== id) return;
         this.upgradeRun = data;
+        this.upgradeRowOpen = {};
+        this.upgradeRunFilter = 'all';
         this._upgradeFollowRun(id);
         this.loadUpgradeActive();
       } catch (e) {
@@ -429,8 +440,91 @@ export default {
       return parts.length ? parts.join('; ') : 'any tag';
     },
 
+    upgradeHistoryFiltered() {
+      const f = this.upgradeHistoryFilter;
+      return f === 'all' ? this.upgradeHistory : this.upgradeHistory.filter(e => e.k === f);
+    },
+
     upgradeHistoryShown() {
-      return this.upgradeHistoryAll ? this.upgradeHistory : this.upgradeHistory.slice(0, UPGRADE_HISTORY_FIRST);
+      const list = this.upgradeHistoryFiltered();
+      return this.upgradeHistoryAll ? list : list.slice(0, UPGRADE_HISTORY_FIRST);
+    },
+
+    upgradeHistoryFilters() {
+      const n = (k) => this.upgradeHistory.filter(e => e.k === k).length;
+      return [
+        { key: 'all', label: 'All', n: this.upgradeHistory.length },
+        { key: 'grab', label: 'Grabbed', n: n('grab') },
+        { key: 'upgrade', label: 'Imported', n: n('upgrade') },
+        { key: 'grab-failed', label: 'Did not import', n: n('grab-failed') },
+      ];
+    },
+
+    // --- The last run's searches, one row each ---
+
+    upgradeResultGrabs(res) {
+      return ((this.upgradeRun && this.upgradeRun.grabs) || []).filter(g => g.itemId === res.itemId);
+    },
+
+    // What a search came to now, following its grabs: kind for the colour,
+    // text for the row.
+    upgradeResultState(res) {
+      if (res.outcome !== 'grabbed') return { kind: res.outcome, text: res.note || '' };
+      const gs = this.upgradeResultGrabs(res);
+      const has = (s) => gs.some(g => g.status === s);
+      if (gs.length && gs.every(g => g.status === 'imported')) return { kind: 'imported', text: 'Imported' };
+      if (has('not-imported')) return { kind: 'failed', text: 'Did not import: ' + (gs.find(g => g.status === 'not-imported').why || '') };
+      if (has('stuck')) return { kind: 'grabbed', text: 'Stuck in the queue: ' + (gs.find(g => g.status === 'stuck').why || '') };
+      return { kind: 'grabbed', text: 'Grabbed, waiting for import' };
+    },
+
+    upgradeResultScore(res, gs) {
+      const old = this.upgradeScore(res.score);
+      if (res.outcome !== 'grabbed' || !gs.length) return res.score === undefined || res.score === null ? '' : old;
+      const g = gs[gs.length - 1];
+      const nw = g.status === 'imported' && g.importedScore !== undefined ? g.importedScore : g.newScore;
+      return old + ' → ' + this.upgradeScore(nw);
+    },
+
+    upgradeGrabStatus(g) {
+      if (g.status === 'imported') return 'Imported as ' + (g.importedQuality || '?') + ', score ' + this.upgradeScore(g.importedScore);
+      if (g.status === 'not-imported') return 'Did not import: ' + (g.why || '');
+      if (g.status === 'stuck') return 'Stuck in the queue: ' + (g.why || '');
+      return 'Grabbed, waiting for import. Checked every 10 minutes.';
+    },
+
+    upgradeRunRows() {
+      const rs = (this.upgradeRun && this.upgradeRun.results) || [];
+      const f = this.upgradeRunFilter;
+      return rs.map((res, i) => ({ res, i, grabs: this.upgradeResultGrabs(res) }))
+        .filter(r => f === 'all' || (f === 'grabbed' ? r.res.outcome === 'grabbed' : r.res.outcome === f));
+    },
+
+    upgradeRunFilters() {
+      const rs = (this.upgradeRun && this.upgradeRun.results) || [];
+      const n = (o) => rs.filter(r => r.outcome === o).length;
+      return [
+        { key: 'all', label: 'All', n: rs.length },
+        { key: 'grabbed', label: 'Grabbed', n: n('grabbed') },
+        { key: 'nothing', label: 'Nothing better', n: n('nothing') },
+        { key: 'not-done', label: 'Not done', n: n('not-done') },
+      ];
+    },
+
+    upgradeToggleRow(i) {
+      this.upgradeRowOpen = { ...this.upgradeRowOpen, [i]: !this.upgradeRowOpen[i] };
+    },
+
+    // While grabs wait to import, the page picks up what the background
+    // follow-up found. Memory and file reads in clonarr only.
+    upgradeStatusTick() {
+      const id = this.upgradeFor;
+      if (!id || document.hidden || this.currentSection !== 'media-management' || this.getMediaTab(this.activeAppType) !== 'upgrade') return;
+      if (this.upgradeRun && this.upgradeRun.running) return;
+      if (!(this.upgradeState && this.upgradeState.pending && this.upgradeState.pending.length)) return;
+      this.loadUpgradeRun(id);
+      this.loadUpgradeState(id);
+      this.loadUpgradeHistory(id);
     },
 
     upgradeLeftOutLines(p) {

@@ -39,6 +39,8 @@ type fakeUpgradeArr struct {
 	searched []arr.SearchCommand
 	edits    []string
 	getErr   error
+	// historyErr, if set, is what a history read answers.
+	historyErr error
 }
 
 func newFakeUpgradeArr(appType string, titles ...string) *fakeUpgradeArr {
@@ -208,6 +210,9 @@ func (f *fakeUpgradeArr) GetCommand(id int) (*arr.ArrCommand, error) {
 func (f *fakeUpgradeArr) ListHistorySince(since time.Time, ev string) ([]arr.ArrHistoryRecord, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.historyErr != nil {
+		return nil, f.historyErr
+	}
 	var out []arr.ArrHistoryRecord
 	for _, h := range f.history {
 		if h.EventType == ev && !h.Date.Before(since) {
@@ -643,5 +648,83 @@ func TestUpgradeRunResults(t *testing.T) {
 	}
 	if strings.Join(notes, "|") != "Alpha: nothing better found|Bravo: grabbed B.GOOD" {
 		t.Errorf("search events: %v", notes)
+	}
+}
+
+// Between runs, FollowGrabs finds what the last run's grabs came to and
+// marks them on that run; a failed one is logged too.
+func TestUpgradeFollowGrabsBetweenRuns(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	f.grab[1] = "Alpha.2020.1080p.WEB-DL-GOOD"
+	f.grab[2] = "Bravo.2020.1080p.WEB-DL-GOOD"
+	r := h.run(f, UpgradeSettings{Count: 2})
+	if len(r.Grabs) != 2 || r.Results[0].At.IsZero() {
+		t.Fatalf("grabs: %+v results: %+v", r.Grabs, r.Results)
+	}
+	deps := UpgradeRunDeps{Store: h.store, Record: func(ev []LibraryEvent) {
+		h.mu.Lock()
+		h.events = append(h.events, ev...)
+		h.mu.Unlock()
+	}}
+	// Nothing yet: both still waiting.
+	if err := h.ur.FollowGrabs("inst", "radarr", f, deps); err != nil {
+		t.Fatal(err)
+	}
+	if g := h.ur.GetRun("inst").Grabs; g[0].Status != UpgradeGrabbed || g[1].Status != UpgradeGrabbed {
+		t.Fatalf("still waiting: %+v", g)
+	}
+	f.mu.Lock()
+	f.history = append(f.history,
+		arr.ArrHistoryRecord{EventType: arr.HistoryImported, Date: time.Now().UTC(), MovieID: 1, DownloadID: r.Grabs[0].Download,
+			CustomFormatScore: 1500, Quality: &arr.ArrFileQuality{Quality: arr.ArrQualityRef{Name: "WEBDL-1080p"}}},
+		arr.ArrHistoryRecord{EventType: arr.HistoryDownloadFailed, Date: time.Now().UTC(), MovieID: 2, DownloadID: r.Grabs[1].Download,
+			Data: map[string]string{"message": "tracker said no"}})
+	f.mu.Unlock()
+	if err := h.ur.FollowGrabs("inst", "radarr", f, deps); err != nil {
+		t.Fatal(err)
+	}
+	g := h.ur.GetRun("inst").Grabs
+	if g[0].Status != UpgradeImported || g[0].ImportedScore == nil || *g[0].ImportedScore != 1500 {
+		t.Errorf("import not marked: %+v", g[0])
+	}
+	if g[1].Status != UpgradeNotImported || g[1].Why != "tracker said no" {
+		t.Errorf("failure not marked: %+v", g[1])
+	}
+	st, _ := h.store.UpgradeStateFor("inst")
+	if len(st.Pending) != 0 {
+		t.Errorf("nothing should wait now: %+v", st.Pending)
+	}
+	kinds := map[string]bool{}
+	for _, e := range h.events {
+		kinds[e.Kind] = true
+		if e.Kind == LibraryEventGrabFailed && !strings.HasPrefix(e.RunID, "upgrade-") {
+			t.Errorf("follow-up events must carry an upgrade run id: %q", e.RunID)
+		}
+	}
+	if !kinds[LibraryEventUpgrade] || !kinds[LibraryEventGrabFailed] {
+		t.Errorf("library log kinds: %v", kinds)
+	}
+	// Nothing waiting: no reads at all.
+	f.mu.Lock()
+	f.historyErr = fmt.Errorf("should not be asked")
+	f.mu.Unlock()
+	if err := h.ur.FollowGrabs("inst", "radarr", f, deps); err != nil {
+		t.Errorf("nothing waiting should not ask the Arr: %v", err)
+	}
+}
+
+// A follow-up skips while a run holds the instance.
+func TestUpgradeFollowGrabsSkipsDuringRun(t *testing.T) {
+	h := newUpgradeHarness(t)
+	_ = h.store.SetUpgradeState("inst", UpgradeState{Pending: []UpgradeGrab{{ItemID: 1, Title: "Alpha", Download: "DLA", Grabbed: time.Now().UTC()}}})
+	f := newFakeUpgradeArr("radarr", "Alpha")
+	f.historyErr = fmt.Errorf("should not be asked")
+	lk := h.ur.workLock("inst")
+	lk.Lock()
+	err := h.ur.FollowGrabs("inst", "radarr", f, UpgradeRunDeps{Store: h.store})
+	lk.Unlock()
+	if err != nil {
+		t.Errorf("should skip quietly while a run goes: %v", err)
 	}
 }
