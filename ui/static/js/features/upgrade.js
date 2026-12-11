@@ -14,6 +14,9 @@ const UPGRADE_LEFT_OUT = [
   ['noDate', 'with no release date'],
 ];
 
+// How long a shown plan is reused by the Search now confirm.
+const UPGRADE_PLAN_FRESH = 2 * 60 * 1000;
+
 // History rows shown before "Show all".
 const UPGRADE_HISTORY_FIRST = 20;
 
@@ -33,6 +36,9 @@ export default {
     upgradePlanLoading: false,
     upgradePlanError: '',
     _upgradePlanReq: 0,
+    // When the shown plan was read, and with which saved settings.
+    _upgradePlanAt: 0,
+    _upgradePlanKey: '',
     upgradeRun: null,
     upgradeConfirm: false,
     upgradeConfirmLoading: false,
@@ -150,12 +156,17 @@ export default {
       } catch (e) { /* not essential */ }
     },
 
-    // The confirm opens at once and reads the list fresh inside it, so the
-    // list is what the run is about to search.
+    // The confirm opens at once. The list shown is reused when it was read
+    // in the last UPGRADE_PLAN_FRESH ms with the same saved settings;
+    // otherwise it is read again inside the confirm. The run itself always
+    // reads the library again before it searches.
     async upgradeOpenConfirm() {
       const id = this.upgradeFor;
       if (!id || this.upgradeDirty()) return;
       this.upgradeConfirm = true;
+      const fresh = this.upgradePlan && !this.upgradePlanError && !this.upgradePlanLoading &&
+        this._upgradePlanKey === id + '|' + this._upgradeSaved && Date.now() - this._upgradePlanAt < UPGRADE_PLAN_FRESH;
+      if (fresh) return;
       this.upgradeConfirmLoading = true;
       try {
         await this.loadUpgradePlan();
@@ -368,7 +379,11 @@ export default {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/plan');
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || ('The instance did not answer in time (' + resp.status + ')'));
-        if (current()) this.upgradePlan = data;
+        if (current()) {
+          this.upgradePlan = data;
+          this._upgradePlanAt = Date.now();
+          this._upgradePlanKey = id + '|' + this._upgradeSaved;
+        }
       } catch (e) {
         if (current()) {
           this.upgradePlan = null;
