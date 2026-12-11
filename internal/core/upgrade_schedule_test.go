@@ -82,3 +82,22 @@ func TestUpgradeNoticeLongRunStaysShort(t *testing.T) {
 		t.Errorf("len %d, no overflow line", len(n.Message))
 	}
 }
+
+func TestUpgradeNoticePlainAndFailedCap(t *testing.T) {
+	run := &UpgradeRun{AppType: "radarr", Searched: []string{"a"}}
+	for i := 0; i < 50; i++ {
+		run.Failed = append(run.Failed, strings.Repeat("f", 300))
+		run.Grabs = append(run.Grabs, UpgradeGrab{Title: strings.Repeat("T", 40), Release: "R", NewScore: 1})
+	}
+	n := UpgradeNotice(run, "Radarr")
+	if len(n.Message) > 4096 || !strings.Contains(n.Message, "… and 40 more") {
+		t.Errorf("failed list not capped: len %d", len(n.Message))
+	}
+	if len(n.Plain) > 1024 || strings.Contains(n.Plain, "**") || strings.Contains(n.Plain, "```") {
+		t.Errorf("plain text: len %d\n%s", len(n.Plain), n.Plain)
+	}
+	s := UpgradeSettings{Count: 1, EveryHours: 500}.Normalize()
+	if err := s.Validate(); err != nil {
+		t.Errorf("interval checked while off: %v", err)
+	}
+}

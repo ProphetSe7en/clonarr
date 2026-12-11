@@ -102,6 +102,9 @@ func (s *Server) handleUpgradeSettingsPut(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// The scheduler reads and moves the same schedule.
+	upgradeSchedMu.Lock()
+	defer upgradeSchedMu.Unlock()
 	prev, prevOK, _ := s.Core.Library.UpgradeSettingsFor(inst.ID)
 	if err := s.Core.Library.SetUpgradeSettings(inst.ID, set); err != nil {
 		log.Printf("upgrade: save settings for %s: %v", inst.ID, err)
@@ -200,6 +203,9 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 	if !configured {
 		return nil, http.StatusConflict, errors.New("set how many to search each run first")
 	}
+	if auto && !set.Auto {
+		return nil, http.StatusConflict, errors.New("automatic runs were turned off")
+	}
 	if err := set.Validate(); err != nil {
 		return nil, http.StatusConflict, errors.New("the saved settings are not valid: " + err.Error())
 	}
@@ -236,6 +242,8 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 		}()
 	}
 	name := inst.Name
+	// The run's id, for Done: by then a new run may have started.
+	runID := make(chan string, 1)
 	run, err := s.Core.UpgradeRuns.StartRun(ctx, inst.ID, inst.Type, client, set, core.UpgradeRunDeps{
 		Store:  lib,
 		Record: record,
@@ -243,7 +251,8 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 		Auto:   auto,
 		Done: func() {
 			cancel()
-			if run := s.Core.UpgradeRuns.GetRun(id); run != nil {
+			want := <-runID
+			if run := s.Core.UpgradeRuns.GetRun(id); run != nil && run.ID == want {
 				log.Printf("upgrade: run %s on %s ended: %d searched, %d grabbed, %d failed%s",
 					run.ID, name, len(run.Searched), len(run.Grabs), len(run.Failed), upgradeEndNote(run))
 				// Not when clonarr is shutting down: the run did not end on its own.
@@ -260,6 +269,7 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 		}
 		return nil, http.StatusBadRequest, err
 	}
+	runID <- run.ID
 	// The instance may have been deleted while the run was starting.
 	if _, ok := s.Core.Config.GetInstance(inst.ID); !ok {
 		s.Core.UpgradeRuns.Forget(inst.ID)
@@ -273,36 +283,54 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 	return run, http.StatusOK, nil
 }
 
+// upgradeSchedMu keeps a settings save and the scheduler from interleaving
+// their read and write of an instance's settings and schedule.
+var upgradeSchedMu sync.Mutex
+
 // RunUpgradeSchedule starts the automatic runs that are due. Called every
 // minute. A run that cannot start (the instance does not answer, a run is
 // going) waits for the next interval, as a missed cron run would.
 func (s *Server) RunUpgradeSchedule() {
-	now := time.Now()
 	for _, inst := range s.Core.Config.Get().Instances {
 		if inst.Type != "radarr" && inst.Type != "sonarr" {
 			continue
 		}
+		if s.upgradeDue(inst) {
+			if _, _, err := s.startUpgradeRun(inst, true); err != nil {
+				log.Printf("upgrade: automatic run on %s did not start: %v", inst.Name, err)
+			}
+		}
+	}
+}
+
+// upgradeDue says whether an instance's automatic run is due, and if so
+// moves its schedule to the next slot first, so a run that fails to start
+// is not retried every minute.
+func (s *Server) upgradeDue(inst core.Instance) bool {
+	upgradeSchedMu.Lock()
+	defer upgradeSchedMu.Unlock()
+	now := time.Now()
+	{
 		set, configured, err := s.Core.Library.UpgradeSettingsFor(inst.ID)
 		if err != nil || !configured || !set.Auto {
-			continue
+			return false
 		}
 		sc, err := s.Core.Library.UpgradeScheduleFor(inst.ID)
 		if err != nil {
-			continue
+			return false
 		}
 		if sc.Next == nil {
 			// Turned on before schedules were saved: one interval from now.
 			t := now.Add(time.Duration(set.EveryHours) * time.Hour).UTC()
 			sc.Next = &t
 			_ = s.Core.Library.SetUpgradeSchedule(inst.ID, sc)
-			continue
+			return false
 		}
 		if now.Before(*sc.Next) {
-			continue
+			return false
 		}
-		// Next slot first, so a run that fails to start is not retried
-		// every minute. Slots missed while clonarr was down are not caught
-		// up one by one: the next is one interval from now.
+		// Slots missed while clonarr was down are not caught up one by one:
+		// the next is one interval from now.
 		next := sc.Next.Add(time.Duration(set.EveryHours) * time.Hour)
 		if !next.After(now) {
 			next = now.Add(time.Duration(set.EveryHours) * time.Hour)
@@ -311,11 +339,9 @@ func (s *Server) RunUpgradeSchedule() {
 		sc.Next = &next
 		if err := s.Core.Library.SetUpgradeSchedule(inst.ID, sc); err != nil {
 			log.Printf("upgrade: could not save the schedule for %s: %v", inst.Name, err)
-			continue
+			return false
 		}
-		if _, _, err := s.startUpgradeRun(inst, true); err != nil {
-			log.Printf("upgrade: automatic run on %s did not start: %v; next at %s", inst.Name, err, next.Local().Format("2006-01-02 15:04"))
-		}
+		return true
 	}
 }
 

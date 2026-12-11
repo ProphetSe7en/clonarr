@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // upgrade_schedule.go: automatic Upgrade Search runs, and the notification
@@ -77,6 +78,8 @@ type UpgradeRunNotice struct {
 	Message  string
 	Color    int
 	Severity NotificationSeverity
+	// Plain is a short text without markdown, for Pushover (1024 chars).
+	Plain string
 	// Quiet: searched, nothing grabbed, nothing failed.
 	Quiet bool
 }
@@ -123,10 +126,15 @@ func UpgradeNotice(run *UpgradeRun, instanceName string) UpgradeRunNotice {
 	}
 	if len(run.Failed) > 0 {
 		b.WriteString("\n**Failed**\n")
-		for _, f := range run.Failed {
-			b.WriteString("- " + f + "\n")
+		for i, f := range run.Failed {
+			if i == 10 {
+				fmt.Fprintf(&b, "- … and %d more\n", len(run.Failed)-i)
+				break
+			}
+			b.WriteString("- " + upgradeCut(f, 200) + "\n")
 		}
 	}
+	head := b.String()
 	grabs := append([]UpgradeGrab(nil), run.Grabs...)
 	sort.SliceStable(grabs, func(i, j int) bool { return grabs[i].Grabbed.Before(grabs[j].Grabbed) })
 	shown := 0
@@ -150,7 +158,38 @@ func UpgradeNotice(run *UpgradeRun, instanceName string) UpgradeRunNotice {
 		n.Quiet = true
 	}
 	n.Message = strings.TrimSpace(b.String())
+	// Pushover: the summary, then one line per grab, inside its 1024.
+	var p strings.Builder
+	p.WriteString(strings.NewReplacer("**", "").Replace(head))
+	for i, g := range grabs {
+		line := g.Title
+		if g.Episodes != "" {
+			line += " " + g.Episodes
+		}
+		if g.OldScore != nil {
+			line += fmt.Sprintf(": %d → %d", *g.OldScore, g.NewScore)
+		} else {
+			line += fmt.Sprintf(": %d", g.NewScore)
+		}
+		if p.Len()+len(line) > 940 {
+			fmt.Fprintf(&p, "… and %d more", len(grabs)-i)
+			break
+		}
+		p.WriteString(line + "\n")
+	}
+	n.Plain = upgradeCut(strings.TrimSpace(p.String()), 1000)
 	return n
+}
+
+// upgradeCut shortens s to at most n bytes, on a rune boundary.
+func upgradeCut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
 }
 
 // upgradeGrabBlock is one grab: the title, the release, and a diff block of
@@ -214,6 +253,7 @@ func (app *App) NotifyUpgradeRun(run *UpgradeRun, instanceName string) {
 		}
 		app.DispatchNotificationAgent(agent, NotificationPayload{
 			Title: n.Title, Message: n.Message, Color: n.Color, Severity: n.Severity, Route: NotificationRouteDefault,
+			TypeMessages: map[string]string{"pushover": n.Plain},
 		})
 	}
 }

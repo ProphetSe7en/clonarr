@@ -222,7 +222,7 @@ func (s UpgradeSettings) Validate() error {
 	if s.AgeDays < 0 || s.MaxGrabs < 0 {
 		return fmt.Errorf("age and max grabs cannot be negative")
 	}
-	if s.EveryHours < 1 || s.EveryHours > UpgradeMaxEveryHours {
+	if s.Auto && (s.EveryHours < 1 || s.EveryHours > UpgradeMaxEveryHours) {
 		return fmt.Errorf("automatic runs must be every 1 to %d hours", UpgradeMaxEveryHours)
 	}
 	if s.DelaySeconds < UpgradeMinDelay {
