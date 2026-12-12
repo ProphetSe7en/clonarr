@@ -241,12 +241,15 @@
                   <span x-show="cf.isCustom" style="background:var(--border-subtle);color:var(--accent-blue);padding:0 6px;border-radius:4px;font-size:10px;text-transform:uppercase;letter-spacing:0.5px;flex-shrink:0" x-tt="'Custom format'">custom</span>
                 </span>
                 <div style="display:flex;gap:10px;align-items:center;white-space:nowrap">
+                  <!-- The builder's checkboxes use :checked + @change, not x-model:
+                       Alpine's x-model leaves a box ticked when its map key is
+                       removed, so the boxes would show the previous group. -->
                   <label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:11px;color:var(--text-muted)" x-tt="'Always in the group. The user cannot turn this CF off when the group is active.'">
-                    <input type="checkbox" x-model="cfgbRequiredCFs[cf.trashId]" @change="cfgbRequiredCFs = {...cfgbRequiredCFs}">
+                    <input type="checkbox" :checked="!!cfgbRequiredCFs[cf.trashId]" @change="cfgbRequiredCFs = {...cfgbRequiredCFs, [cf.trashId]: $event.target.checked}">
                     required
                   </label>
                   <label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:11px;color:var(--text-muted)" x-tt="'Pre-check this CF when the user enables the group. They can still uncheck it.'">
-                    <input type="checkbox" x-model="cfgbDefaultCFs[cf.trashId]" @change="cfgbDefaultCFs = {...cfgbDefaultCFs}">
+                    <input type="checkbox" :checked="!!cfgbDefaultCFs[cf.trashId]" @change="cfgbDefaultCFs = {...cfgbDefaultCFs, [cf.trashId]: $event.target.checked}">
                     default
                   </label>
                 </div>
@@ -319,7 +322,7 @@
                        above the name). -->
                   <div style="padding:6px 16px;border-bottom:1px solid var(--bg-muted);display:flex;align-items:center;gap:8px;min-width:0"
                        :style="{ background: cfgbSelectedCFs[cf.trashId] ? 'var(--fill-blue-soft)' : '' }">
-                    <input type="checkbox" :id="'cfgb-cf-' + cf.trashId" x-model="cfgbSelectedCFs[cf.trashId]" @change="cfgbSelectedCFs = {...cfgbSelectedCFs}">
+                    <input type="checkbox" :id="'cfgb-cf-' + cf.trashId" :checked="!!cfgbSelectedCFs[cf.trashId]" @change="cfgbSelectedCFs = {...cfgbSelectedCFs, [cf.trashId]: $event.target.checked}">
                     <label :for="'cfgb-cf-' + cf.trashId" style="flex:1;cursor:pointer;font-size:13px;display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden">
                       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" x-text="cf.name"></span>
                       <span x-show="cf.isCustom" style="background:var(--border-subtle);color:var(--accent-blue);padding:0 6px;border-radius:4px;font-size:10px;text-transform:uppercase;letter-spacing:0.5px;flex-shrink:0" x-tt="'Custom format from your Custom Formats tab - won\'t resolve in the public TRaSH-Guides repo'">custom</span>
@@ -372,7 +375,7 @@
                   <div x-show="cfgbIsProfileGroupExpanded(grp.name)">
                     <template x-for="p in grp.profiles" :key="p.trashId">
                       <div style="padding:6px 16px;border-bottom:1px solid var(--bg-muted);display:flex;align-items:center;gap:8px">
-                        <input type="checkbox" :id="'cfgb-p-' + p.trashId" x-model="cfgbSelectedProfiles[p.trashId]" @change="cfgbSelectedProfiles = {...cfgbSelectedProfiles}">
+                        <input type="checkbox" :id="'cfgb-p-' + p.trashId" :checked="!!cfgbSelectedProfiles[p.trashId]" @change="cfgbSelectedProfiles = {...cfgbSelectedProfiles, [p.trashId]: $event.target.checked}">
                         <label :for="'cfgb-p-' + p.trashId" style="flex:1;cursor:pointer;font-size:13px" x-text="p.name"></label>
                       </div>
                     </template>
