@@ -61,7 +61,7 @@
                 </template>
               </div>
               <!-- Header row -->
-              <div class="qs-row" style="border-bottom:1px solid var(--border-subtle);padding-bottom:6px;margin-bottom:4px">
+              <div class="qs-row qs-head" style="border-bottom:1px solid var(--border-subtle);padding-bottom:6px;margin-bottom:4px">
                 <div class="qs-name" style="font-size:13px;color:var(--text-muted);font-weight:400">Quality</div>
                 <div class="qs-col" style="font-size:13px;color:var(--text-muted);font-family:inherit">TRaSH Min</div>
                 <div class="qs-col" style="font-size:13px;color:var(--text-muted);font-family:inherit">TRaSH Pref</div>
@@ -82,10 +82,10 @@
                   <div style="width:1px;background:var(--border-subtle);margin:0 4px;align-self:stretch"></div>
                 </template>
                 <template x-if="qsShowInstanceCols(activeAppType)">
-                  <div style="font-size:13px;color:var(--text-muted);font-family:inherit;width:104px;flex-shrink:0;text-align:center" x-tt="'Auto: follows TRaSH values. Custom: use your own values.'">Sync Mode</div>
+                  <div class="qs-head-action" style="font-size:13px;color:var(--text-muted);font-family:inherit;width:104px;flex-shrink:0;text-align:center" x-tt="'Auto: follows TRaSH values. Custom: use your own values.'">Sync Mode</div>
                 </template>
                 <template x-if="qsShowInstanceCols(activeAppType)">
-                  <div style="font-size:13px;color:var(--text-muted);font-family:inherit;width:68px;flex-shrink:0;text-align:center">Action</div>
+                  <div class="qs-head-action" style="font-size:13px;color:var(--text-muted);font-family:inherit;width:68px;flex-shrink:0;text-align:center">Action</div>
                 </template>
               </div>
 

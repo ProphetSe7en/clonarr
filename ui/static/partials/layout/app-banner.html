@@ -7,6 +7,13 @@
   <header class="app-banner" :class="{ 'is-global': isGlobalSection() }"
           :aria-label="(isGlobalSection() ? 'Clonarr' : (activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr')) + ', ' + currentBreadcrumb()"
           x-show="navStyle === 'sidebar'" x-cloak>
+    <!-- Phones: opens the sidebar as a drawer. -->
+    <button type="button" class="app-banner-menu" x-show="isPhone" x-cloak
+            @click="drawerOpen = !drawerOpen"
+            :aria-expanded="drawerOpen ? 'true' : 'false'" aria-controls="main-sidebar" aria-label="Menu">
+      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
+    </button>
+
     <!-- LEFT: brand logo + name. Settings/About show Clonarr's own
          identity (green energy-core logo + CLONARR text); everything
          else shows the active app (Radarr yellow / Sonarr blue). The
@@ -24,7 +31,7 @@
          the left block always renders a brand anchor). -->
     <span class="app-banner-crumb">
       <span class="app-banner-sep" aria-hidden="true">/</span>
-      <span x-text="currentBreadcrumb()"></span>
+      <span class="app-banner-page" x-text="isPhone ? currentBreadcrumb().split(' / ').pop() : currentBreadcrumb()"></span>
     </span>
 
     <!-- RIGHT: chips. Auto-sync chip (added in a later slice) sits to the

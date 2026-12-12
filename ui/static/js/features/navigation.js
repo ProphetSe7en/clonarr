@@ -1,6 +1,10 @@
+// Same width as the phone rules in css/mobile.css.
+const PHONE_QUERY = '(max-width: 760px)';
+
 export default {
   state: {
     _navSkipPush: false,
+    _drawerKeepUntil: 0,
   },
   methods: {
     // Legacy tab-switching helpers are kept for older call sites. New
@@ -116,8 +120,58 @@ export default {
     // localStorage-backed boolean; flipped by the Collapse button in the
     // sidebar header and by Ctrl/Cmd+B keyboard shortcut.
     toggleSidebar() {
+      if (this.isPhone) { this.drawerOpen = !this.drawerOpen; return; }
       this.sidebarCollapsed = !this.sidebarCollapsed;
       localStorage.setItem('clonarr-sidebar-collapsed', this.sidebarCollapsed ? '1' : '0');
+    },
+
+    // --- Phone layout: the sidebar as a drawer ---
+    // Phones always use the sidebar, fully expanded and at normal size. The
+    // saved choices for navigation style, collapse and UI scale are left
+    // alone and apply again as soon as the window is wider.
+    initPhoneLayout() {
+      if (this._phoneLayoutReady) return; // init() can run twice
+      this._phoneLayoutReady = true;
+      const phone = matchMedia(PHONE_QUERY);
+      const narrow = matchMedia('(max-width: 1100px)');
+      const apply = () => {
+        this.isPhone = phone.matches;
+        this.drawerOpen = false;
+        this.navStyle = !phone.matches && localStorage.getItem('clonarr-nav-style') === 'topnav' ? 'topnav' : 'sidebar';
+        // Between phone and 1100px the sidebar shows icons only: it would
+        // take too much of a half-screen window. toggleSidebar() still
+        // saves the user's own choice, which applies on wide windows.
+        this.sidebarCollapsed = !phone.matches && (narrow.matches || localStorage.getItem('clonarr-sidebar-collapsed') === '1');
+        this.applyUIScale(this.uiScale);
+      };
+      phone.addEventListener('change', apply);
+      narrow.addEventListener('change', apply);
+      apply();
+      // A page picked in the drawer, or Back / Forward, closes it.
+      const closeOnNav = () => {
+        if (Date.now() > this._drawerKeepUntil) this.drawerOpen = false;
+      };
+      window.addEventListener('hashchange', closeOnNav);
+      window.addEventListener('popstate', (e) => { if (e.state) this.drawerOpen = false; });
+    },
+
+    // Clicks inside the drawer. A section with pages under it stays open so
+    // one of them can be picked; everything else that leads somewhere closes
+    // the drawer, also when it is the page already on screen.
+    drawerClick(event) {
+      if (!this.isPhone) return;
+      const link = event.target.closest('a[href]');
+      if (!link || link.target === '_blank' || event.target.closest('.sidebar-pin')) return;
+      const sub = link.nextElementSibling;
+      if (link.classList.contains('sidebar-nav-item') && sub && sub.classList.contains('sidebar-subnav')) {
+        this._drawerKeepUntil = Date.now() + 500; // the page change it causes
+        return;
+      }
+      this.drawerOpen = false;
+    },
+
+    closeDrawer() {
+      this.drawerOpen = false; // x-trap gives the menu button its focus back
     },
 
     // Pin/unpin a section's sub-nav in the expanded sidebar. A pinned section
@@ -480,6 +534,7 @@ export default {
         if (href === location.hash) return;
         if (history.state && history.state.clonarrEditor) {
           history.replaceState(null, '', href);
+          if (Date.now() > this._drawerKeepUntil) this.drawerOpen = false;
           this.restoreFromHash(href);
         } else {
           location.hash = href;

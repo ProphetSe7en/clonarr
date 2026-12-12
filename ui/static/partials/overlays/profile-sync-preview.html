@@ -214,7 +214,8 @@
            Cancel resets the full state surface the Classic Back-link
            clears, so closing Sync Preview can't leak selectedOptionalCFs
            / groupExpanded / pdOverrides into the next overlay open. -->
-      <div class="sp-action-buttons">
+      <div class="sp-action-buttons"
+           x-init="new ResizeObserver(() => document.documentElement.style.setProperty('--sp-buttons-height', $el.offsetHeight + 'px')).observe($el)">
         <button class="btn btn-sm" @click="dismissProfileEditor()" x-tt="'Close the profile editor. Any unsaved changes will be lost - use Apply or Apply &amp; Sync to keep them.'">Close</button>
         <template x-if="profileDetail?.detail?.imported">
           <span class="sp-action-buttons-imported" style="display:flex;gap:8px">

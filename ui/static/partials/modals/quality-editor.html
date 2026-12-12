@@ -10,7 +10,7 @@
          x-data="{
            get _items() { return (qualityEditorTarget === 'builder') ? (pb.qualityItems || []) : (qualityStructure || []); },
            get _target() { return qualityEditorTarget || 'builder'; },
-           get _qsCols() { const n = this._items.length; return n > 12 ? 3 : n > 6 ? 2 : 1; },
+           get _qsCols() { if (isPhone) return 1; const n = this._items.length; return n > 12 ? 3 : n > 6 ? 2 : 1; },
            get _qsRows() { return Math.ceil(this._items.length / this._qsCols); },
            // Distribute items into N independent columns by index so each
            // column flows naturally without grid's forced row alignment.
@@ -28,6 +28,7 @@
            }
          }"
          @click.self="pb.qualityEditorOpen = false; qsCloseSharedState();"
+         class="quality-editor-overlay"
          style="position:fixed;top:0;left:0;width:100%;height:100%;z-index:1000;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:20px">
       <!-- max-width scales with the column count: a 3-column list needs
            ~900px to breathe, a single column reads better at ~480px.

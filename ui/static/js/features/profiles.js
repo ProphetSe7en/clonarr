@@ -514,10 +514,16 @@ export default {
     // measured rects by the same zoom so a fixed-position element lands where
     // it was measured. That one is about position, this one is about size.
     // Neither replaces the other, so do not drop one as a duplicate.
+    // Phones always use scale 1: a larger page would not fit the screen.
+    // Firefox before v126 has no `zoom`, so the scale does nothing there.
     applyUIScale(value) {
       if (!CSS.supports('zoom', '1')) return;
+      if (this.isPhone) value = '1';
       const root = document.documentElement;
       root.style.zoom = value;
+      // Nothing is enlarged at scale 1. Measuring would also pick up a phone
+      // browser's toolbar, which 100vh leaves out of account.
+      if (value === '1') { root.style.setProperty('--ui-scale', '1'); return; }
       const measureHeight = (sizeBox) => {
         const box = document.createElement('div');
         Object.assign(box.style, { position: 'fixed', top: '0', left: '0', width: '0', visibility: 'hidden', pointerEvents: 'none' });
@@ -561,8 +567,9 @@ export default {
     // [data-nav-style="topnav"] on the x-data wrapper to suppress the
     // sidebar grid + collapse it back to a vertical stack.
     setNavStyle(value) {
-      this.navStyle = (value === 'topnav') ? 'topnav' : 'sidebar';
-      localStorage.setItem('clonarr-nav-style', this.navStyle);
+      const style = (value === 'topnav') ? 'topnav' : 'sidebar';
+      localStorage.setItem('clonarr-nav-style', style);
+      this.navStyle = style;
       // Close the sub-nav popup if it was open from the sidebar.
       this.sidebarSubnavPopup = '';
       // Reset sidebar to expanded on every nav-style switch. Without

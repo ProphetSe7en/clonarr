@@ -16,3 +16,4 @@
 @import url('./features/rename.css');
 @import url('./features/upgrade.css');
 @import url('./features/overview.css');
+@import url('./mobile.css'); /* last: the phone layout overrides the rest */

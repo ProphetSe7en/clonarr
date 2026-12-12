@@ -589,6 +589,10 @@ export default function baseState() {
     theme: localStorage.getItem('clonarr-theme') || 'system',
     // v3 sidebar collapse state - persists per-browser. Default expanded.
     sidebarCollapsed: localStorage.getItem('clonarr-sidebar-collapsed') === '1',
+    // Phones (PHONE_QUERY in features/navigation.js): the sidebar is a
+    // drawer, opened with the menu button in the app banner.
+    isPhone: false,
+    drawerOpen: false,
     // Sections the user pinned open in the expanded sidebar: their sub-nav stays
     // visible even when another section is active. Keyed by section id.
     // Persists per-browser, loaded here so it applies at every window width.

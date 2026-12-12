@@ -1,6 +1,6 @@
 {{define "modals/disable-auth"}}
   <!-- Disable-auth confirmation modal (requires password) -->
-  <div x-show="disableAuthModalOpen" x-cloak class="modal-overlay" style="z-index:10000"
+  <div x-show="disableAuthModalOpen" x-cloak class="modal-overlay is-small" style="z-index:10000"
        @keydown.escape.window="disableAuthModalOpen = false; disableAuthError = ''">
     <div @click.outside="disableAuthModalOpen = false; disableAuthError = ''"
          style="background:var(--bg-card);border:2px solid var(--banner-warn-border);border-radius:10px;padding:24px 28px;width:min(520px,100%);max-height:calc(90vh / var(--ui-scale, 1));overflow-y:auto;box-shadow:0 12px 40px var(--alpha-shadow)"

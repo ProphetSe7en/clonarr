@@ -1,0 +1,257 @@
+/* mobile.css: phone layout. Loaded last so these rules win. The width
+   matches PHONE_QUERY in js/features/navigation.js. Nothing in this file
+   touches the desktop and tablet layouts. The --ui-scale divisions used
+   elsewhere are not needed here: phones always run at scale 1. */
+
+.app-banner-menu, .drawer-backdrop { display: none; }
+
+@media (max-width: 760px) {
+  /* ---- Navigation: the sidebar becomes a drawer ---- */
+  [x-data="clonarr"][data-nav-style="sidebar"] { grid-template-columns: minmax(0, 1fr); transition: none; }
+  [x-data="clonarr"][data-nav-style="sidebar"] > main { grid-column: 1; }
+  [x-data="clonarr"][data-nav-style="sidebar"] > .sidebar {
+    position: fixed; top: 0; left: 0; z-index: 95;
+    width: min(290px, 86vw);
+    height: 100dvh; /* 100vh runs under the browser toolbar on phones */
+    transform: translateX(-100%); visibility: hidden;
+    transition: transform 0.2s ease, visibility 0.2s;
+  }
+  [x-data="clonarr"][data-nav-style="sidebar"] > .sidebar.drawer-open { transform: none; visibility: visible; transition: transform 0.2s ease; box-shadow: 0 0 24px rgba(0, 0, 0, 0.4); }
+  .drawer-backdrop { display: block; position: fixed; inset: 0; z-index: 94; background: var(--alpha-overlay); }
+  html:has(.sidebar.drawer-open) { overflow: hidden; }
+
+  .sidebar-collapse-toggle { display: none; }
+  .sidebar-app-btn { min-height: 40px; }
+  .sidebar-nav { padding-bottom: 12px; }
+  .sidebar-nav-item { padding: 11px 18px; font-size: 14.5px; }
+  .sidebar-subnav-item { padding: 9px 18px 9px 48px; font-size: 13.5px; }
+  .sidebar-pin { opacity: 0.55; padding: 6px; margin: -6px 0; } /* no hover on a touch screen */
+  .sidebar-foot { position: static; width: auto; border-right: 0; }
+  .sidebar-trash-popover { left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 70dvh; }
+
+  /* The bar above the page holds the menu button and stays in view. */
+  .app-banner { padding: 5px 10px; gap: 8px; }
+  .app-banner-menu {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 38px; height: 38px; padding: 0; border-radius: 8px;
+    border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-body); cursor: pointer;
+  }
+  .app-banner-appname, .app-banner-sep, .app-banner-user-name { display: none; }
+  .app-banner-crumb { flex: 1 1 auto; min-width: 0; color: var(--text-body); font-size: 14px; }
+  .app-banner-page { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .app-banner-right { gap: 6px; }
+  .app-banner-autosync-label {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .app-banner-autosync { position: relative; width: 34px; height: 34px; padding: 0; justify-content: center; }
+  .app-banner-user-trigger { height: 34px; }
+  .app-noinstance-banner { padding: 8px 10px; }
+
+  /* ---- Less space around the content ---- */
+  .page { padding: 12px 10px; }
+  .settings-layout { min-height: 0; }
+  .settings-content { padding: 12px; min-width: 0; }
+
+  /* ---- Nothing wider than the screen ---- */
+  main img, main input, main select, main textarea,
+  .modal img, .modal input, .modal select, .modal textarea { max-width: 100%; }
+  main input:not([type="checkbox"], [type="radio"]), main select, main textarea,
+  .modal input:not([type="checkbox"], [type="radio"]), .modal select, .modal textarea,
+  .modal-overlay input:not([type="checkbox"], [type="radio"]), .quality-editor-overlay input:not([type="checkbox"], [type="radio"]) {
+    min-width: 0;
+    font-size: 16px !important; /* below 16px iOS zooms the page in when a field gets focus */
+  }
+  input[type="checkbox"], input[type="radio"] { flex-shrink: 0; }
+  main code, .modal code, .setting-help { overflow-wrap: anywhere; }
+  .section-header, .modal-actions, .modal-footer { flex-wrap: wrap; gap: 8px; }
+
+  /* Settings: the label goes above its field. */
+  .wide-screens-only { display: none; }
+  .setting-row { flex-direction: column; align-items: stretch; gap: 6px; }
+  .setting-label { width: auto; padding-top: 0; font-weight: 500; }
+  .setting-value { width: 100%; min-width: 0; }
+
+  /* Instances: name and state, then the address, then the buttons. */
+  .inst-row { flex-wrap: wrap; row-gap: 6px; padding: 10px 12px; }
+  .inst-row > :nth-child(3) { order: 1; flex: 1 0 100%; margin-left: 0 !important; overflow-wrap: anywhere; }
+  .inst-row > .btn { order: 2; margin-left: 0 !important; margin-right: 6px; }
+
+  /* Buttons are easier to hit. */
+  .btn { min-height: 34px; }
+
+  /* Category lists beside a page become one row to swipe through. */
+  .cf-browse-shell, .cf-sr-layout, .sp-body { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .cf-browse-sidebar, .cf-sr-side, .sp-sub-nav, .cmp-side-nav, .cf-editor-sidebar {
+    flex-flow: row nowrap; display: flex; align-items: center; gap: 4px;
+    position: static; max-height: none; padding: 6px;
+    overflow: auto hidden; scrollbar-width: none;
+  }
+  .cf-browse-sidebar *, .cf-sr-side *, .sp-sub-nav *, .cmp-side-nav *, .cf-editor-sidebar * { flex-shrink: 0; }
+  .cf-browse-side-group, .cf-browse-side-children,
+  .cf-sr-side-views, .cf-sr-side-group, .cf-sr-side-children,
+  .sp-sub-nav-group, .sp-sub-nav-section-children { display: flex; flex-flow: row nowrap; align-items: center; gap: 2px; margin: 0; padding: 0; border: 0; }
+  .cf-browse-side-item, .cf-browse-side-parent-label, .cf-sr-side-item, .sp-sub-nav-item, .sp-sub-nav-section-label, .cf-editor-side-item {
+    display: flex; width: auto; padding: 8px 10px; border-left: 0; border-radius: 6px; white-space: nowrap;
+  }
+  .cf-browse-side-item.active { border-bottom-color: transparent; }
+  .cf-browse-side-chevron, .cf-sr-side-chevron, .sp-sub-nav-section-chevron { padding: 8px 4px 8px 8px; }
+
+  /* ---- Add Profiles ---- */
+  .tpd-search { flex: 1 0 100%; width: 100%; max-width: none; }
+  .tpd-fsep { display: none; }
+  .tpd-chip { padding-top: 5px; padding-bottom: 5px; }
+  .tpd-grid { grid-template-columns: minmax(0, 1fr); }
+
+  .inst-row > div { white-space: normal !important; overflow-wrap: anywhere; } /* long test errors */
+
+  /* ---- Manage Profiles and History: one block per profile ---- */
+  .v3-inst-header { flex-wrap: wrap; }
+  .v3-inst-action { padding: 6px 10px; }
+  .v3-rule-grid.v3-col-header, .v3-hist-grid.v3-col-header { display: none; }
+  .v3-rule-row, .v3-hist-row { row-gap: 6px; padding: 10px 12px; }
+  .v3-rule-row > .v3-arrow, .v3-rule-row > .v3-id-cell,
+  .v3-hist-row > .v3-arrow, .v3-hist-row > .v3-id-cell { display: none; }
+
+  /* Arr profile | status, guide profile | auto-sync, last sync | changes | buttons */
+  .v3-rule-row { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 8px; }
+  .v3-rule-row > .v3-prof-arr { grid-area: 1 / 1 / auto / 3; font-size: 14px; }
+  .v3-rule-row > :nth-child(7) { grid-area: 1 / 3; justify-self: end; }
+  .v3-rule-row > .v3-prof-trash { grid-area: 2 / 1 / auto / 3; color: var(--text-muted); font-weight: 400; padding-right: 22px; }
+  .v3-rule-row > .v3-notes-cell { grid-area: 2 / 2; justify-self: end; }
+  .v3-rule-row > .v3-auto-cell { grid-area: 2 / 3; justify-self: end; }
+  .v3-rule-row > .v3-last-sync { grid-area: 3 / 1; }
+  .v3-rule-row > :nth-child(9) { grid-area: 3 / 2; }
+  .v3-rule-row > .v3-actions { grid-area: 3 / 2 / auto / 4; justify-self: end; }
+  .v3-action-icon { width: 31px; height: 31px; }
+
+  /* Guide profile | last changed, Arr profile | changes */
+  .v3-hist-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+  .v3-hist-row > .v3-prof-arr { grid-area: 2 / 1; padding-left: 18px; font-weight: 400; color: var(--text-muted); }
+  .v3-hist-row > .v3-last-sync { grid-area: 1 / 2; justify-self: end; }
+  .v3-hist-row > :nth-child(6) { display: none; }
+  .v3-hist-row > :nth-child(7) { grid-area: 2 / 2; }
+  .v3-hist-events-panel { padding-left: 6px; padding-right: 6px; }
+  .v3-hist-event { padding: 8px 2px; gap: 6px; }
+  .v3-hist-event { flex-wrap: wrap; }
+  .v3-hist-event-time { width: auto; flex: 1 1 auto; }
+  .v3-hist-event-summary { order: 5; flex: 1 0 100%; padding-left: 32px; }
+  .v3-hist-event-trigger { margin-right: 0; }
+  .v3-hist-event-detail { margin-left: 4px; padding: 10px; overflow-wrap: anywhere; }
+
+  /* ---- Custom Formats ---- */
+  .cf-browse-toolbar, .cf-sr-header-bar, .cf-sr-filter-bar { position: static; }
+  .cf-table-header, .cf-sr-header { display: none; }
+  /* Browse: name and buttons, description below. */
+  .cf-grid { display: block; }
+  .cf-grid .cf-row-compact { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 12px; }
+  .cf-grid .cf-cell-name { grid-area: 1 / 1; }
+  .cf-grid .cf-cell-actions { grid-area: 1 / 2; }
+  .cf-grid .cf-cell-pills { grid-area: 2 / 1 / auto / -1; }
+  .cf-row-conditions { padding-left: 14px; }
+  /* In use: name | state, category | profiles | button. */
+  .cf-sr-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 10px; padding: 10px 12px; }
+  .cf-sr-row > :nth-child(1) { grid-area: 1 / 1; }
+  .cf-sr-row > :nth-child(2) { grid-area: 2 / 1; }
+  .cf-sr-row > :nth-child(3) { grid-area: 2 / 2; }
+  .cf-sr-row > :nth-child(4) { grid-area: 1 / 2 / auto / -1; justify-self: end; }
+  .cf-sr-row > :nth-child(5) { display: none; }
+  .cf-sr-row > :nth-child(6) { grid-area: 2 / 3; }
+
+  /* ---- Profile editor: name and score, description below ---- */
+  .sp-page { margin-top: 0; padding-bottom: calc(var(--sp-buttons-height, 60px) + 12px); }
+  .sp-action-bar { grid-template-columns: minmax(0, 1fr); padding: 8px 10px; position: static; }
+  /* Close, Apply and the rest stay within reach at the bottom of the screen. */
+  .sp-action-buttons {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+    flex-wrap: wrap; justify-content: center; gap: 5px !important;
+    padding: 8px 6px calc(8px + env(safe-area-inset-bottom, 0px));
+    background: var(--bg-card); border-top: 1px solid var(--border-subtle);
+  }
+  .sp-action-buttons > span:has(.btn) { display: contents !important; } /* one group, so it wraps as a whole */
+  .sp-action-buttons .btn { padding: 4px 8px; white-space: nowrap; }
+  .rn-bg { bottom: calc(var(--sp-buttons-height, 0px) + 12px); } /* the rename progress box stays above those buttons */
+  .sp-summary { flex-wrap: wrap; gap: 8px; padding: 8px 10px; }
+  .sp-summary-status { flex: 1 1 100%; flex-wrap: wrap; gap: 6px; }
+  .sp-summary-action { margin-left: 0; }
+  .sp-tabs { flex-wrap: wrap; padding: 0; }
+  .sp-tab { padding-left: 8px; padding-right: 8px; white-space: nowrap; }
+  .sp-tabs-tail { flex: 1 0 100%; flex-wrap: wrap; margin-left: 0; padding: 8px 0; }
+  .sp-cf-row, .sp-action-row-combined,
+  .sp-hide-cf-desc .sp-cf-row, .sp-hide-cf-desc .sp-action-row-combined { grid-template-columns: 22px minmax(0, 1fr) auto; gap: 4px 10px; }
+  .sp-cf-row > .sp-cf-name { overflow-wrap: anywhere; }
+  .sp-cf-row > .sp-cf-score-edit, .sp-action-row-combined .sp-cf-score-edit { grid-area: 1 / 3; }
+  .sp-cf-row > .sp-cf-desc, .sp-action-row-combined .sp-cf-desc-inline { grid-area: 2 / 2 / auto / -1; }
+  .sp-ov-cf-row, .sp-hide-cf-desc .sp-ov-cf-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; }
+  .sp-ov-cf-row > .sp-cf-score-edit, .sp-hide-cf-desc .sp-ov-cf-row > .sp-cf-score-edit { grid-area: 1 / 2; }
+  .sp-ov-cf-row > .sp-ov-cf-desc { grid-area: 2 / 1 / auto / -1; }
+  .sp-ov-card-diffs .sp-ov-diff-row, .sp-ov-card-diffs .sp-ov-diff-row-grp { grid-template-columns: 20px minmax(0, 1fr) auto 14px auto; gap: 8px; }
+  .sp-ov-cf-name-text { flex: 0 1 auto; white-space: normal; }
+
+  /* ---- Quality Definitions: the quality's name above its sizes ---- */
+  .qs-row { font-size: 12px; }
+  .qs-row > .qs-col { flex: 1 1 0; width: auto; min-width: 34px; }
+  .qs-row:has(> .qs-col) > .qs-name { flex: 2 1 0; }
+  .qs-row:has(> .qs-col ~ .qs-col ~ .qs-col ~ .qs-col), .qs-row:has(> .qs-col ~ input) { flex-wrap: wrap; row-gap: 4px; padding-top: 6px; padding-bottom: 6px; }
+  .qs-row:has(> .qs-col ~ .qs-col ~ .qs-col ~ .qs-col) > .qs-name, .qs-row:has(> .qs-col ~ input) > .qs-name { flex: 1 0 100%; }
+  /* Custom: the three fields go on a line of their own, under the guide's numbers. */
+  .qs-row:has(> .qs-col ~ input) > .qs-col, .qs-row > .qs-col ~ input { flex: 1 1 28%; }
+
+  .qs-head > .qs-col { font-size: 10.5px !important; }
+  .qs-head > .qs-head-action { display: none; }
+
+  /* ---- Profile editor, quality sizes on the profile: name, both sets of
+     numbers, then source and mode ---- */
+  .sp-body > * { min-width: 0; }
+  .sp-body > div:has(.pqs-row) { padding: 10px 0 !important; }
+  .pqs-row { flex-wrap: wrap; gap: 4px 10px; }
+  .pqs-row > .pqs-name { flex: 1 0 100%; }
+  .pqs-row > :nth-child(2), .pqs-row > .pqs-written { flex: 1 1 40%; width: auto !important; min-width: 0; }
+  .pqs-row > .pqs-written:has(input) { flex-basis: 100%; }
+  .pqs-edit input { flex: 1 1 0; width: auto; }
+  .pqs-head > .pqs-name, .pqs-head > :nth-child(n+4) { display: none; }
+
+  /* ---- Cleanup: the keep list under its search field ---- */
+  .keep-list-columns { flex-direction: column; }
+  .keep-list-columns > div { width: 100% !important; min-width: 0; }
+
+  /* ---- Overview ---- */
+  .ov-head { flex-direction: column; gap: 10px; }
+  .ov-actions { flex-wrap: wrap; }
+  .ov-seg { max-width: 100%; overflow-x: auto; }
+  .ov-bar-row, .ov-ed-fields { grid-template-columns: minmax(0, 1fr); }
+  .ov-legend { grid-column: 1; }
+  .ov-prof-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 6px 0; }
+  .ov-prof-bar { grid-area: 2 / 1 / auto / -1; }
+  .ov-list-head { flex-direction: column; }
+  .ov-list-head input { width: 100%; }
+
+  /* ---- CF Group Builder ---- */
+  .cfgb-columns { grid-template-columns: minmax(0, 1fr) !important; }
+
+  /* ---- Dialogs use the whole screen ----
+     !important: many dialogs set their width and padding inline. */
+  .modal-overlay { padding: 0; align-items: stretch; }
+  .modal-overlay > .modal, .modal-overlay > .modal-panel {
+    width: 100% !important; min-width: 0 !important; max-width: 100% !important;
+    height: auto; max-height: 100dvh !important;
+    border-radius: 0 !important; border-left: 0; border-right: 0;
+  }
+  .modal-overlay > .modal:not(.cf-editor-modal, :has(.modal-body, .modal-header)) { padding: 16px 14px !important; }
+  .quality-editor-overlay { padding: 0 !important; align-items: stretch !important; }
+  .quality-editor-overlay > div { max-width: 100% !important; max-height: 100dvh !important; border-radius: 0 !important; }
+  /* A question with two buttons stays a small box. */
+  .modal-overlay.is-small { padding: 16px; align-items: center; }
+  .modal-overlay.is-small > * { border-radius: 12px !important; border: 1px solid var(--border-subtle); }
+
+  .cf-editor-modal { height: 100dvh; }
+  .cf-editor-header { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+  .cf-editor-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .cf-editor-sidebar { border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+  .cf-editor-pane { padding: 14px 12px; }
+  .cf-editor-section-head { flex-wrap: wrap; }
+}
+
+/* The smallest phones: the rule buttons get a line of their own. */
+@media (max-width: 350px) {
+  .v3-rule-row > .v3-actions { grid-row: 4; }
+}

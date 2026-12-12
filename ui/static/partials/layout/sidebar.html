@@ -1,7 +1,11 @@
 {{define "layout/sidebar"}}
+  <!-- Phones: tap beside the open drawer to close it. -->
+  <div class="drawer-backdrop" x-show="isPhone && drawerOpen" x-cloak @click="closeDrawer()"></div>
+
   <!-- v3 Sidebar — built incrementally. App switcher functional from day 1;
        other sections filled in over subsequent commits. -->
-  <aside class="sidebar" :class="{ 'collapsed': sidebarCollapsed }" aria-label="Main navigation"
+  <aside class="sidebar" id="main-sidebar" :class="{ 'collapsed': sidebarCollapsed, 'drawer-open': isPhone && drawerOpen }" aria-label="Main navigation"
+         @click="drawerClick($event)" @keydown.escape="closeDrawer()" x-trap="isPhone && drawerOpen"
          x-show="navStyle === 'sidebar'" x-cloak>
 
     <!-- Header block (above the accent stripe):

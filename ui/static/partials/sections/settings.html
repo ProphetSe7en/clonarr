@@ -522,7 +522,7 @@
               </template>
             </div>
           </div>
-          <div class="setting-row">
+          <div class="setting-row wide-screens-only">
             <div class="setting-label">UI Scale</div>
             <div class="setting-value" style="display:flex;align-items:center;gap:12px">
               <template x-for="opt in [{label:'Compact',value:'1'},{label:'Default',value:'1.1'},{label:'Large',value:'1.2'}]" :key="opt.value">
@@ -534,7 +534,7 @@
               <span style="font-size:13px;color:var(--text-secondary)" x-text="uiScale === '1' ? '(current default)' : Math.round(parseFloat(uiScale) * 100) + '%'"></span>
             </div>
           </div>
-          <div class="setting-row">
+          <div class="setting-row wide-screens-only">
             <div class="setting-label">Content alignment</div>
             <div class="setting-value" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
               <template x-for="opt in [{label:'Centered',value:'center'},{label:'Left-aligned',value:'left'}]" :key="opt.value">
@@ -546,7 +546,7 @@
               <div class="setting-help" style="flex-basis:100%;margin-top:4px">Centered keeps content balanced in the page. Left-aligned anchors it next to the sidebar. Useful on widescreen monitors where the centered layout leaves a long gap between sidebar and content.</div>
             </div>
           </div>
-          <div class="setting-row">
+          <div class="setting-row wide-screens-only">
             <div class="setting-label">Navigation style</div>
             <div class="setting-value" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
               <template x-for="opt in [{label:'Sidebar',value:'sidebar'},{label:'Top navigation',value:'topnav'}]" :key="opt.value">
