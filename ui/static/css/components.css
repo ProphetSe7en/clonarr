@@ -101,6 +101,7 @@
   .input { background: var(--bg-page); border: 1px solid var(--border-subtle); color: var(--text-primary); padding: 6px 10px; border-radius: 6px; font-size: 13px; width: 100%; }
   .input:focus { outline: none; border-color: var(--accent-blue); }
   .input-sm { width: 200px; }
+  .label-field { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; }
   select.input { cursor: pointer; }
   /* Placeholder text — browser defaults render near-black on our var(--bg-page)
      inputs, which is unreadable. var(--text-secondary) matches the hint-text colour we

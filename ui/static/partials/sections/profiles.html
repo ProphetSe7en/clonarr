@@ -726,9 +726,8 @@
                 <span style="width:1px;height:20px;background:var(--border-subtle)"></span>
               </template>
               <template x-if="getCompareInstance(activeAppType) && getCompareInstance(activeAppType)?.type === activeAppType">
+                <span class="label-field">
                 <span style="font-size:12px;color:var(--text-muted)">Current:</span>
-              </template>
-              <template x-if="getCompareInstance(activeAppType) && getCompareInstance(activeAppType)?.type === activeAppType">
                 <select class="input" style="width:200px;font-size:12px;padding:4px 8px"
                         :value="instCompareProfile[getCompareInstance(activeAppType)?.id] || ''"
                         @change="(() => { const iid = getCompareInstance(activeAppType)?.id; const v = $event.target.value ? parseInt($event.target.value) : null; instCompareProfile = {...instCompareProfile, [iid]: v}; instCompareResult = {...instCompareResult, [iid]: null}; instCompareTrashId = {...instCompareTrashId, [iid]: ''}; })()">
@@ -737,14 +736,14 @@
                     <option :value="ap.id" x-text="ap.name + ' (' + ap.formatItems.filter(fi => fi.score !== 0).length + ' scored)'"></option>
                   </template>
                 </select>
+                </span>
               </template>
               <template x-if="getCompareInstance(activeAppType) && getCompareInstance(activeAppType)?.type === activeAppType">
                 <span style="font-size:11px;color:var(--accent-orange);font-weight:600">VS</span>
               </template>
               <template x-if="getCompareInstance(activeAppType) && getCompareInstance(activeAppType)?.type === activeAppType">
+                <span class="label-field">
                 <span style="font-size:12px;color:var(--text-muted)">Guide:</span>
-              </template>
-              <template x-if="getCompareInstance(activeAppType) && getCompareInstance(activeAppType)?.type === activeAppType">
                 <select class="input" style="width:240px;font-size:12px;padding:4px 8px"
                         :disabled="!instCompareProfile[getCompareInstance(activeAppType)?.id]"
                         :value="instCompareTrashId[getCompareInstance(activeAppType)?.id] || ''"
@@ -758,6 +757,7 @@
                     </optgroup>
                   </template>
                 </select>
+                </span>
               </template>
               <template x-if="getCompareInstance(activeAppType) && instCompareLoading[getCompareInstance(activeAppType)?.id]">
                 <span class="spinner" style="width:14px;height:14px;border-width:2px"></span>

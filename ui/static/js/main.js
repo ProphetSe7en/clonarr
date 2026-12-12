@@ -444,6 +444,24 @@ export function clonarr() {
     // (we don't watch them), so writing to them doesn't trigger re-renders.
     _sidebarHoverShowTimer: null,
     _sidebarHoverHideTimer: null,
+    _sidebarSubnavKeepUntil: 0, // set by a tap, see tapSidebarSubnav
+
+    _openSidebarSubnav(section, el) {
+      // Divide by the UI-scale zoom: the popup is position:fixed but lives
+      // under documentElement's `zoom`, so a raw rect.top (visual px) gets
+      // re-scaled by zoom and lands too low. Dividing keeps it aligned with
+      // the icon at any UI scale (1 = no change).
+      const scale = parseFloat(this.uiScale) || 1;
+      this.sidebarSubnavPopupTop = el.getBoundingClientRect().top / scale;
+      this.sidebarSubnavPopup = section;
+      // On a low screen, move it up so its last page stays in view.
+      // x-show reveals it in an animation frame, so measure in the one after.
+      this.$nextTick(() => requestAnimationFrame(() => {
+        const popup = document.querySelector('.sidebar-subnav-popup');
+        const over = popup ? popup.getBoundingClientRect().bottom + 8 - window.innerHeight : 0;
+        if (over > 0) this.sidebarSubnavPopupTop = Math.max(8, this.sidebarSubnavPopupTop - over / scale);
+      }));
+    },
 
     showSidebarSubnav(section, el) {
       if (!this.sidebarCollapsed) return;
@@ -452,27 +470,29 @@ export function clonarr() {
       if (this.sidebarSubnavPopup) {
         // Switching from another section's popup - instant, no delay
         if (this._sidebarHoverShowTimer) { clearTimeout(this._sidebarHoverShowTimer); this._sidebarHoverShowTimer = null; }
-        // Divide by the UI-scale zoom: the popup is position:fixed but lives
-        // under documentElement's `zoom`, so a raw rect.top (visual px) gets
-        // re-scaled by zoom and lands too low. Dividing keeps it aligned with
-        // the hovered icon at any UI scale (1 = no change).
-        this.sidebarSubnavPopupTop = el.getBoundingClientRect().top / (parseFloat(this.uiScale) || 1);
-        this.sidebarSubnavPopup = section;
+        this._openSidebarSubnav(section, el);
         return;
       }
       // Fresh hover - delayed open avoids flicker on quick sweep-by
       if (this._sidebarHoverShowTimer) clearTimeout(this._sidebarHoverShowTimer);
       this._sidebarHoverShowTimer = setTimeout(() => {
-        // Divide by the UI-scale zoom: the popup is position:fixed but lives
-        // under documentElement's `zoom`, so a raw rect.top (visual px) gets
-        // re-scaled by zoom and lands too low. Dividing keeps it aligned with
-        // the hovered icon at any UI scale (1 = no change).
-        this.sidebarSubnavPopupTop = el.getBoundingClientRect().top / (parseFloat(this.uiScale) || 1);
-        this.sidebarSubnavPopup = section;
+        this._openSidebarSubnav(section, el);
         this._sidebarHoverShowTimer = null;
       }, 150);
     },
+
+    // A touch screen has no hover: a tap on the icon opens the section and
+    // leaves its list of pages open until one is picked or the tap is elsewhere.
+    tapSidebarSubnav(section, el, event) {
+      if (!this.sidebarCollapsed || event.pointerType === 'mouse') return;
+      clearTimeout(this._sidebarHoverShowTimer); this._sidebarHoverShowTimer = null;
+      this.cancelHideSidebarSubnav();
+      this._sidebarSubnavKeepUntil = Date.now() + 500; // the page change it causes
+      this._openSidebarSubnav(section, el);
+    },
+
     scheduleHideSidebarSubnav() {
+      if (Date.now() < this._sidebarSubnavKeepUntil) return; // the mouse events a tap causes
       // Cancel any pending show - user moved away before delay elapsed
       if (this._sidebarHoverShowTimer) { clearTimeout(this._sidebarHoverShowTimer); this._sidebarHoverShowTimer = null; }
       if (this._sidebarHoverHideTimer) clearTimeout(this._sidebarHoverHideTimer);
@@ -585,7 +605,7 @@ export function clonarr() {
         // popup. @click.outside doesn't fire reliably when navigation is
         // triggered from a sidebar anchor (Settings, About, etc.), so a
         // state-watcher is the robust way to dismiss it.
-        this.sidebarSubnavPopup = '';
+        if (Date.now() > this._sidebarSubnavKeepUntil) this.sidebarSubnavPopup = '';
       });
       // Profile editor back-button support: give the editor a browser-history
       // entry so Back / Forward (and mouse side buttons) close it with the
