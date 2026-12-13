@@ -36,6 +36,9 @@ func BuildUpgradePlan(c UpgradeReader, appType string, s UpgradeSettings, now ti
 // searched in part goes first.
 func UpgradePlanFor(c UpgradeReader, appType string, s UpgradeSettings, now time.Time, st UpgradeState) (*UpgradePlan, error) {
 	in := UpgradeInput{AppType: appType, Now: now, Begun: st.begun()}
+	if u := st.Searching; u != nil && len(u.Left) == 0 {
+		in.Finishing = u.ID
+	}
 	var err error
 	switch appType {
 	case "radarr":

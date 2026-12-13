@@ -354,11 +354,14 @@ func UpgradeWantedFrom(appType string, records []arr.ArrWantedRecord) UpgradeWan
 type UpgradeInput struct {
 	// Begun are the items an earlier run searched in part: they go first,
 	// with what is left of them.
-	Begun    map[int]UpgradeDone
-	AppType  string
-	Items    []UpgradeItem
-	Tags     []arr.ArrTag
-	Profiles []arr.ArrQualityProfile
+	Begun map[int]UpgradeDone
+	// Finishing is an item whose search is sent and only has to be finished
+	// (0 for none): it counts as searched.
+	Finishing int
+	AppType   string
+	Items     []UpgradeItem
+	Tags      []arr.ArrTag
+	Profiles  []arr.ArrQualityProfile
 	// Wanted is nil for mode all.
 	Wanted   UpgradeWanted
 	Queue    []arr.ArrQueueRecord
@@ -473,6 +476,8 @@ type UpgradePlan struct {
 	PoolIDs []int `json:"-"`
 	// Begun are the ids of UpgradeInput.Begun that are still to search.
 	Begun []int `json:"-"`
+	// BegunDone are those with nothing left: they only need the search tag.
+	BegunDone []int `json:"-"`
 	// SearchTagID is the search tag's id; 0 when it does not exist yet.
 	SearchTagID int `json:"-"`
 }
@@ -583,8 +588,12 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 				continue
 			}
 			if d, ok := in.Begun[it.ID]; ok && !(hasSearch && tags[searchID]) {
-				plan.Begun = append(plan.Begun, it.ID)
-				units = upgradeSearchesLeft(s, in.AppType, it, eps, d, units)
+				if left := upgradeSearchesLeft(s, in.AppType, it, eps, d); len(left) > 0 {
+					plan.Begun = append(plan.Begun, it.ID)
+					units = left
+				} else {
+					plan.BegunDone = append(plan.BegunDone, it.ID)
+				}
 			}
 			searches[it.ID] = units
 			skipped[it.ID] = airing
@@ -611,7 +620,7 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 
 	var untagged []UpgradeItem
 	for _, it := range pool {
-		if !hasSearch || !containsInt(it.Tags, searchID) {
+		if (!hasSearch || !containsInt(it.Tags, searchID)) && !containsInt(plan.BegunDone, it.ID) && it.ID != in.Finishing {
 			untagged = append(untagged, it)
 		}
 	}
@@ -645,7 +654,7 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 			pi.Searches = upgradeSearchLabels(pi.Units)
 			pi.AiringSkipped = skipped[it.ID]
 			for _, e := range eps {
-				if !containsInt(pi.AiringSkipped, e.Season) {
+				if !containsInt(pi.AiringSkipped, e.Season) && !(containsInt(plan.Begun, it.ID) && in.Begun[it.ID].has(e)) {
 					pi.Episodes++
 				}
 			}
@@ -790,24 +799,30 @@ func upgradeSearchesFor(s UpgradeSettings, appType string, it UpgradeItem, eps [
 	return out, left
 }
 
-// upgradeSearchesLeft is upgradeSearchesFor without what is done already, or
-// all of them when nothing would be left.
-func upgradeSearchesLeft(s UpgradeSettings, appType string, it UpgradeItem, eps []UpgradeWantedEpisode, done UpgradeDone, all []UpgradeSearch) []UpgradeSearch {
+// upgradeSearchesLeft is upgradeSearchesFor without what is done already.
+func upgradeSearchesLeft(s UpgradeSettings, appType string, it UpgradeItem, eps []UpgradeWantedEpisode, done UpgradeDone) []UpgradeSearch {
 	var left []UpgradeWantedEpisode
 	for _, e := range eps {
-		if !containsInt(done.Seasons, e.Season) && !containsInt(done.Episodes, e.ID) {
+		if !done.has(e) {
 			left = append(left, e)
 		}
 	}
 	units, _ := upgradeSearchesFor(s, appType, it, left)
+	if len(units) == 1 && units[0].Kind == "series" && len(done.Seasons) > 0 {
+		// Begun season by season: go on that way.
+		units = nil
+		for _, se := range it.Seasons {
+			if se.Monitored {
+				units = append(units, UpgradeSearch{Kind: "season", Season: se.Number})
+			}
+		}
+		sort.Slice(units, func(i, j int) bool { return units[i].Season < units[j].Season })
+	}
 	var out []UpgradeSearch
 	for _, u := range units {
 		if u.Kind != "season" || !containsInt(done.Seasons, u.Season) {
 			out = append(out, u)
 		}
-	}
-	if len(out) == 0 {
-		return all
 	}
 	return out
 }

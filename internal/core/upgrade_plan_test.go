@@ -504,7 +504,27 @@ func TestPlanUpgradeBegunItems(t *testing.T) {
 	if u := p.Batch[0].Units; len(u) != 1 || u[0].Kind != "episodes" || len(u[0].Episodes) != 2 || u[0].Episodes[0] != 31 || u[0].Episodes[1] != 42 {
 		t.Errorf("left of B: %+v", u)
 	}
-	if len(p.Begun) != 1 || p.Begun[0] != 2 {
-		t.Errorf("begun = %v", p.Begun)
+	if len(p.Begun) != 1 || p.Begun[0] != 2 || p.Batch[0].Episodes != 2 || p.Batch[1].Episodes != 2 {
+		t.Errorf("begun = %v, episodes %d and %d", p.Begun, p.Batch[0].Episodes, p.Batch[1].Episodes)
+	}
+	// Nothing left of B: it only needs its tag, and A's search is out already.
+	in.Wanted[2] = in.Wanted[2][:2]
+	in.Finishing = 1
+	if p = mustPlan(t, s, in); batchTitles(p) != "C" || p.Untagged != 1 || len(p.BegunDone) != 1 || len(p.Begun) != 0 {
+		t.Errorf("nothing left: %s, %+v", batchTitles(p), p)
+	}
+}
+
+// Begun season by season because one was airing, it goes on that way when
+// none is any more.
+func TestPlanUpgradeBegunSeriesGoesOnBySeason(t *testing.T) {
+	s := UpgradeSettings{Count: 1, Mode: UpgradeModeAll}.Normalize()
+	it := item(1, "A")
+	it.Seasons = []UpgradeSeason{{Number: 3, Monitored: true}, {Number: 1, Monitored: true}, {Number: 2, Monitored: true}, {Number: 4}}
+	in := planInput(it)
+	in.AppType = "sonarr"
+	in.Begun = map[int]UpgradeDone{1: {Seasons: []int{1}}}
+	if got := strings.Join(mustPlan(t, s, in).Batch[0].Searches, ","); got != "season 2 search,season 3 search" {
+		t.Errorf("searches = %s", got)
 	}
 }

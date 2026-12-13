@@ -163,6 +163,11 @@ func (d UpgradeDone) add(units []UpgradeSearch) UpgradeDone {
 	return d
 }
 
+// has reports whether an episode was searched.
+func (d UpgradeDone) has(e UpgradeWantedEpisode) bool {
+	return containsInt(d.Seasons, e.Season) || containsInt(d.Episodes, e.ID)
+}
+
 // UpgradeState is what a run leaves for the next one.
 type UpgradeState struct {
 	Searching *UpgradeUnfinished `json:"searching,omitempty"`
@@ -622,7 +627,7 @@ func (r *upgradeRunner) do() error {
 	}
 	// No longer ones to search (unmonitored, tagged, changed settings).
 	for id := range r.state.Begun {
-		if !containsInt(plan.Begun, id) {
+		if !containsInt(plan.Begun, id) && !containsInt(plan.BegunDone, id) {
 			delete(r.state.Begun, id)
 			if err := r.save(); err != nil {
 				return err
@@ -645,6 +650,19 @@ func (r *upgradeRunner) do() error {
 		}
 		r.tagID = tag.ID
 		r.ur.update(func() { r.run.Notes = append(r.run.Notes, "Made the search tag "+r.s.SearchTag+".") })
+	}
+	// Everything still wanted of these was searched: they only lack the tag.
+	if len(plan.BegunDone) > 0 {
+		if err := r.w.EditTag(r.appType, plan.BegunDone, r.tagID, true); err != nil {
+			return fmt.Errorf("could not tag what was searched: %w", err)
+		}
+		for _, id := range plan.BegunDone {
+			delete(r.state.Begun, id)
+			delete(r.state.Fails, id)
+		}
+		if err := r.save(); err != nil {
+			return err
+		}
 	}
 	untagged := plan.Untagged
 	if plan.StartsOver {

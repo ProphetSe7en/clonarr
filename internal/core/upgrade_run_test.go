@@ -1053,3 +1053,17 @@ func TestUpgradeRunGivenUpSearchKeepsItsGrabs(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// The season left is no longer wanted: the series gets its tag without
+// another search, and the turn ends.
+func TestUpgradeRunNothingLeftOfASeries(t *testing.T) {
+	h, f, set := partRun(t)
+	f.wanted = []arr.ArrWantedRecord{f.wanted[0], f.wanted[3]}
+	r := h.run(f, set)
+	if len(f.searched) != 2 || f.searched[1]["seriesId"] != 2 || !r.TurnDone || r.Remaining != 0 {
+		t.Fatalf("%+v / %v", r, f.searched)
+	}
+	if st, _ := h.store.UpgradeStateFor("inst"); len(st.Begun) != 0 {
+		t.Errorf("begun kept: %+v", st.Begun)
+	}
+}
