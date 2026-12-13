@@ -37,6 +37,7 @@ export default {
     upgradePlanLoading: false,
     upgradePlanError: '',
     _upgradePlanReq: 0,
+    _upgradeLoadReq: 0,
     // When the shown plan was read, and with which saved settings.
     _upgradePlanAt: 0,
     _upgradePlanKey: '',
@@ -64,13 +65,20 @@ export default {
   methods: {
     // Loads the settings when the tab shows a different instance.
     upgradeEnsure(id) {
-      if (!id || id === this.upgradeFor || this.upgradeLoading) return;
+      if (!id || id === this.upgradeFor) return;
       this.loadUpgrade(id);
     },
 
     async loadUpgrade(id) {
       this.upgradeFor = id;
       this.upgradeLoading = true;
+      // Nothing of the last instance stays, so it cannot be saved here.
+      this.upgradeSet = null;
+      this.upgradeRun = null;
+      this.upgradeState = null;
+      this.upgradeHistory = [];
+      this.upgradeNextAuto = null;
+      const req = this._upgradeLoadReq = (this._upgradeLoadReq || 0) + 1;
       this.upgradePlan = null;
       this.upgradePlanError = '';
       this.upgradePlanLoading = false;
@@ -79,7 +87,7 @@ export default {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/settings');
         if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || resp.statusText);
         const data = await resp.json();
-        if (this.upgradeFor !== id) return;
+        if (this._upgradeLoadReq !== req) return;
         this.upgradeSet = { ...data.settings, tags: data.settings.tags || [], excludeTags: data.settings.excludeTags || [], qualityProfiles: data.settings.qualityProfiles || [] };
         this.upgradeTagsOpen = this.upgradeSet.tags.length > 0 || this.upgradeSet.excludeTags.length > 0;
         this.upgradeHistoryAll = false;
@@ -103,12 +111,12 @@ export default {
         this.loadUpgradeRun(id);
         this.loadUpgradeState(id);
       } catch (e) {
-        if (this.upgradeFor === id) {
+        if (this._upgradeLoadReq === req) {
           this.upgradeSet = null;
           this.showToast('Could not read the upgrade search settings: ' + e.message, 'error', 8000);
         }
       } finally {
-        if (this.upgradeFor === id) this.upgradeLoading = false;
+        if (this._upgradeLoadReq === req) this.upgradeLoading = false;
       }
     },
 

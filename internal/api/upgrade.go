@@ -106,14 +106,20 @@ func (s *Server) handleUpgradeSettingsPut(w http.ResponseWriter, r *http.Request
 	upgradeSchedMu.Lock()
 	defer upgradeSchedMu.Unlock()
 	// From here the saved settings belong to the Arr configured now.
+	changed := !s.stillArr(inst)
 	if unlock, free := s.Core.UpgradeRuns.TryExclusive(inst.ID); free {
-		_, err := s.checkIdentity(inst, false)
+		var err error
+		changed, err = s.checkIdentity(inst, false)
 		unlock()
 		if err != nil {
 			log.Printf("upgrade: check the library folder of %s: %v", inst.ID, err)
 			writeError(w, http.StatusInternalServerError, "Could not save the settings")
 			return
 		}
+	}
+	if changed {
+		writeError(w, http.StatusConflict, "The instance was changed meanwhile. Open the page again and save once more.")
+		return
 	}
 	prev, prevOK, _ := s.Core.Library.UpgradeSettingsFor(inst.ID)
 	if err := s.Core.Library.SetUpgradeSettings(inst.ID, set); err != nil {

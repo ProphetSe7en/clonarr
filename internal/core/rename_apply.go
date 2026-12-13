@@ -189,9 +189,10 @@ func (rs *RenameScanner) busy(instanceID string) bool {
 
 // StartRun begins renaming the picked items in the background. shutdown
 // stops the waits when clonarr is shutting down; record, if set, receives
-// what was renamed after each item (for the library log), and the run stops
-// when it fails, because the log has the only copy of the old names; done,
-// if set, is called when the run ends.
+// the names for the library log, as for LibraryStore.PutEvents: before they
+// are sent to the Arr, marked as not confirmed, and again when the item is
+// done. The run stops when it fails, because the log has the only copy of
+// the old names. done, if set, is called when the run ends.
 func (rs *RenameScanner) StartRun(shutdown context.Context, instanceID, appType string, w RenameWriter, picks []RenamePick, record func([]LibraryEvent) error, done func()) (*RenameRun, error) {
 	if appType != "radarr" && appType != "sonarr" {
 		return nil, fmt.Errorf("unknown app type %q", appType)
@@ -259,7 +260,7 @@ func (rs *RenameScanner) StartRun(shutdown context.Context, instanceID, appType 
 				done()
 			}
 		}()
-		rr := &renameRunner{appType: appType, w: w, t: timing, ctx: shutdown,
+		rr := &renameRunner{appType: appType, w: w, t: timing, ctx: shutdown, runID: run.ID, record: record,
 			step:    func(s string) { rs.update(func() { run.Step = s }) },
 			advance: func(n int) { rs.update(func() { run.PartsDone += n }) }}
 		for i, p := range picks {
@@ -293,8 +294,12 @@ func (rs *RenameScanner) StartRun(shutdown context.Context, instanceID, appType 
 				run.PartsDone = before + pickParts(p)
 				if item.Status == RenameFailed {
 					run.Stopped = fmt.Sprintf("%s: %s", item.Title, item.Error)
-				} else if logErr != nil {
-					run.Stopped = fmt.Sprintf("%s was renamed, but the old names could not be written to clonarr's log: %v", item.Title, logErr)
+				}
+				if logErr != nil {
+					if run.Stopped == "" {
+						run.Stopped = item.Title
+					}
+					run.Stopped += fmt.Sprintf(": clonarr's log could not be finished, so what was renamed is in it as not confirmed (%v)", logErr)
 				}
 			})
 			if item.Status == RenameFailed || logErr != nil {
@@ -311,8 +316,54 @@ type renameRunner struct {
 	w       RenameWriter
 	t       RenameRunTiming
 	ctx     context.Context // clonarr shutting down
-	step    func(string)    // what it is doing now, for the progress display
-	advance func(int)       // parts done, for the progress display
+	runID   string
+	record  func([]LibraryEvent) error
+	planned map[string]LibraryEvent // in the log for this item, not settled yet
+	step    func(string)            // what it is doing now, for the progress display
+	advance func(int)               // parts done, for the progress display
+}
+
+// plan writes names to the log before they are sent to the Arr, so they are
+// there whatever happens to the Arr, the connection or clonarr after that.
+func (rr *renameRunner) plan(events ...LibraryEvent) error {
+	if rr.ctx.Err() != nil {
+		return errors.New("clonarr is shutting down")
+	}
+	for i := range events {
+		events[i].Source, events[i].RunID, events[i].Note = LibrarySourceClonarr, rr.runID, renameUnsureNote
+		rr.planned[events[i].Key] = events[i]
+	}
+	if rr.record == nil {
+		return nil
+	}
+	if err := rr.record(events); err != nil {
+		rr.planned = map[string]LibraryEvent{}
+		return fmt.Errorf("nothing was sent to the Arr, because the old names could not be written to clonarr's log: %w", err)
+	}
+	return nil
+}
+
+// settle returns what the log should say about the planned names now: done
+// ones are confirmed, unsure ones stay as they are, the rest come out.
+func (rr *renameRunner) settle(done, unsure map[string]bool) []LibraryEvent {
+	var out []LibraryEvent
+	for key, e := range rr.planned {
+		switch {
+		case done[key]:
+			e.Note = ""
+			out = append(out, e)
+		case !unsure[key]:
+			out = append(out, LibraryEvent{Key: key})
+		}
+	}
+	rr.planned = map[string]LibraryEvent{}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// logKey names one planned rename in the log; file 0 is the folder.
+func (rr *renameRunner) logKey(item, file int) string {
+	return fmt.Sprintf("%s:%d:%d", rr.runID, item, file)
 }
 
 func (rr *renameRunner) say(s string) {
@@ -439,6 +490,7 @@ func (rr *renameRunner) refresh(id int) error {
 // events for what was renamed.
 func (rr *renameRunner) item(p RenamePick) (item RenameRunItem, events []LibraryEvent) {
 	item = RenameRunItem{ID: p.ID, Title: p.Title, Status: RenameRenamed}
+	rr.planned = map[string]LibraryEvent{}
 	fail := func(err error) (RenameRunItem, []LibraryEvent) {
 		item.Status = RenameFailed
 		item.Error = err.Error()
@@ -485,7 +537,8 @@ func (rr *renameRunner) item(p RenamePick) (item RenameRunItem, events []Library
 	if before != nil {
 		defer func() {
 			// The Arr may still be at it: the folder says nothing yet.
-			if unsure {
+			if unsure || rr.ctx.Err() != nil {
+				item.Notes = append(item.Notes, "clonarr could not see whether the Arr renamed subtitles and other files along with these, so those are not in the log")
 				return
 			}
 			extras, notes := rr.extras(before, dir, item)
@@ -512,12 +565,15 @@ func (rr *renameRunner) item(p RenamePick) (item RenameRunItem, events []Library
 		// failed, so the log has the old name.
 		if moved != "" {
 			item.Folder = &RenamedName{From: path.Base(cleanDir(dir)), To: path.Base(cleanDir(moved))}
-			events = append(events, LibraryEvent{Kind: LibraryEventFolderRename, Source: LibrarySourceClonarr, Item: p.ID, Title: p.Title, From: dir, To: moved})
 			dir = moved
-		} else if sent != "" {
-			unsure = true
-			events = append(events, LibraryEvent{Kind: LibraryEventFolderRename, Source: LibrarySourceClonarr, Item: p.ID, Title: p.Title, From: dir, To: sent, Note: renameUnsureNote})
 		}
+		unsure = sent
+		key := rr.logKey(p.ID, 0)
+		if e, ok := rr.planned[key]; ok && moved != "" {
+			e.To = moved // where the Arr says it put it
+			rr.planned[key] = e
+		}
+		events = append(events, rr.settle(map[string]bool{key: moved != ""}, map[string]bool{key: sent})...)
 		if err != nil {
 			return fail(err)
 		}
@@ -531,13 +587,15 @@ func (rr *renameRunner) item(p RenamePick) (item RenameRunItem, events []Library
 		}
 		done, sent, notes, err := rr.files(p, dir)
 		item.Notes = append(item.Notes, notes...)
-		for _, f := range done {
-			events = append(events, LibraryEvent{Kind: LibraryEventRename, Source: LibrarySourceClonarr, Item: p.ID, Title: p.Title, From: f.From, To: f.To})
+		keys := func(list []RenamedName) map[string]bool {
+			out := map[string]bool{}
+			for _, f := range list {
+				out[rr.logKey(p.ID, f.FileID)] = true
+			}
+			return out
 		}
-		for _, f := range sent {
-			unsure = true
-			events = append(events, LibraryEvent{Kind: LibraryEventRename, Source: LibrarySourceClonarr, Item: p.ID, Title: p.Title, From: f.From, To: f.To, Note: renameUnsureNote})
-		}
+		unsure = len(sent) > 0
+		events = append(events, rr.settle(keys(done), keys(sent))...)
 		item.Files = done
 		if err != nil {
 			return fail(err)
@@ -640,80 +698,84 @@ func (rr *renameRunner) extras(before []arr.DiskFile, dir string, item RenameRun
 
 // folder renames the item's folder. Returns the new folder path as the Arr
 // gives it (empty when nothing was moved; set even with an error when the
-// Arr did move it), the folder it was sent to when clonarr could not see
-// whether the Arr moved it, and a note when it was left alone. rawDir and
+// Arr did move it), whether it was sent to the Arr without clonarr seeing
+// what came of it, and a note when it was left alone. rawDir and
 // rawRoot are the Arr's own strings.
-func (rr *renameRunner) folder(p RenamePick, rawDir, rawRoot string) (moved, sent, note string, err error) {
+func (rr *renameRunner) folder(p RenamePick, rawDir, rawRoot string) (moved string, sent bool, note string, err error) {
 	dir, root := cleanDir(rawDir), cleanDir(rawRoot)
 	current := path.Base(dir)
 	expected, err := rr.w.ExpectedFolder(rr.appType, p.ID)
 	if err != nil {
-		return "", "", "", err
+		return "", false, "", err
 	}
 	if expected == current {
-		return "", "", "the folder already has its new name", nil
+		return "", false, "the folder already has its new name", nil
 	}
 	if current != p.FolderFrom || expected != p.FolderTo {
-		return "", "", "the folder was left alone: its name or new name changed since the check (" + current + " -> " + expected + "); check again", nil
+		return "", false, "the folder was left alone: its name or new name changed since the check (" + current + " -> " + expected + "); check again", nil
 	}
 	if root == "" || path.Dir(dir) != root {
-		return "", "", "the folder was left alone: it is not directly inside its root folder", nil
+		return "", false, "the folder was left alone: it is not directly inside its root folder", nil
 	}
 	// Any other folder that is the new one, or would be on a disk that
 	// ignores capitals: the Arr would move into it.
 	names, err := rr.w.ListFolderNames(rawRoot)
 	if err != nil {
-		return "", "", "", err
+		return "", false, "", err
 	}
 	for _, n := range names {
 		if n != current && (n == expected || renamecheck.Fold(n) == renamecheck.Fold(expected)) {
-			return "", "", "the folder was left alone: a folder called " + n + " already exists", nil
+			return "", false, "the folder was left alone: a folder called " + n + " already exists", nil
 		}
 	}
 
 	if err := rr.waitIdle(arr.RefreshCommand(rr.appType)); err != nil {
-		return "", "", "", err
+		return "", false, "", err
 	}
 	dbBefore, err := rr.w.TrackedFiles(rr.appType, p.ID)
 	if err != nil {
-		return "", "", "", err
+		return "", false, "", err
 	}
 	diskBefore, err := rr.onDisk(rawDir)
 	if err != nil {
-		return "", "", "", err
+		return "", false, "", err
 	}
 	if err := cannotSee(dbBefore, diskBefore, rawDir); err != nil {
-		return "", "", "", err
+		return "", false, "", err
 	}
 
-	if err := rr.w.MoveToRoot(rr.appType, p.ID, rawRoot); err != nil {
-		return "", "", "", err
+	if err := rr.plan(LibraryEvent{Kind: LibraryEventFolderRename, Item: p.ID, Title: p.Title, From: rawDir, To: root + "/" + expected, Key: rr.logKey(p.ID, 0)}); err != nil {
+		return "", false, "", err
 	}
-	target := root + "/" + expected
+	if err := rr.w.MoveToRoot(rr.appType, p.ID, rawRoot); errors.Is(err, arr.ErrRefused) || errors.Is(err, arr.ErrNotFound) {
+		return "", false, "", err
+	} else if err != nil {
+		return "", true, "", fmt.Errorf("the Arr gave no clear answer when the folder was sent to be moved (look at it in the Arr): %w", err)
+	}
 	if err := rr.waitIdle(arr.MoveCommand(rr.appType)); err != nil {
-		return "", target, "", fmt.Errorf("the folder was sent to be moved, but clonarr lost sight of it (look at it in the Arr): %w", err)
+		return "", true, "", fmt.Errorf("the folder was sent to be moved, but clonarr lost sight of it (look at it in the Arr): %w", err)
 	}
 	rr.say("Checking the moved folder")
 
 	rawNew, _, err := rr.w.ItemFolder(rr.appType, p.ID)
 	if err != nil {
-		return "", target, "", fmt.Errorf("the folder was sent to be moved, but reading it back failed (look at it in the Arr): %w", err)
+		return "", true, "", fmt.Errorf("the folder was sent to be moved, but reading it back failed (look at it in the Arr): %w", err)
 	}
 	newDir := cleanDir(rawNew)
 	if newDir == dir {
-		return "", "", "", fmt.Errorf("the Arr kept the old folder %s, so the move did not happen (see the Arr's logs)", rawDir)
+		return "", false, "", fmt.Errorf("the Arr kept the old folder %s, so the move did not happen (see the Arr's logs)", rawDir)
 	}
 	// From here on the Arr has the new folder, so it is returned with any error.
 	if path.Dir(newDir) != root {
-		return rawNew, "", "", fmt.Errorf("the Arr moved the folder to %s, outside its root folder %s", rawNew, rawRoot)
+		return rawNew, false, "", fmt.Errorf("the Arr moved the folder to %s, outside its root folder %s", rawNew, rawRoot)
 	}
 	diskAfter, err := rr.onDisk(rawNew)
 	if err != nil {
-		return rawNew, "", "", err
+		return rawNew, false, "", err
 	}
 	left, err := rr.onDisk(rawDir)
 	if err != nil {
-		return rawNew, "", "", err
+		return rawNew, false, "", err
 	}
 	// A capitals-only change on a disk that ignores capitals: the old name
 	// finds the new folder, so nothing was left behind.
@@ -728,14 +790,14 @@ func (rr *renameRunner) folder(p RenamePick, rawDir, rawRoot string) (moved, sen
 		if miss := minus(minus(diskBefore, diskAfter), left); len(miss) > 0 {
 			msg += " Missing: " + strings.Join(sortedKeys(miss), ", ") + "."
 		}
-		return rawNew, "", "", errors.New(msg)
+		return rawNew, false, "", errors.New(msg)
 	}
 
 	missingBefore := minus(valueSet(dbBefore), diskBefore)
 	if err := rr.checkRecords(p.ID, valueSet(dbBefore), missingBefore); err != nil {
-		return rawNew, "", "", err
+		return rawNew, false, "", err
 	}
-	return rawNew, "", "", nil
+	return rawNew, false, "", nil
 }
 
 // checkRecords makes sure the Arr still has every file it had on record
@@ -834,12 +896,21 @@ func (rr *renameRunner) files(p RenamePick, dir string) (done, sent []RenamedNam
 		return nil, nil, notes, nil
 	}
 
-	cmd, err := rr.w.RenameFiles(rr.appType, p.ID, ids)
-	if err != nil {
+	var plan []LibraryEvent
+	for _, id := range ids {
+		n := todo[id]
+		sent = append(sent, n)
+		plan = append(plan, LibraryEvent{Kind: LibraryEventRename, Item: p.ID, Title: p.Title, From: n.From, To: n.To, Key: rr.logKey(p.ID, id)})
+	}
+	if err := rr.plan(plan...); err != nil {
 		return nil, nil, notes, err
 	}
-	for _, id := range ids {
-		sent = append(sent, todo[id])
+	cmd, err := rr.w.RenameFiles(rr.appType, p.ID, ids)
+	if errors.Is(err, arr.ErrRefused) || errors.Is(err, arr.ErrNotFound) {
+		return nil, nil, notes, err
+	}
+	if err != nil {
+		return nil, sent, notes, fmt.Errorf("the Arr gave no clear answer when the files were sent to be renamed (look at them in the Arr): %w", err)
 	}
 	status, err := rr.waitCommand(cmd.ID)
 	if err != nil {
@@ -860,19 +931,21 @@ func (rr *renameRunner) files(p RenamePick, dir string) (done, sent []RenamedNam
 	}
 	olds := map[string]bool{}
 	var missing, notRenamed []string
+	sent = nil // now seen, except those under neither name
 	for _, id := range ids {
 		n := todo[id]
 		olds[n.From] = true
 		switch {
 		case !diskAfter[n.From] && !diskAfter[n.To]:
 			missing = append(missing, n.From)
+			sent = append(sent, n)
 		case diskAfter[n.From] && n.From != n.To:
 			notRenamed = append(notRenamed, n.From)
 		}
 	}
 	missing = append(missing, sortedKeys(minus(minus(diskBefore, olds), diskAfter))...)
 	if len(missing) > 0 {
-		return done, nil, notes, fmt.Errorf("%d file(s) are gone from %s. Not refreshing, because a refresh would drop them from the Arr: %s", len(missing), dir, strings.Join(missing, ", "))
+		return done, sent, notes, fmt.Errorf("%d file(s) are gone from %s. Not refreshing, because a refresh would drop them from the Arr: %s", len(missing), dir, strings.Join(missing, ", "))
 	}
 	if len(notRenamed) > 0 || status != "completed" {
 		return done, nil, notes, fmt.Errorf("the Arr's rename ended as %q and %d file(s) were not renamed (see the Arr's logs): %s", status, len(notRenamed), strings.Join(notRenamed, ", "))

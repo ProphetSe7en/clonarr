@@ -348,9 +348,9 @@ func (s *LibraryStore) HasData(instanceID string) bool {
 	return err == nil
 }
 
-// AppendSetAside adds events to the newest log that was set aside, for work
+// PutSetAside is PutEvents on the newest log that was set aside, for work
 // on the old Arr that ended after the instance was pointed at another one.
-func (s *LibraryStore) AppendSetAside(instanceID string, events []LibraryEvent) error {
+func (s *LibraryStore) PutSetAside(instanceID string, events []LibraryEvent) error {
 	dir, err := s.instanceDir(instanceID)
 	if err != nil {
 		return err
@@ -366,12 +366,7 @@ func (s *LibraryStore) AppendSetAside(instanceID string, events []LibraryEvent) 
 	if err := libraryReadJSON(path, &ef); err != nil {
 		return err
 	}
-	for _, e := range events {
-		if e.Time.IsZero() {
-			e.Time = s.now().UTC()
-		}
-		ef.Events = append(ef.Events, e)
-	}
+	ef.Events = putEvents(ef.Events, events, s.now())
 	return libraryWriteJSON(path, ef)
 }
 
@@ -590,6 +585,69 @@ func (s *LibraryStore) AppendEvents(instanceID string, events []LibraryEvent, cu
 		ef.HistoryCursor = cursor.UTC()
 	}
 	return added, libraryWriteJSON(filepath.Join(dir, "events.json"), ef)
+}
+
+// putEvents writes events over the ones with the same Key and adds the rest.
+// An event without a Kind takes the one with its Key out.
+func putEvents(list, events []LibraryEvent, now time.Time) []LibraryEvent {
+	at := make(map[string]int, len(list))
+	for i, e := range list {
+		if e.Key != "" {
+			at[e.Key] = i
+		}
+	}
+	gone := map[int]bool{}
+	for _, e := range events {
+		i, found := at[e.Key]
+		found = found && e.Key != ""
+		if e.Kind == "" {
+			if found {
+				gone[i] = true
+			}
+			continue
+		}
+		if e.Time.IsZero() {
+			e.Time = now
+		}
+		e.Time = e.Time.UTC()
+		if found {
+			e.Time = list[i].Time // keeps its place in the log
+			list[i] = e
+			continue
+		}
+		if e.Key != "" {
+			at[e.Key] = len(list)
+		}
+		list = append(list, e)
+	}
+	if len(gone) == 0 {
+		return list
+	}
+	out := make([]LibraryEvent, 0, len(list))
+	for i, e := range list {
+		if !gone[i] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// PutEvents writes events to the log, replacing those with the same Key, for
+// work that is logged before it is done and settled afterwards. An event
+// without a Kind takes the one with its Key out again.
+func (s *LibraryStore) PutEvents(instanceID string, events []LibraryEvent) error {
+	dir, err := s.instanceDir(instanceID)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ef, err := s.loadEvents(dir)
+	if err != nil {
+		return err
+	}
+	ef.Events = putEvents(ef.Events, events, s.now())
+	return libraryWriteJSON(filepath.Join(dir, "events.json"), ef)
 }
 
 // ListEvents returns the events since a time, oldest first, optionally only

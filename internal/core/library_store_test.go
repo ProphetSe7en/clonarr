@@ -399,3 +399,37 @@ func TestConcurrentAppends(t *testing.T) {
 		t.Errorf("want 20 events after concurrent appends, got %d, %v", len(all), err)
 	}
 }
+
+// Work is logged before it is done and settled afterwards, by Key; a log
+// set aside takes what still comes from the old Arr.
+func TestPutEvents(t *testing.T) {
+	s, _ := newTestLibraryStore(t)
+	a := LibraryIdentity{AppType: "radarr", URL: "http://a", Key: "ka"}
+	_, _ = s.CheckIdentity(inst, a)
+	put := func(e ...LibraryEvent) {
+		t.Helper()
+		if err := s.PutEvents(inst, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(LibraryEvent{Kind: LibraryEventRename, Key: "1", From: "a", Note: "?"}, LibraryEvent{Kind: LibraryEventRename, Key: "2", From: "b", Note: "?"}, LibraryEvent{Kind: LibraryEventRename, Key: "3", From: "c", Note: "?"})
+	put(LibraryEvent{Kind: LibraryEventRename, Key: "1", From: "a"}, LibraryEvent{Key: "2"}, LibraryEvent{Key: "unknown"}, LibraryEvent{Kind: LibraryEventExtraRename, From: "x"})
+	ev, _ := s.ListEvents(inst, time.Time{})
+	if len(ev) != 3 || ev[0].From != "a" || ev[0].Note != "" || ev[1].From != "c" || ev[1].Note != "?" || ev[2].From != "x" {
+		t.Fatalf("log: %+v", ev)
+	}
+	if reset, _ := s.CheckIdentity(inst, LibraryIdentity{AppType: "radarr", URL: "http://b", Key: "kb"}); !reset {
+		t.Fatal("want a reset")
+	}
+	if err := s.PutSetAside(inst, []LibraryEvent{{Kind: LibraryEventRename, Key: "3", From: "c"}}); err != nil {
+		t.Fatal(err)
+	}
+	logs, _ := filepath.Glob(filepath.Join(s.dir, inst, "events-old-*.json"))
+	var ef libraryEventsFile
+	if len(logs) != 1 || libraryReadJSON(logs[0], &ef) != nil || len(ef.Events) != 3 || ef.Events[1].Note != "" {
+		t.Errorf("set aside: %v %+v", logs, ef.Events)
+	}
+	if ev, _ := s.ListEvents(inst, time.Time{}); len(ev) != 0 {
+		t.Errorf("the old Arr's renames are in the new log: %+v", ev)
+	}
+}

@@ -30,6 +30,8 @@ type fakeArr struct {
 	moveDrops  string // a file the folder move loses
 	renameNoop bool   // RenameFiles does nothing on disk
 	hideDisk   bool   // the Arr sees no files on disk (mount down)
+	sendErr    error  // RenameFiles and MoveToRoot do the work, then answer with this
+	refuse     bool   // RenameFiles and MoveToRoot do nothing and are refused
 	pollFails  int    // how many GetCommand calls fail once files were renamed
 	// Other files on disk (subtitles): folder -> relative path -> size.
 	extras map[string]map[string]int64
@@ -168,6 +170,9 @@ func (f *fakeArr) RenameFiles(_ string, id int, ids []int) (*arr.ArrCommand, err
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.renamed[id] = append(f.renamed[id], ids...)
+	if f.refuse {
+		return nil, arr.ErrRefused
+	}
 	if !f.renameNoop {
 		dir := f.paths[id]
 		for _, fid := range ids {
@@ -191,6 +196,9 @@ func (f *fakeArr) RenameFiles(_ string, id int, ids []int) (*arr.ArrCommand, err
 			}
 		}
 	}
+	if f.sendErr != nil {
+		return nil, f.sendErr
+	}
 	return f.cmd("RenameFiles"), nil
 }
 
@@ -198,6 +206,9 @@ func (f *fakeArr) MoveToRoot(_ string, id int, root string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.moves = append(f.moves, id)
+	if f.refuse {
+		return arr.ErrRefused
+	}
 	old := f.paths[id]
 	dir := root + "/" + f.expected[id]
 	files := f.disk[old]
@@ -212,7 +223,7 @@ func (f *fakeArr) MoveToRoot(_ string, id int, root string) error {
 	}
 	f.paths[id] = dir
 	f.cmd("BulkMoveMovie")
-	return nil
+	return f.sendErr
 }
 
 func (f *fakeArr) FilesUnder(dir string, _, _ int) ([]arr.DiskFile, error) {
@@ -260,7 +271,7 @@ func TestRenameRunFolderAndFiles(t *testing.T) {
 		Files: []RenamePickFile{{ID: 10, Old: "Film.2001.mkv", New: "Film (2001) {tmdb-1}.mkv"}}}}
 	if _, err := rs.StartRun(context.Background(), "r", "radarr", f, picks, func(e []LibraryEvent) error {
 		mu.Lock()
-		events = append(events, e...)
+		events = putEvents(events, e, time.Now())
 		mu.Unlock()
 		return nil
 	}, nil); err != nil {
@@ -325,7 +336,12 @@ func TestRenameRunStopsOnLostFile(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var logged []LibraryEvent
-	record := func(ev []LibraryEvent) error { mu.Lock(); logged = append(logged, ev...); mu.Unlock(); return nil }
+	record := func(ev []LibraryEvent) error {
+		mu.Lock()
+		logged = putEvents(logged, ev, time.Now())
+		mu.Unlock()
+		return nil
+	}
 	if _, err := rs.StartRun(context.Background(), "r", "radarr", f, picks, record, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +527,12 @@ func TestRenameRunLogsExtras(t *testing.T) {
 		Files: []RenamePickFile{{ID: 10, Old: "Season 01/s01e01.mkv", New: "Season 01/Show - S01E01.mkv"}}}}
 	var mu sync.Mutex
 	var logged []LibraryEvent
-	record := func(ev []LibraryEvent) error { mu.Lock(); logged = append(logged, ev...); mu.Unlock(); return nil }
+	record := func(ev []LibraryEvent) error {
+		mu.Lock()
+		logged = putEvents(logged, ev, time.Now())
+		mu.Unlock()
+		return nil
+	}
 	if _, err := rs.StartRun(context.Background(), "s", "sonarr", f, picks, record, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +581,7 @@ func TestRenameRunNameTaken(t *testing.T) {
 	rs := fastScanner()
 	picks := []RenamePick{{ID: 1, Title: "Show", Files: []RenamePickFile{
 		{ID: 2, Old: "b.mkv", New: "X.mkv"}, {ID: 4, Old: "c.mkv", New: "Y.mkv"}, {ID: 5, Old: "d.mkv", New: "Y.mkv"}, {ID: 6, Old: "e.mkv", New: "E.mkv"}}}}
-	if _, err := rs.StartRun(context.Background(), "s", "sonarr", f, picks, func(e []LibraryEvent) error { events = append(events, e...); return nil }, nil); err != nil {
+	if _, err := rs.StartRun(context.Background(), "s", "sonarr", f, picks, func(e []LibraryEvent) error { events = putEvents(events, e, time.Now()); return nil }, nil); err != nil {
 		t.Fatal(err)
 	}
 	run := waitRun(t, rs, "s")
@@ -589,7 +610,7 @@ func TestRenameRunLosesSightOfTheArr(t *testing.T) {
 		var events []LibraryEvent
 		rs := fastScanner()
 		picks := []RenamePick{{ID: 1, Title: "A", Files: []RenamePickFile{{ID: 10, Old: "a.mkv", New: "A (2001).mkv"}}}}
-		if _, err := rs.StartRun(context.Background(), "r", "radarr", f, picks, func(e []LibraryEvent) error { events = append(events, e...); return nil }, nil); err != nil {
+		if _, err := rs.StartRun(context.Background(), "r", "radarr", f, picks, func(e []LibraryEvent) error { events = putEvents(events, e, time.Now()); return nil }, nil); err != nil {
 			t.Fatal(err)
 		}
 		run := waitRun(t, rs, "r")
@@ -615,7 +636,87 @@ func TestRenameRunStopsWhenTheLogFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := waitRun(t, rs, "r")
-	if !strings.Contains(run.Stopped, "disk full") || len(f.renamed[2]) != 0 {
-		t.Errorf("stopped=%q, second item sent: %v", run.Stopped, f.renamed[2])
+	if !strings.Contains(run.Stopped, "disk full") || len(f.renamed) != 0 {
+		t.Errorf("stopped=%q, sent to the Arr: %v", run.Stopped, f.renamed)
+	}
+}
+
+// No clear answer to the request itself: the Arr may have done it, so the
+// old names stay in the log as not confirmed. A clear no takes them out.
+func TestRenameRunUnclearAnswer(t *testing.T) {
+	file := []RenamePickFile{{ID: 10, Old: "a.mkv", New: "A (2001).mkv"}}
+	for _, tc := range []struct {
+		name    string
+		pick    RenamePick
+		refuse  bool
+		sendErr error
+		events  int
+	}{
+		{"files, timeout", RenamePick{ID: 1, Title: "A", Files: file}, false, errors.New("timeout"), 1},
+		{"folder, timeout", RenamePick{ID: 1, Title: "A", FolderFrom: "old", FolderTo: "A (2001)"}, false, errors.New("timeout"), 1},
+		{"files, refused", RenamePick{ID: 1, Title: "A", Files: file}, true, nil, 0},
+		{"folder, refused", RenamePick{ID: 1, Title: "A", FolderFrom: "old", FolderTo: "A (2001)"}, true, nil, 0},
+	} {
+		f := newFakeArr("radarr")
+		folder := "A (2001)"
+		if tc.pick.FolderFrom != "" {
+			folder = "old"
+		}
+		f.add(1, "/m", folder, "A (2001)", map[int][2]string{10: {"a.mkv", "A (2001).mkv"}})
+		f.refuse, f.sendErr = tc.refuse, tc.sendErr
+		var events []LibraryEvent
+		rs := fastScanner()
+		if _, err := rs.StartRun(context.Background(), "r", "radarr", f, []RenamePick{tc.pick}, func(e []LibraryEvent) error { events = putEvents(events, e, time.Now()); return nil }, nil); err != nil {
+			t.Fatal(err)
+		}
+		run := waitRun(t, rs, "r")
+		if run.Items[0].Status != RenameFailed {
+			t.Errorf("%s: %+v", tc.name, run.Items[0])
+		}
+		if len(events) != tc.events || (tc.events == 1 && (events[0].Note != renameUnsureNote || events[0].From == "" || events[0].RunID == "")) {
+			t.Errorf("%s: events %+v", tc.name, events)
+		}
+	}
+}
+
+// The old names are in the log before the Arr is asked, so a clonarr that is
+// killed in the middle still has them.
+func TestRenameRunLogsBeforeSending(t *testing.T) {
+	f := newFakeArr("radarr")
+	f.add(1, "/m", "old", "A (2001)", map[int][2]string{10: {"a.mkv", "A (2001).mkv"}})
+	var events []LibraryEvent
+	early := true
+	rs := fastScanner()
+	picks := []RenamePick{{ID: 1, Title: "A", FolderFrom: "old", FolderTo: "A (2001)", Files: []RenamePickFile{{ID: 10, Old: "a.mkv", New: "A (2001).mkv"}}}}
+	if _, err := rs.StartRun(context.Background(), "r", "radarr", f, picks, func(e []LibraryEvent) error {
+		f.mu.Lock()
+		for _, x := range e {
+			if x.Note == renameUnsureNote && ((x.Kind == LibraryEventRename && len(f.renamed) > 0) || (x.Kind == LibraryEventFolderRename && len(f.moves) > 0)) {
+				early = false
+			}
+		}
+		f.mu.Unlock()
+		events = putEvents(events, e, time.Now())
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if run := waitRun(t, rs, "r"); run.Items[0].Status != RenameRenamed || !early {
+		t.Errorf("item %+v, logged first: %v", run.Items[0], early)
+	}
+	if len(events) != 2 || events[0].Note != "" || events[1].Note != "" {
+		t.Errorf("events not settled: %+v", events)
+	}
+}
+
+// Nothing is sent to the Arr once clonarr is shutting down.
+func TestRenameNothingSentWhenShuttingDown(t *testing.T) {
+	f := newFakeArr("radarr")
+	f.add(1, "/m", "A (2001)", "A (2001)", map[int][2]string{10: {"a.mkv", "A (2001).mkv"}})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rr := &renameRunner{appType: "radarr", w: f, t: fastScanner().Timing, ctx: ctx, planned: map[string]LibraryEvent{}}
+	if _, _, _, err := rr.files(RenamePick{ID: 1, Files: []RenamePickFile{{ID: 10, Old: "a.mkv", New: "A (2001).mkv"}}}, "/m/A (2001)"); err == nil || len(f.renamed) != 0 {
+		t.Errorf("err=%v, sent %v", err, f.renamed)
 	}
 }

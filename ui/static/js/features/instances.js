@@ -205,7 +205,10 @@ export default {
       }
       if (this.upgradeFor === id) {
         this.upgradeFor = '';
+        this._upgradeLoadReq++;
+        this.upgradeLoading = false;
         this.upgradeSet = null;
+        this.upgradeState = null;
         this.upgradeRun = null;
         this.upgradeHistory = [];
       }

@@ -168,6 +168,18 @@ func (rs *RenameScanner) Cancel(instanceID string) bool {
 	return false
 }
 
+// ForgetScan drops an instance's check, stopping it if it runs. A rename
+// run is left alone.
+func (rs *RenameScanner) ForgetScan(instanceID string) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if c := rs.cancels[instanceID]; c != nil {
+		c()
+	}
+	delete(rs.scans, instanceID)
+	delete(rs.cancels, instanceID)
+}
+
 // Forget drops an instance's scan, for a removed instance.
 func (rs *RenameScanner) Forget(instanceID string) {
 	rs.mu.Lock()

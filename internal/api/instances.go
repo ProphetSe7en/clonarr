@@ -181,6 +181,10 @@ func (s *Server) handleUpdateInstance(w http.ResponseWriter, r *http.Request) {
 // caller holds both scheduler locks.
 func (s *Server) instanceMoved(old, now core.Instance) bool {
 	lib := s.Core.Library
+	// What an earlier check found may be about another Arr.
+	if s.Core.RenameScans != nil {
+		s.Core.RenameScans.ForgetScan(now.ID)
+	}
 	wasOn := false
 	if a, err := lib.RenameAutoFor(now.ID); err == nil && a.Interval() > 0 {
 		wasOn = true

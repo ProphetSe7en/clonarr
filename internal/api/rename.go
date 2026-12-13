@@ -11,7 +11,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"time"
 
 	"clonarr/internal/core"
 )
@@ -200,9 +199,9 @@ func (s *Server) renameRecord(inst core.Instance) (func([]core.LibraryEvent) err
 		// Pointed at another Arr meanwhile: these names belong in the log
 		// that was set aside.
 		if !s.stillArr(inst) {
-			return lib.AppendSetAside(id, events)
+			return lib.PutSetAside(id, events)
 		}
-		if _, err := lib.AppendEvents(id, events, time.Time{}); err != nil {
+		if err := lib.PutEvents(id, events); err != nil {
 			log.Printf("rename: could not write %d event(s) to the library log: %v", len(events), err)
 			return err
 		}

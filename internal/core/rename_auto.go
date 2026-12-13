@@ -236,13 +236,15 @@ func RenameAutoNotice(res RenameAutoResult, instanceName string) UpgradeRunNotic
 		for _, it := range res.Run.Items {
 			switch it.Status {
 			case RenameRenamed:
-				renamed++
 			case RenameFailed:
 				failed++
 			default:
 				skipped++
 			}
 			// Also what was done of an item that was not done in full.
+			if len(it.Files) > 0 || it.Folder != nil {
+				renamed++
+			}
 			files += len(it.Files)
 			if it.Folder != nil {
 				folders++
@@ -286,7 +288,7 @@ func RenameAutoNotice(res RenameAutoResult, instanceName string) UpgradeRunNotic
 			fmt.Fprintf(&b, " %d to look at first: open Check files in clonarr.", res.Look)
 		}
 		if skipped > 0 {
-			fmt.Fprintf(&b, " %d not done (see below).", skipped)
+			fmt.Fprintf(&b, " %d not done in full (see below).", skipped)
 		}
 		if res.Errors > 0 {
 			fmt.Fprintf(&b, " %d could not be checked.", res.Errors)
@@ -313,7 +315,7 @@ func RenameAutoNotice(res RenameAutoResult, instanceName string) UpgradeRunNotic
 	switch {
 	case res.Error != "" || failed > 0 || stopped || res.Errors > 0:
 		n.Color, n.Severity = upgradeColorRed, NotificationSeverityWarning
-	case files+folders > 0:
+	case renamed > 0:
 		n.Color = upgradeColorGreen
 	case res.Look == 0 && skipped == 0:
 		n.Quiet = true

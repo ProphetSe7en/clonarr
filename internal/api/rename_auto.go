@@ -55,9 +55,12 @@ func (s *Server) handleRenameAutoPut(w http.ResponseWriter, r *http.Request) {
 	renameSchedMu.Lock()
 	defer renameSchedMu.Unlock()
 	// From here the saved setting belongs to the Arr configured now.
-	if _, err := s.checkIdentity(inst, false); err != nil {
+	if changed, err := s.checkIdentity(inst, false); err != nil {
 		log.Printf("rename: check the library folder of %s: %v", inst.Name, err)
 		writeError(w, http.StatusInternalServerError, "Could not save")
+		return
+	} else if changed {
+		writeError(w, http.StatusConflict, "The instance was changed meanwhile. Open the page again and save once more.")
 		return
 	}
 	prev, _ := s.Core.Library.RenameAutoFor(inst.ID)

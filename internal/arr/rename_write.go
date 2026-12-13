@@ -17,6 +17,16 @@ import (
 // it was deleted.
 var ErrNotFound = errors.New("not found in the Arr")
 
+// ErrRefused is wrapped by the error of a change the Arr turned down with a
+// 4xx status: it did nothing. After any other error it may have done it.
+var ErrRefused = errors.New("refused by the Arr")
+
+// refusedError reads as its message alone.
+type refusedError struct{ msg string }
+
+func (e refusedError) Error() string { return e.msg }
+func (e refusedError) Unwrap() error { return ErrRefused }
+
 // itemsPath is the API name for an app's items: "movie" or "series".
 func itemsPath(appType string) string {
 	if appType == "sonarr" {
@@ -36,7 +46,11 @@ func (c *ArrClient) sendJSON(method, path, what string, body, out any) error {
 		return fmt.Errorf("%s: %w", what, ErrNotFound)
 	}
 	if status < 200 || status >= 300 {
-		return fmt.Errorf("%s: HTTP %d: %s", what, status, truncate(string(data), 200))
+		err := fmt.Errorf("%s: HTTP %d: %s", what, status, truncate(string(data), 200))
+		if status >= 400 && status < 500 && status != 408 {
+			return refusedError{err.Error()}
+		}
+		return err
 	}
 	if out == nil || len(data) == 0 {
 		return nil

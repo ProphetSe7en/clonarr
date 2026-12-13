@@ -306,9 +306,13 @@ export default {
       }
       this.ovEnsureLoaded(false);
     },
+    // Goes up when what was read from an instance is dropped: an answer asked
+    // for before that is not used.
+    ovEpoch(id) { return (this._ovEpoch || {})[id] || 0; },
     // Drops everything read from one instance.
     ovForget(id) {
-      for (const k of ['ovData', 'ovErrors', 'ovUp', 'ovRename', 'ovRecent']) {
+      this._ovEpoch = { ...(this._ovEpoch || {}), [id]: this.ovEpoch(id) + 1 };
+      for (const k of ['ovLoading', 'ovData', 'ovErrors', 'ovUp', 'ovRename', 'ovRecent']) {
         const m = { ...this[k] }; delete m[id]; this[k] = m;
       }
       const at = this._ovSideAt || {};
@@ -329,17 +333,21 @@ export default {
     // The server answers {reading:true} while a big library is still being
     // read; ask again until it is done.
     async ovRead(id, force) {
+      const epoch = this.ovEpoch(id);
       try {
         let d = await getJSON('/api/overview/' + encodeURIComponent(id) + (force ? '?refresh=1' : ''));
         while (d && d.reading) {
           await new Promise(res => setTimeout(res, 3000));
           d = await getJSON('/api/overview/' + encodeURIComponent(id));
+          if (this.ovEpoch(id) !== epoch) return;
         }
+        if (this.ovEpoch(id) !== epoch) return;
         this.ovData = { ...this.ovData, [id]: { rows: d.rows || [], profiles: d.profiles || [], fetchedAt: d.fetchedAt, failed: d.failed || 0 } };
         this.ovDataVersion++;
       } catch (e) {
-        this.ovErrors = { ...this.ovErrors, [id]: errText(e) };
+        if (this.ovEpoch(id) === epoch) this.ovErrors = { ...this.ovErrors, [id]: errText(e) };
       } finally {
+        if (this.ovEpoch(id) !== epoch) return;
         const l = { ...this.ovLoading }; delete l[id]; this.ovLoading = l;
       }
     },
@@ -356,6 +364,7 @@ export default {
       if (kinds.includes('recent') && stale('r')) { at['r' + id] = Date.now(); this.ovLoadRecent(id); }
     },
     async ovLoadUpgrade(id) {
+      const epoch = this.ovEpoch(id);
       const cur = this.ovUp[id] || {};
       this.ovUp = { ...this.ovUp, [id]: { ...cur, loading: true } };
       const out = { ...cur, loading: false };
@@ -363,6 +372,7 @@ export default {
       try { out.run = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/run'); } catch (e) { out.run = null; }
       try { out.plan = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/plan'); out.planError = ''; }
       catch (e) { out.plan = null; out.planError = e.status === 409 ? 'setup' : errText(e); }
+      if (this.ovEpoch(id) !== epoch) return;
       this.ovUp = { ...this.ovUp, [id]: out };
       if (out.run && out.run.running) this.ovFollowRun(id);
     },
@@ -383,14 +393,18 @@ export default {
       setTimeout(tick, 3000);
     },
     async ovLoadRename(id) {
+      const epoch = this.ovEpoch(id);
       const out = { loaded: true };
       try { out.auto = await getJSON('/api/instances/' + encodeURIComponent(id) + '/rename/auto'); } catch (e) { out.auto = null; }
       try { out.offer = ((await getJSON('/api/instances/' + encodeURIComponent(id) + '/rename/offer')) || {}).offer || null; } catch (e) { out.offer = null; }
+      if (this.ovEpoch(id) !== epoch) return;
       this.ovRename = { ...this.ovRename, [id]: out };
     },
     async ovLoadRecent(id) {
+      const epoch = this.ovEpoch(id);
       let ev = [];
       try { ev = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/history') || []; } catch (e) { ev = []; }
+      if (this.ovEpoch(id) !== epoch) return;
       this.ovRecent = { ...this.ovRecent, [id]: ev };
     },
 

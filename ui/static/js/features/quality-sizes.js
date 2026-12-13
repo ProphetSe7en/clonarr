@@ -54,6 +54,7 @@ export default {
         this.qsAutoSync = { ...this.qsAutoSync, [appType]: { enabled: false, type: '' } };
         return;
       }
+      const pick = this.mediaPick(appType);
       try {
         const [defsR, overR, asR] = await Promise.all([
           fetch(`/api/instances/${instanceId}/quality-sizes`),
@@ -61,7 +62,7 @@ export default {
           fetch(`/api/instances/${instanceId}/quality-sizes/auto-sync`)
         ]);
         const [d, over, as] = await Promise.all([defsR, overR, asR].map(r => r.ok ? r.json() : null));
-        if (this.mediaInstanceId[appType] !== instanceId) return; // another instance was picked
+        if (this.mediaInstanceId[appType] !== instanceId || this.mediaPick(appType) !== pick) return; // another instance was picked
         if (defsR.ok) {
           // The endpoint reports where this instance keeps its sizes: on the
           // quality profiles, or in the one shared list this tab edits.

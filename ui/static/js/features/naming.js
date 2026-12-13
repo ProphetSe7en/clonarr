@@ -50,6 +50,7 @@ export default {
   state: {
     namingData: {},
     namingInstanceData: {},
+    _mediaPick: {},
     namingApplyResult: {},
     namingMediaServer: {},
     namingFAQExpanded: false,
@@ -315,8 +316,13 @@ export default {
     // Picks the instance the Media Management pages show for an app and loads
     // what they show. The last instance's data is cleared first, so it is
     // never shown under the new one's name.
+    // Counts the picks per app, so an answer asked for before the last one
+    // (or before the instance was edited) can be told apart.
+    mediaPick(appType) { return this._mediaPick[appType] || 0; },
+
     selectMediaInstance(appType, id, reload = false) {
       if (this.mediaInstanceId[appType] === id && !reload) return;
+      this._mediaPick[appType] = this.mediaPick(appType) + 1;
       this.mediaInstanceId = { ...this.mediaInstanceId, [appType]: id };
       this.namingInstanceData = { ...this.namingInstanceData, [appType]: null };
       this.namingAutoSync = { ...this.namingAutoSync, [appType]: {} };
@@ -334,7 +340,7 @@ export default {
     },
 
     async loadInstanceNaming(appType) {
-      const instId = this.mediaInstanceId[appType];
+      const instId = this.mediaInstanceId[appType], pick = this.mediaPick(appType);
       if (!instId) {
         this.namingInstanceData = { ...this.namingInstanceData, [appType]: null };
         return;
@@ -343,7 +349,7 @@ export default {
         const r = await fetch(`/api/instances/${instId}/naming`);
         if (r.ok) {
           const data = await r.json();
-          if (this.mediaInstanceId[appType] !== instId) return; // another instance was picked
+          if (this.mediaPick(appType) !== pick) return; // another instance was picked
           this.namingInstanceData = { ...this.namingInstanceData, [appType]: data };
         }
       } catch (e) { console.error('Failed to load instance naming:', e); }
@@ -675,7 +681,7 @@ export default {
     },
 
     async loadNamingAutoSync(appType) {
-      const instId = this.mediaInstanceId[appType];
+      const instId = this.mediaInstanceId[appType], pick = this.mediaPick(appType);
       if (!instId) {
         this.namingAutoSync = { ...this.namingAutoSync, [appType]: {} };
         this.namingApplied = { ...this.namingApplied, [appType]: {} };
@@ -685,22 +691,23 @@ export default {
         const r = await fetch(`/api/instances/${instId}/naming/auto-sync`);
         if (r.ok) {
           const data = await r.json();
-          if (this.mediaInstanceId[appType] !== instId) return; // another instance was picked
+          if (this.mediaPick(appType) !== pick) return; // another instance was picked
           this.namingAutoSync = { ...this.namingAutoSync, [appType]: data || {} };
         }
       } catch (e) { /* ignore, toggle just shows off */ }
+      if (this.mediaPick(appType) !== pick) return;
       this.loadNamingApplied(appType);
       this.loadNamingChanges(appType);
     },
 
     async loadNamingApplied(appType) {
-      const instId = this.mediaInstanceId[appType];
+      const instId = this.mediaInstanceId[appType], pick = this.mediaPick(appType);
       if (!instId) { this.namingApplied = { ...this.namingApplied, [appType]: {} }; return; }
       try {
         const r = await fetch(`/api/instances/${instId}/naming/applied`);
         if (r.ok) {
           const data = await r.json();
-          if (this.mediaInstanceId[appType] !== instId) return; // another instance was picked
+          if (this.mediaPick(appType) !== pick) return; // another instance was picked
           this.namingApplied = { ...this.namingApplied, [appType]: data || {} };
         }
       } catch (e) { /* ignore */ }
@@ -781,7 +788,7 @@ export default {
     // ===== Per-field change history + restore =====
 
     async loadNamingChanges(appType) {
-      const instId = this.mediaInstanceId[appType];
+      const instId = this.mediaInstanceId[appType], pick = this.mediaPick(appType);
       if (!instId) { this.namingChanges = { ...this.namingChanges, [appType]: {} }; return; }
       this.loadRenameOffer(instId);
       this.loadRenameAuto(instId);
@@ -789,7 +796,7 @@ export default {
         const r = await fetch(`/api/instances/${instId}/naming/changes`);
         if (r.ok) {
           const data = await r.json();
-          if (this.mediaInstanceId[appType] !== instId) return; // another instance was picked
+          if (this.mediaPick(appType) !== pick) return; // another instance was picked
           this.namingChanges = { ...this.namingChanges, [appType]: data || {} };
         }
       } catch (e) { /* ignore */ }
