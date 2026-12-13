@@ -55,7 +55,7 @@ func (s *Server) handleRenameAutoPut(w http.ResponseWriter, r *http.Request) {
 	renameSchedMu.Lock()
 	defer renameSchedMu.Unlock()
 	// From here the saved setting belongs to the Arr configured now.
-	if _, err := s.checkIdentity(inst); err != nil {
+	if _, err := s.checkIdentity(inst, false); err != nil {
 		log.Printf("rename: check the library folder of %s: %v", inst.Name, err)
 		writeError(w, http.StatusInternalServerError, "Could not save")
 		return
@@ -167,7 +167,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	}
 	// Turned on for the Arr this instance was, not for another one it was
 	// pointed at since.
-	if reset, err := s.checkIdentity(inst); err != nil || reset {
+	if reset, err := s.checkIdentity(inst, false); err != nil || reset {
 		if err != nil {
 			res.Error = "could not open the library log: " + err.Error()
 			report()
@@ -272,6 +272,9 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 		res.Error = "the rename could not start: " + err.Error()
 		report()
 		return
+	}
+	if !s.stillArr(inst) {
+		s.Core.RenameScans.StopRun(inst.ID)
 	}
 	log.Printf("rename: automatic run %s on %s: renaming %d item(s)", run.ID, inst.Name, len(picks))
 	runID := run.ID

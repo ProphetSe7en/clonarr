@@ -306,6 +306,15 @@ export default {
       }
       this.ovEnsureLoaded(false);
     },
+    // Drops everything read from one instance.
+    ovForget(id) {
+      for (const k of ['ovData', 'ovErrors', 'ovUp', 'ovRename', 'ovRecent']) {
+        const m = { ...this[k] }; delete m[id]; this[k] = m;
+      }
+      const at = this._ovSideAt || {};
+      for (const k of ['u', 'n', 'r']) delete at[k + id];
+      this.ovDataVersion++;
+    },
     ovEnsureLoaded(force) {
       if (this.currentSection !== 'overview') return;
       this.ovScopeInstances().forEach(inst => {

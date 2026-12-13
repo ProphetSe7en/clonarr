@@ -181,9 +181,11 @@ export default {
         this.showToast('Saved. ' + data.name + ' now points at another ' + (data.type === 'sonarr' ? 'Sonarr' : 'Radarr') +
           ', so automatic rename and automatic Upgrade Search are off there. Turn them on again if you want them.', 'info', 12000);
       }
+      const edited = this.editingInstance ? this.editingInstance.id : '';
       this.showInstanceModal = false;
       this.inlineEditingId = null;
       await this.loadInstances();
+      if (edited) this.forgetInstanceData(edited);
       this.testAllInstances();
       // Reload sync data in case orphaned data was migrated.
       await this.loadAutoSyncRules();
@@ -191,6 +193,23 @@ export default {
         await this.loadInstanceProfiles(inst);
         await this.loadSyncHistory(inst.id);
       }
+    },
+
+    // An edited instance may be another Arr now: what the pages hold for it
+    // is dropped and read again, so old settings cannot be saved back.
+    forgetInstanceData(id) {
+      for (const app of ['radarr', 'sonarr']) {
+        if (this.mediaInstanceId[app] !== id) continue;
+        const inst = this.instances.find(i => i.id === id);
+        this.selectMediaInstance(app, inst && inst.type === app ? id : '', true);
+      }
+      if (this.upgradeFor === id) {
+        this.upgradeFor = '';
+        this.upgradeSet = null;
+        this.upgradeRun = null;
+        this.upgradeHistory = [];
+      }
+      this.ovForget(id);
     },
 
     async deleteInstance(inst) {

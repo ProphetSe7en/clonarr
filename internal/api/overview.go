@@ -27,6 +27,7 @@ const (
 // own, so a big Sonarr library is not cut off by the server's write
 // timeout: the page asks again until it is done.
 type overviewJob struct {
+	arr  core.LibraryIdentity // the Arr it was read from
 	done chan struct{}
 	data *core.OverviewData
 	err  error
@@ -78,8 +79,8 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	j := overviewJobs.m[inst.ID]
-	if j == nil || !overviewFresh(j, refresh) {
-		j = &overviewJob{done: make(chan struct{})}
+	if j == nil || j.arr != core.IdentityOf(inst) || !overviewFresh(j, refresh) {
+		j = &overviewJob{arr: core.IdentityOf(inst), done: make(chan struct{})}
 		overviewJobs.m[inst.ID] = j
 		synced := map[int]bool{}
 		for _, rule := range s.Core.Config.Get().AutoSync.Rules {

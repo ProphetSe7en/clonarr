@@ -315,13 +315,15 @@ export default {
     // Picks the instance the Media Management pages show for an app and loads
     // what they show. The last instance's data is cleared first, so it is
     // never shown under the new one's name.
-    selectMediaInstance(appType, id) {
-      if (this.mediaInstanceId[appType] === id) return;
+    selectMediaInstance(appType, id, reload = false) {
+      if (this.mediaInstanceId[appType] === id && !reload) return;
       this.mediaInstanceId = { ...this.mediaInstanceId, [appType]: id };
       this.namingInstanceData = { ...this.namingInstanceData, [appType]: null };
       this.namingAutoSync = { ...this.namingAutoSync, [appType]: {} };
       this.namingApplied = { ...this.namingApplied, [appType]: {} };
       this.namingChanges = { ...this.namingChanges, [appType]: {} };
+      this.qsSyncResult = { ...this.qsSyncResult, [appType]: null };
+      if (appType === this.activeAppType) this.renameAutoFor = '';
       this.loadInstanceQS(appType, '');
       if (!id) return;
       const inst = (this.instances || []).find(i => i.id === id);
@@ -698,6 +700,7 @@ export default {
         const r = await fetch(`/api/instances/${instId}/naming/applied`);
         if (r.ok) {
           const data = await r.json();
+          if (this.mediaInstanceId[appType] !== instId) return; // another instance was picked
           this.namingApplied = { ...this.namingApplied, [appType]: data || {} };
         }
       } catch (e) { /* ignore */ }
@@ -786,6 +789,7 @@ export default {
         const r = await fetch(`/api/instances/${instId}/naming/changes`);
         if (r.ok) {
           const data = await r.json();
+          if (this.mediaInstanceId[appType] !== instId) return; // another instance was picked
           this.namingChanges = { ...this.namingChanges, [appType]: data || {} };
         }
       } catch (e) { /* ignore */ }

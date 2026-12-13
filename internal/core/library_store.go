@@ -4,7 +4,8 @@ package core
 // what Radarr and Sonarr keep themselves. Per instance, under
 // <configDir>/library/<instance id>/:
 //
-//   meta.json    which Arr the files below belong to (app type and address).
+//   meta.json    which Arr the files below belong to (app type, address and a
+//                hash of its API key, as they last answered).
 //                When that changes, everything is started over: ids from one
 //                Arr mean nothing in another. The event log is set aside as
 //                events-old-<time>.json, since it has the only copy of old
@@ -27,6 +28,8 @@ package core
 // Rename and Upgrade Search read the data; add them with the first reader.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -126,6 +129,25 @@ type libraryEventsFile struct {
 type LibraryIdentity struct {
 	AppType string `json:"appType"`
 	URL     string `json:"url"`
+	// Key is a hash of the API key. Every Arr has its own key, so one with
+	// the same key at another address is the same Arr, moved.
+	Key string `json:"key,omitempty"`
+}
+
+// IdentityOf returns the identity of an instance as configured.
+func IdentityOf(inst Instance) LibraryIdentity {
+	id := LibraryIdentity{AppType: inst.Type, URL: inst.URL}
+	if inst.APIKey != "" {
+		sum := sha256.Sum256([]byte(inst.APIKey))
+		id.Key = hex.EncodeToString(sum[:8])
+	}
+	return id
+}
+
+// SameArr says whether two identities are the same Arr: it kept its address
+// or its key.
+func (a LibraryIdentity) SameArr(b LibraryIdentity) bool {
+	return a.AppType == b.AppType && (a.URL == b.URL || (a.Key != "" && a.Key == b.Key))
 }
 
 // LibraryStore reads and writes the library files. Safe for concurrent use
@@ -235,7 +257,21 @@ func libraryWriteJSON(path string, v any) error {
 // automatic Upgrade Search are turned off with it: they were turned on for
 // the other Arr. Call it before every read or write for the instance, and
 // leave the work undone when it returns true: it started over.
+//
+// An Arr that kept its address or its key is the same one. What is stored
+// stays as it last answered (see ConfirmIdentity), so changing the address
+// and the key in two steps still counts as another Arr.
 func (s *LibraryStore) CheckIdentity(instanceID string, id LibraryIdentity) (bool, error) {
+	return s.checkIdentity(instanceID, id, false)
+}
+
+// ConfirmIdentity is CheckIdentity for an Arr that just answered with this
+// address and key: from now on those are what later changes are held against.
+func (s *LibraryStore) ConfirmIdentity(instanceID string, id LibraryIdentity) (bool, error) {
+	return s.checkIdentity(instanceID, id, true)
+}
+
+func (s *LibraryStore) checkIdentity(instanceID string, id LibraryIdentity, answered bool) (bool, error) {
 	dir, err := s.instanceDir(instanceID)
 	if err != nil {
 		return false, err
@@ -250,7 +286,10 @@ func (s *LibraryStore) CheckIdentity(instanceID string, id LibraryIdentity) (boo
 	if old == id {
 		return false, nil
 	}
-	reset := old != (LibraryIdentity{})
+	reset := old != (LibraryIdentity{}) && !old.SameArr(id)
+	if old.SameArr(id) && !answered && old.Key != "" {
+		return false, nil
+	}
 	if reset {
 		aside := fmt.Sprintf("events-old-%s.json", s.now().UTC().Format("20060102-150405"))
 		if err := os.Rename(filepath.Join(dir, "events.json"), filepath.Join(dir, aside)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -283,30 +322,12 @@ func resetUpgradeSettings(path string) error {
 	return libraryWriteJSON(path, saved)
 }
 
-// InstanceEdited is called when an instance's app type or address was
-// edited. sameArr: it is still the same Arr at a new address, and its data
-// stays. Otherwise the data starts over as in CheckIdentity. Returns true
-// when it started over. An instance with nothing stored is left alone.
-func (s *LibraryStore) InstanceEdited(instanceID string, old, now LibraryIdentity, sameArr bool) (bool, error) {
-	dir, err := s.instanceDir(instanceID)
-	if err != nil {
-		return false, err
-	}
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+// InstanceEdited is called when an instance's app type, address or key was
+// edited. Returns true when it is another Arr now and its data was started
+// over. An instance with nothing stored is left alone.
+func (s *LibraryStore) InstanceEdited(instanceID string, old, now LibraryIdentity) (bool, error) {
+	if !s.HasData(instanceID) {
 		return false, nil
-	}
-	if sameArr {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		path := filepath.Join(dir, "meta.json")
-		var stored LibraryIdentity
-		if err := libraryReadJSON(path, &stored); err != nil {
-			return false, err
-		}
-		if stored != (LibraryIdentity{}) && stored != old {
-			return false, nil // already another Arr's data: the next CheckIdentity starts over
-		}
-		return false, libraryWriteJSON(path, now)
 	}
 	// Data saved before the folder said whose it is belongs to the old Arr.
 	again, err := s.CheckIdentity(instanceID, old)
@@ -315,6 +336,43 @@ func (s *LibraryStore) InstanceEdited(instanceID string, old, now LibraryIdentit
 	}
 	reset, err := s.CheckIdentity(instanceID, now)
 	return reset || again, err
+}
+
+// HasData says whether anything is stored for the instance.
+func (s *LibraryStore) HasData(instanceID string) bool {
+	dir, err := s.instanceDir(instanceID)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(dir)
+	return err == nil
+}
+
+// AppendSetAside adds events to the newest log that was set aside, for work
+// on the old Arr that ended after the instance was pointed at another one.
+func (s *LibraryStore) AppendSetAside(instanceID string, events []LibraryEvent) error {
+	dir, err := s.instanceDir(instanceID)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path := filepath.Join(dir, fmt.Sprintf("events-old-%s.json", s.now().UTC().Format("20060102-150405")))
+	if logs, _ := filepath.Glob(filepath.Join(dir, "events-old-*.json")); len(logs) > 0 {
+		sort.Strings(logs)
+		path = logs[len(logs)-1]
+	}
+	var ef libraryEventsFile
+	if err := libraryReadJSON(path, &ef); err != nil {
+		return err
+	}
+	for _, e := range events {
+		if e.Time.IsZero() {
+			e.Time = s.now().UTC()
+		}
+		ef.Events = append(ef.Events, e)
+	}
+	return libraryWriteJSON(path, ef)
 }
 
 // --- Snapshot ---

@@ -144,9 +144,9 @@ func (s *Server) handleUpdateInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	moved := hasExisting && (inst.Type != existing.Type || inst.URL != existing.URL)
+	moved := hasExisting && core.IdentityOf(inst) != core.IdentityOf(existing)
 	if moved {
-		// The schedulers must not see the new address with the old settings.
+		// The schedulers must not see the new Arr with the old settings.
 		upgradeSchedMu.Lock()
 		defer upgradeSchedMu.Unlock()
 		renameSchedMu.Lock()
@@ -175,27 +175,24 @@ func (s *Server) handleUpdateInstance(w http.ResponseWriter, r *http.Request) {
 	}{updated, autoOff})
 }
 
-// sameArr says whether two versions of an instance are the same Arr. Every
-// Arr has its own API key, so one that kept it only got a new address.
-func sameArr(a, b core.Instance) bool {
-	return a.Type == b.Type && (a.URL == b.URL || (a.APIKey != "" && a.APIKey == b.APIKey))
-}
-
-// instanceMoved brings the library data along after an instance's type or
-// address was edited, or starts it over when it is another Arr now. Returns
-// whether that turned off automatic rename or Upgrade Search. The caller
-// holds both scheduler locks.
+// instanceMoved brings the library data along after an instance's type,
+// address or key was edited, or starts it over when it is another Arr now.
+// Returns whether that turned off automatic rename or Upgrade Search. The
+// caller holds both scheduler locks.
 func (s *Server) instanceMoved(old, now core.Instance) bool {
-	same := sameArr(old, now)
 	lib := s.Core.Library
 	wasOn := false
-	if !same {
-		if a, err := lib.RenameAutoFor(now.ID); err == nil && a.Interval() > 0 {
-			wasOn = true
-		}
-		if set, ok, err := lib.UpgradeSettingsFor(now.ID); err == nil && ok && set.Auto {
-			wasOn = true
-		}
+	if a, err := lib.RenameAutoFor(now.ID); err == nil && a.Interval() > 0 {
+		wasOn = true
+	}
+	if set, ok, err := lib.UpgradeSettingsFor(now.ID); err == nil && ok && set.Auto {
+		wasOn = true
+	}
+	reset, err := lib.InstanceEdited(now.ID, core.IdentityOf(old), core.IdentityOf(now))
+	if err != nil {
+		log.Printf("library: could not update the data of %s after it was edited: %v", now.Name, err)
+	}
+	if reset || !core.IdentityOf(old).SameArr(core.IdentityOf(now)) {
 		// Checks and runs still going belong to the old Arr.
 		if s.Core.RenameScans != nil {
 			s.Core.RenameScans.Forget(now.ID)
@@ -204,12 +201,6 @@ func (s *Server) instanceMoved(old, now core.Instance) bool {
 			s.Core.UpgradeRuns.Forget(now.ID)
 		}
 	}
-	reset, err := lib.InstanceEdited(now.ID,
-		core.LibraryIdentity{AppType: old.Type, URL: old.URL},
-		core.LibraryIdentity{AppType: now.Type, URL: now.URL}, same)
-	if err != nil {
-		log.Printf("library: could not update the data of %s after its address changed: %v", now.Name, err)
-	}
 	return reset && wasOn
 }
 
@@ -217,19 +208,24 @@ func (s *Server) instanceMoved(old, now core.Instance) bool {
 // it was when a run started.
 func (s *Server) stillArr(inst core.Instance) bool {
 	cur, ok := s.Core.Config.GetInstance(inst.ID)
-	return ok && sameArr(inst, cur)
+	return ok && core.IdentityOf(inst).SameArr(core.IdentityOf(cur))
 }
 
 // checkIdentity checks that the library data of an instance belongs to the
-// Arr configured now. inst may be a copy from before an edit. Returns true
-// when the data was started over, or inst is no longer the same Arr: leave
-// the work undone.
-func (s *Server) checkIdentity(inst core.Instance) (bool, error) {
-	cur, ok := s.Core.Config.GetInstance(inst.ID)
-	if !ok || !sameArr(inst, cur) {
+// Arr configured now. inst may be a copy from before an edit; answered says
+// that the Arr just answered with inst's address and key. Returns true when
+// the data was started over, or inst is no longer the same Arr: leave the
+// work undone.
+func (s *Server) checkIdentity(inst core.Instance, answered bool) (bool, error) {
+	if !s.stillArr(inst) {
 		return true, nil
 	}
-	return s.Core.Library.CheckIdentity(cur.ID, core.LibraryIdentity{AppType: cur.Type, URL: cur.URL})
+	cur, _ := s.Core.Config.GetInstance(inst.ID)
+	now := core.IdentityOf(cur)
+	if answered && now == core.IdentityOf(inst) {
+		return s.Core.Library.ConfirmIdentity(cur.ID, now)
+	}
+	return s.Core.Library.CheckIdentity(cur.ID, now)
 }
 
 // handleSetInstanceAutoSyncPaused toggles the per-instance auto-sync
@@ -321,6 +317,13 @@ func (s *Server) handleTestInstance(w http.ResponseWriter, r *http.Request) {
 			"error":     errMsg,
 		})
 		return
+	}
+
+	// It answered: its address and key are what later edits are held against.
+	if lib := s.Core.Library; lib != nil && lib.HasData(inst.ID) {
+		if _, err := s.checkIdentity(inst, true); err != nil {
+			log.Printf("library: check the folder of %s: %v", inst.Name, err)
+		}
 	}
 
 	writeJSON(w, map[string]any{

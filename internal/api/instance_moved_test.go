@@ -38,7 +38,7 @@ func TestEditingAnInstanceAddress(t *testing.T) {
 			}
 			lib := app.Library
 			if !tc.noMeta {
-				if _, err := server.checkIdentity(inst); err != nil {
+				if _, err := server.checkIdentity(inst, true); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -65,7 +65,7 @@ func TestEditingAnInstanceAddress(t *testing.T) {
 
 			cur, _ := app.Config.GetInstance(inst.ID)
 			// The next run must not start over again.
-			if reset, err := server.checkIdentity(cur); err != nil || reset {
+			if reset, err := server.checkIdentity(cur, false); err != nil || reset {
 				t.Errorf("checkIdentity after the edit: reset=%v, %v", reset, err)
 			}
 			_, due := server.renameDue(cur)
@@ -104,7 +104,7 @@ func TestCheckIdentityWithAnOldCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := server.checkIdentity(old); err != nil {
+	if _, err := server.checkIdentity(old, true); err != nil {
 		t.Fatal(err)
 	}
 	moved := old
@@ -112,10 +112,63 @@ func TestCheckIdentityWithAnOldCopy(t *testing.T) {
 	if _, err := app.Config.UpdateInstance(old.ID, moved); err != nil {
 		t.Fatal(err)
 	}
-	if stop, err := server.checkIdentity(old); err != nil || !stop {
+	if stop, err := server.checkIdentity(old, true); err != nil || !stop {
 		t.Errorf("old copy: stop=%v, %v; want true", stop, err)
 	}
 	if server.stillArr(old) || !server.stillArr(moved) {
 		t.Error("stillArr does not follow the edit")
+	}
+}
+
+// Changing the address and the key one save at a time is still another Arr,
+// whichever comes first. The key on its own, once it answered, is not.
+func TestEditingAddressAndKeyInTwoSaves(t *testing.T) {
+	type step struct{ url, key string }
+	a, b := "http://a:7878", "http://b:7878"
+	for _, tc := range []struct {
+		name     string
+		steps    []step
+		answered bool // the Arr answered after the first step
+		keeps    bool
+	}{
+		{"address then key", []step{{b, "ka"}, {b, "kb"}}, false, false},
+		{"key then address", []step{{a, "kb"}, {b, "kb"}}, false, false},
+		{"new key that works, then moved", []step{{a, "kb"}, {b, "kb"}}, true, true},
+		{"address tried and put back", []step{{b, "ka"}, {a, "ka"}}, false, true},
+	} {
+		for _, meta := range []bool{true, false} {
+			app := setupTestApp(t)
+			app.Library = core.NewLibraryStore(t.TempDir())
+			server := &Server{Core: app}
+			inst, err := app.Config.AddInstance(core.Instance{Name: "R", Type: "radarr", URL: a, APIKey: "ka"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if meta {
+				if _, err := server.checkIdentity(inst, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := app.Library.SetUpgradeSettings(inst.ID, core.UpgradeSettings{Count: 5, Auto: true, EveryHours: 6}.Normalize()); err != nil {
+				t.Fatal(err)
+			}
+			for i, st := range tc.steps {
+				old, _ := app.Config.GetInstance(inst.ID)
+				edited := old
+				edited.URL, edited.APIKey = st.url, st.key
+				if _, err := app.Config.UpdateInstance(inst.ID, edited); err != nil {
+					t.Fatal(err)
+				}
+				server.instanceMoved(old, edited)
+				if i == 0 && tc.answered {
+					if _, err := server.checkIdentity(edited, true); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if set, _, _ := app.Library.UpgradeSettingsFor(inst.ID); set.Auto != tc.keeps {
+				t.Errorf("%s (identity stored: %v): automatic runs on = %v, want %v", tc.name, meta, set.Auto, tc.keeps)
+			}
+		}
 	}
 }

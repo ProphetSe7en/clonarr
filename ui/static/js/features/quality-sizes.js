@@ -60,19 +60,18 @@ export default {
           fetch(`/api/instances/${instanceId}/quality-sizes/overrides`),
           fetch(`/api/instances/${instanceId}/quality-sizes/auto-sync`)
         ]);
+        const [d, over, as] = await Promise.all([defsR, overR, asR].map(r => r.ok ? r.json() : null));
         if (this.mediaInstanceId[appType] !== instanceId) return; // another instance was picked
         if (defsR.ok) {
           // The endpoint reports where this instance keeps its sizes: on the
           // quality profiles, or in the one shared list this tab edits.
-          const d = await defsR.json();
           this.qsInstanceDefs = { ...this.qsInstanceDefs, [appType]: d.definitions || [] };
           this.qsPerProfileSizes = { ...this.qsPerProfileSizes, [appType]: !!d.perProfileSizes };
         }
         if (overR.ok) {
-          this.qsOverrides = { ...this.qsOverrides, [appType]: await overR.json() };
+          this.qsOverrides = { ...this.qsOverrides, [appType]: over };
         }
         if (asR.ok) {
-          const as = await asR.json();
           this.qsAutoSync = { ...this.qsAutoSync, [appType]: as };
           // Auto-select the type tab that matches the configured auto-sync type
           if (as.enabled && as.type) {

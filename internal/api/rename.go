@@ -171,6 +171,9 @@ func (s *Server) handleRenameRunStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !s.stillArr(inst) {
+		s.Core.RenameScans.StopRun(inst.ID)
+	}
 	log.Printf("rename: run %s started on %s with %d item(s)", run.ID, inst.Name, run.Total)
 	writeJSON(w, run)
 }
@@ -182,15 +185,22 @@ func (s *Server) renameRecord(inst core.Instance) (func([]core.LibraryEvent) err
 	if lib == nil {
 		return nil, nil
 	}
-	if _, err := s.checkIdentity(inst); err != nil {
+	if _, err := s.checkIdentity(inst, true); err != nil {
 		return nil, err
+	}
+	if !s.stillArr(inst) {
+		return nil, errors.New("the instance was changed or deleted meanwhile")
 	}
 	id := inst.ID
 	return func(events []core.LibraryEvent) error {
-		// Not for an instance deleted, or pointed at another Arr, while the
-		// run was going.
-		if !s.stillArr(inst) {
+		// Not for an instance deleted while the run was going.
+		if _, ok := s.Core.Config.GetInstance(id); !ok {
 			return nil
+		}
+		// Pointed at another Arr meanwhile: these names belong in the log
+		// that was set aside.
+		if !s.stillArr(inst) {
+			return lib.AppendSetAside(id, events)
 		}
 		if _, err := lib.AppendEvents(id, events, time.Time{}); err != nil {
 			log.Printf("rename: could not write %d event(s) to the library log: %v", len(events), err)

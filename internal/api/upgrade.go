@@ -107,7 +107,7 @@ func (s *Server) handleUpgradeSettingsPut(w http.ResponseWriter, r *http.Request
 	defer upgradeSchedMu.Unlock()
 	// From here the saved settings belong to the Arr configured now.
 	if unlock, free := s.Core.UpgradeRuns.TryExclusive(inst.ID); free {
-		_, err := s.checkIdentity(inst)
+		_, err := s.checkIdentity(inst, false)
 		unlock()
 		if err != nil {
 			log.Printf("upgrade: check the library folder of %s: %v", inst.ID, err)
@@ -234,7 +234,7 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 	if !free {
 		return nil, http.StatusConflict, errors.New("upgrade search is checking earlier grabs on this instance; try again in a moment")
 	}
-	reset, err := s.checkIdentity(inst)
+	reset, err := s.checkIdentity(inst, true)
 	unlock()
 	if err != nil {
 		return nil, http.StatusInternalServerError, errors.New("could not open the library log: " + err.Error())
@@ -284,10 +284,11 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 		return nil, http.StatusBadRequest, err
 	}
 	runID <- run.ID
-	// The instance may have been deleted while the run was starting.
-	if _, ok := s.Core.Config.GetInstance(inst.ID); !ok {
+	// The instance may have been deleted, or pointed at another Arr, while
+	// the run was starting.
+	if !s.stillArr(inst) {
 		s.Core.UpgradeRuns.Forget(inst.ID)
-		return nil, http.StatusNotFound, errors.New("instance not found")
+		return nil, http.StatusNotFound, errors.New("the instance was changed or deleted meanwhile")
 	}
 	how := "started"
 	if auto {
@@ -425,7 +426,7 @@ func (s *Server) RunUpgradeFollow() {
 			continue
 		}
 		client := core.NewArrClientFor(inst, s.Core.HTTPClient)
-		err = s.Core.UpgradeRuns.FollowGrabs(inst.ID, core.LibraryIdentity{AppType: inst.Type, URL: inst.URL}, client, core.UpgradeRunDeps{
+		err = s.Core.UpgradeRuns.FollowGrabs(inst.ID, core.IdentityOf(inst), client, core.UpgradeRunDeps{
 			Store: s.Core.Library, Record: s.upgradeRecord(inst), Alive: s.upgradeAlive(inst),
 		})
 		// One line per new problem, not one every 10 minutes while an
