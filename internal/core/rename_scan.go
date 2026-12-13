@@ -551,7 +551,10 @@ func (sc *scanCtx) check(ctx context.Context, t scanTarget) *RenameItem {
 			oldName, newName := path.Base(f.Old), path.Base(f.New)
 			a, errA := sc.r.Parse(oldName)
 			b, errB := sc.r.Parse(newName)
-			if errA == nil && errB == nil {
+			if errA != nil || errB != nil {
+				// Not checked is not the same as safe.
+				f.Holds = append(f.Holds, "could not check how "+arrName(sc.appType)+" reads the new name; check again")
+			} else {
 				var found []string
 				if ch := renamecheck.FileChanges(renamecheck.Facts(oldName, a), renamecheck.Facts(newName, b)); len(ch) > 0 {
 					found = append(found, ch...)

@@ -347,6 +347,14 @@ func (ur *UpgradeRunner) workLock(instanceID string) *sync.Mutex {
 	return lk
 }
 
+// WaitRuns waits until no run is going, at most d. For shutdown: a run that
+// was told to stop still has to save where it got to.
+func (ur *UpgradeRunner) WaitRuns(d time.Duration) {
+	for end := time.Now().Add(d); time.Now().Before(end) && len(ur.Running()) > 0; {
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func (ur *UpgradeRunner) update(fn func()) {
 	ur.mu.Lock()
 	defer ur.mu.Unlock()

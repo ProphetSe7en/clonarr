@@ -242,11 +242,10 @@ func RenameAutoNotice(res RenameAutoResult, instanceName string) UpgradeRunNotic
 			default:
 				skipped++
 			}
-			if it.Status == RenameRenamed {
-				files += len(it.Files)
-				if it.Folder != nil {
-					folders++
-				}
+			// Also what was done of an item that was not done in full.
+			files += len(it.Files)
+			if it.Folder != nil {
+				folders++
 			}
 			what := []string{}
 			if it.Folder != nil {
@@ -314,7 +313,7 @@ func RenameAutoNotice(res RenameAutoResult, instanceName string) UpgradeRunNotic
 	switch {
 	case res.Error != "" || failed > 0 || stopped || res.Errors > 0:
 		n.Color, n.Severity = upgradeColorRed, NotificationSeverityWarning
-	case renamed > 0:
+	case files+folders > 0:
 		n.Color = upgradeColorGreen
 	case res.Look == 0 && skipped == 0:
 		n.Quiet = true

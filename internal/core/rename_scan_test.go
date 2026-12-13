@@ -23,6 +23,7 @@ type fakeRenameReader struct {
 	files    map[int][]arr.ArrMovieFile   // by movie id
 	epFiles  map[int][]arr.ArrEpisodeFile // by series id
 	parse    map[string]*arr.ArrParseResult
+	parseErr error
 	block    chan struct{} // when set, RenamePreview waits on it
 
 	mu    sync.Mutex
@@ -76,6 +77,9 @@ func (f *fakeRenameReader) ListEpisodeFiles(id int) ([]arr.ArrEpisodeFile, error
 }
 func (f *fakeRenameReader) Parse(title string) (*arr.ArrParseResult, error) {
 	f.count("parse")
+	if f.parseErr != nil {
+		return nil, f.parseErr
+	}
 	if p, ok := f.parse[title]; ok {
 		return p, nil
 	}
@@ -316,5 +320,27 @@ func TestRenameScanPathsAndTags(t *testing.T) {
 	}
 	if s := waitScan(t, rs, "q"); !strings.Contains(s.Error, `no tag called "nope"`) {
 		t.Errorf("unknown tag should fail the scan: %+v", s)
+	}
+}
+
+// A name the Arr could not read for us is held, not taken as safe.
+func TestRenameScanHoldsWhatItCouldNotCheck(t *testing.T) {
+	f := &fakeRenameReader{
+		movies:   []arr.ArrMovie{{ID: 7, Title: "Files", Year: 2007, Path: "/movies/Files (2007)", RootFolderPath: "/movies", HasFile: true}},
+		folders:  map[int]string{7: "Files (2007)"},
+		renames:  map[int][]arr.ArrRenameItem{7: {{MovieID: 7, MovieFileID: 70, ExistingPath: "a.mkv", NewPath: "b.mkv"}}},
+		parseErr: errors.New("timeout"),
+	}
+	rs := NewRenameScanner()
+	if _, err := rs.Start(context.Background(), "r", "radarr", f, RenameScanOptions{CheckParse: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	scan := waitScan(t, rs, "r")
+	it := itemByID(scan, 7)
+	if it == nil || len(it.Files) != 1 || len(it.Files[0].Holds) != 1 {
+		t.Fatalf("item: %+v", it)
+	}
+	if picks, _, look := RenameAutoPicks(scan, 50); len(picks) != 0 || look != 1 {
+		t.Errorf("an automatic run picks it: %+v, look %d", picks, look)
 	}
 }

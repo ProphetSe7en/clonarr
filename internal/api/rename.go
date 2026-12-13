@@ -177,7 +177,7 @@ func (s *Server) handleRenameRunStart(w http.ResponseWriter, r *http.Request) {
 
 // renameRecord opens the instance's library log and returns the writer a
 // rename run logs its renames with.
-func (s *Server) renameRecord(inst core.Instance) (func([]core.LibraryEvent), error) {
+func (s *Server) renameRecord(inst core.Instance) (func([]core.LibraryEvent) error, error) {
 	lib := s.Core.Library
 	if lib == nil {
 		return nil, nil
@@ -186,15 +186,17 @@ func (s *Server) renameRecord(inst core.Instance) (func([]core.LibraryEvent), er
 		return nil, err
 	}
 	id := inst.ID
-	return func(events []core.LibraryEvent) {
+	return func(events []core.LibraryEvent) error {
 		// Not for an instance deleted, or pointed at another Arr, while the
 		// run was going.
 		if !s.stillArr(inst) {
-			return
+			return nil
 		}
 		if _, err := lib.AppendEvents(id, events, time.Time{}); err != nil {
 			log.Printf("rename: could not write %d event(s) to the library log: %v", len(events), err)
+			return err
 		}
+		return nil
 	}, nil
 }
 

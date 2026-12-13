@@ -578,6 +578,10 @@ func main() {
 	if err := serverHTTP.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatalf("HTTP server error: %v", err)
 	}
+	// A rename or upgrade search that was going still has to save where it
+	// got to. Short: Docker gives a container 10 seconds to stop.
+	app.RenameScans.WaitRuns(3 * time.Second)
+	app.UpgradeRuns.WaitRuns(3 * time.Second)
 }
 
 // withBasePath wraps a handler so it is only reachable under base (e.g.
