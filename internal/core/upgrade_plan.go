@@ -352,9 +352,9 @@ func UpgradeWantedFrom(appType string, records []arr.ArrWantedRecord) UpgradeWan
 
 // UpgradeInput is everything the plan needs, read from the Arr.
 type UpgradeInput struct {
-	// First is the item id to search before all others (0 for none): one
-	// whose search was begun by an earlier run.
-	First    int
+	// Begun are the items an earlier run searched in part: they go first,
+	// with what is left of them.
+	Begun    map[int]UpgradeDone
 	AppType  string
 	Items    []UpgradeItem
 	Tags     []arr.ArrTag
@@ -471,6 +471,8 @@ type UpgradePlan struct {
 	// PoolIDs are the ids of every item that passes the filters, for the
 	// run that ends a turn and takes the search tag off them all.
 	PoolIDs []int `json:"-"`
+	// Begun are the ids of UpgradeInput.Begun that are still to search.
+	Begun []int `json:"-"`
 	// SearchTagID is the search tag's id; 0 when it does not exist yet.
 	SearchTagID int `json:"-"`
 }
@@ -580,6 +582,10 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 				plan.LeftOut.Airing++
 				continue
 			}
+			if d, ok := in.Begun[it.ID]; ok && !(hasSearch && tags[searchID]) {
+				plan.Begun = append(plan.Begun, it.ID)
+				units = upgradeSearchesLeft(s, in.AppType, it, eps, d, units)
+			}
 			searches[it.ID] = units
 			skipped[it.ID] = airing
 			pool = append(pool, it)
@@ -615,9 +621,11 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 		untagged = pool
 	}
 
-	if in.First != 0 {
+	if len(plan.Begun) > 0 {
 		untagged = append([]UpgradeItem(nil), untagged...)
-		sort.SliceStable(untagged, func(i, j int) bool { return untagged[i].ID == in.First && untagged[j].ID != in.First })
+		sort.SliceStable(untagged, func(i, j int) bool {
+			return containsInt(plan.Begun, untagged[i].ID) && !containsInt(plan.Begun, untagged[j].ID)
+		})
 	}
 	held := upgradeHeld(in.AppType, in.Queue, in.Now)
 	for _, it := range untagged {
@@ -780,6 +788,28 @@ func upgradeSearchesFor(s UpgradeSettings, appType string, it UpgradeItem, eps [
 		out = append(out, UpgradeSearch{Kind: "episodes", Episodes: singles})
 	}
 	return out, left
+}
+
+// upgradeSearchesLeft is upgradeSearchesFor without what is done already, or
+// all of them when nothing would be left.
+func upgradeSearchesLeft(s UpgradeSettings, appType string, it UpgradeItem, eps []UpgradeWantedEpisode, done UpgradeDone, all []UpgradeSearch) []UpgradeSearch {
+	var left []UpgradeWantedEpisode
+	for _, e := range eps {
+		if !containsInt(done.Seasons, e.Season) && !containsInt(done.Episodes, e.ID) {
+			left = append(left, e)
+		}
+	}
+	units, _ := upgradeSearchesFor(s, appType, it, left)
+	var out []UpgradeSearch
+	for _, u := range units {
+		if u.Kind != "season" || !containsInt(done.Seasons, u.Season) {
+			out = append(out, u)
+		}
+	}
+	if len(out) == 0 {
+		return all
+	}
+	return out
 }
 
 // upgradeSearchLabels says in words what searches an item gets.

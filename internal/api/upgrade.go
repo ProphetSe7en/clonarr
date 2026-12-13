@@ -175,8 +175,13 @@ func (s *Server) handleUpgradePlan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "The saved settings are not valid: "+err.Error())
 		return
 	}
+	// As the run will see it: what was searched in part goes first.
+	st, err := s.Core.Library.UpgradeStateFor(inst.ID)
+	if err != nil {
+		log.Printf("upgrade: read the state for %s: %v", inst.ID, err)
+	}
 	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
-	plan, err := core.BuildUpgradePlan(client, inst.Type, set, time.Now().UTC())
+	plan, err := core.UpgradePlanFor(client, inst.Type, set, time.Now().UTC(), st)
 	if err != nil {
 		var se *core.UpgradeSettingsError
 		if errors.As(err, &se) {

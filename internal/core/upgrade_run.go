@@ -8,6 +8,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -92,11 +93,13 @@ type UpgradeSnapshot struct {
 // UpgradeUnfinished is a search a run stopped at while it was still going;
 // the next run finishes it.
 type UpgradeUnfinished struct {
-	ID       int             `json:"id"`
-	Title    string          `json:"title"`
-	Commands []int           `json:"commands"`
-	Since    time.Time       `json:"since"`
-	Before   UpgradeSnapshot `json:"before"`
+	ID       int    `json:"id"`
+	Title    string `json:"title"`
+	Commands []int  `json:"commands"`
+	// Sent are the searches of those commands.
+	Sent   []UpgradeSearch `json:"sent,omitempty"`
+	Since  time.Time       `json:"since"`
+	Before UpgradeSnapshot `json:"before"`
 	// Left are the item's searches not sent yet (seasons go one at a time).
 	Left    []UpgradeSearch `json:"left,omitempty"`
 	Seen    []string        `json:"seen,omitempty"`
@@ -140,39 +143,47 @@ type UpgradeGrab struct {
 	ImportedScored  []UpgradeCF `json:"importedScored,omitempty"`
 }
 
-// UpgradeRest is what is left to search of an item.
-type UpgradeRest struct {
-	ID    int             `json:"id"`
-	Units []UpgradeSearch `json:"units"`
+// UpgradeDone is what has been searched of an item that is not done yet:
+// seasons searched whole, and episodes searched one by one.
+type UpgradeDone struct {
+	Seasons  []int `json:"seasons,omitempty"`
+	Episodes []int `json:"episodes,omitempty"`
 }
 
-// units returns the item's searches that were still left, or all of them
-// when none of those is wanted any more.
-func (rest *UpgradeRest) units(now []UpgradeSearch) []UpgradeSearch {
-	var out []UpgradeSearch
-	for _, u := range now {
-		for _, l := range rest.Units {
-			if u.Kind == l.Kind && u.Season == l.Season {
-				out = append(out, u)
-				break
-			}
+// add marks searches as done.
+func (d UpgradeDone) add(units []UpgradeSearch) UpgradeDone {
+	for _, u := range units {
+		switch u.Kind {
+		case "season":
+			d.Seasons = append(d.Seasons, u.Season)
+		case "episodes":
+			d.Episodes = append(d.Episodes, u.Episodes...)
 		}
 	}
-	if len(out) == 0 {
-		return now
-	}
-	return out
+	return d
 }
 
 // UpgradeState is what a run leaves for the next one.
 type UpgradeState struct {
 	Searching *UpgradeUnfinished `json:"searching,omitempty"`
-	// Rest is an item whose search was begun but not all sent: the next
-	// batch starts with what is left of it.
-	Rest *UpgradeRest `json:"rest,omitempty"`
+	// Begun are the items searched in part: the next batch starts with what
+	// is left of them.
+	Begun map[int]UpgradeDone `json:"begun,omitempty"`
 	// Fails counts, per item id, the runs in a row its search failed.
 	Fails   map[int]int   `json:"fails,omitempty"`
 	Pending []UpgradeGrab `json:"pending,omitempty"`
+}
+
+// begun is Begun with the search a run stopped at, if some of it is not sent.
+func (st UpgradeState) begun() map[int]UpgradeDone {
+	out := map[int]UpgradeDone{}
+	for id, d := range st.Begun {
+		out[id] = d
+	}
+	if u := st.Searching; u != nil && len(u.Left) > 0 {
+		out[u.ID] = out[u.ID].add(u.Sent)
+	}
+	return out
 }
 
 const upgradeStateFile = "upgrade-state.json"
@@ -598,11 +609,7 @@ func (r *upgradeRunner) do() error {
 	}
 
 	// 4. The batch.
-	first := 0
-	if r.state.Rest != nil {
-		first = r.state.Rest.ID
-	}
-	plan, err := buildUpgradePlan(r.w, r.appType, r.s, r.now().UTC(), first)
+	plan, err := UpgradePlanFor(r.w, r.appType, r.s, r.now().UTC(), r.state)
 	if err != nil {
 		return err
 	}
@@ -613,11 +620,13 @@ func (r *upgradeRunner) do() error {
 	if r.ctx.Err() != nil {
 		return nil
 	}
-	// No longer one to search (unmonitored, tagged, changed settings).
-	if first != 0 && !containsInt(plan.PoolIDs, first) {
-		r.state.Rest = nil
-		if err := r.save(); err != nil {
-			return err
+	// No longer ones to search (unmonitored, tagged, changed settings).
+	for id := range r.state.Begun {
+		if !containsInt(plan.Begun, id) {
+			delete(r.state.Begun, id)
+			if err := r.save(); err != nil {
+				return err
+			}
 		}
 	}
 	if plan.MakesIgnoreTag {
@@ -660,10 +669,6 @@ func (r *upgradeRunner) do() error {
 			plan.Searching--
 			r.ur.update(func() { r.run.Total = plan.Searching })
 			continue
-		}
-		if r.state.Rest != nil && r.state.Rest.ID == b.ID {
-			b.Units = r.state.Rest.units(b.Units)
-			b.Searches = upgradeSearchLabels(b.Units)
 		}
 		if r.s.MaxGrabs > 0 && r.grabbedItems() >= r.s.MaxGrabs {
 			left := plan.Searching - started
@@ -858,11 +863,9 @@ func (r *upgradeRunner) send(u *UpgradeUnfinished) (string, error) {
 			u.Since = upgradeSince(c.Queued, nil)
 		}
 		u.Commands = append(u.Commands, c.ID)
+		u.Sent = append(u.Sent, u.Left[0])
 		u.Left = u.Left[1:]
 		r.state.Searching = u
-		if r.state.Rest != nil && r.state.Rest.ID == u.ID {
-			r.state.Rest = nil // from here it is u.Left
-		}
 		if err := r.save(); err != nil {
 			return "", err
 		}
@@ -875,6 +878,25 @@ func (r *upgradeRunner) send(u *UpgradeUnfinished) (string, error) {
 
 // errUpgradeUnclear: the Arr may or may not have taken a search.
 var errUpgradeUnclear = errors.New("no clear answer from the Arr when the search was sent")
+
+// sameSearch reports whether a command the Arr lists is the search sent.
+func sameSearch(sent arr.SearchCommand, c arr.ArrCommand) bool {
+	if c.Name != sent["name"] {
+		return false
+	}
+	for k, v := range sent {
+		if k == "name" {
+			continue
+		}
+		// As JSON, so the numbers read from the Arr compare with ours.
+		want, _ := json.Marshal(v)
+		got, _ := json.Marshal(c.Body[k])
+		if string(got) != string(want) {
+			return false
+		}
+	}
+	return true
+}
 
 // start sends one search. When the answer says neither yes nor no, the Arr
 // is asked for its commands: a search it did take is followed like any other.
@@ -889,7 +911,7 @@ func (r *upgradeRunner) start(cmd arr.SearchCommand) (*arr.ArrCommand, error) {
 	}
 	var taken []arr.ArrCommand
 	for _, x := range cmds {
-		if x.ID > r.lastCmd && x.Name == cmd["name"] {
+		if x.ID > r.lastCmd && sameSearch(cmd, x) {
 			taken = append(taken, x)
 		}
 	}
@@ -920,6 +942,7 @@ func (r *upgradeRunner) settle(u *UpgradeUnfinished, status string, grabs []Upgr
 			return r.leaveUnfinished(u, err)
 		}
 		delete(r.state.Fails, u.ID)
+		delete(r.state.Begun, u.ID)
 		r.state.Searching = nil
 		r.ur.update(func() { r.run.Searched = append(r.run.Searched, u.Title) })
 		r.result(u.ID, u.Title, u.Before, all, "")
@@ -935,6 +958,14 @@ func (r *upgradeRunner) settle(u *UpgradeUnfinished, status string, grabs []Upgr
 		return r.leaveUnfinished(u, err)
 	}
 	r.tagID = tag
+	// They go one at a time, so only the last one sent failed: the next run
+	// goes on from there.
+	if n := len(u.Sent) - 1; n > 0 {
+		if r.state.Begun == nil {
+			r.state.Begun = map[int]UpgradeDone{}
+		}
+		r.state.Begun[u.ID] = r.state.Begun[u.ID].add(u.Sent[:n])
+	}
 	r.state.Searching = nil
 	why, tagged, err := r.failed(u.ID, u.Title+": the search ended "+status)
 	r.ur.update(func() { r.run.Failed = append(r.run.Failed, why) })
@@ -1051,9 +1082,7 @@ func (r *upgradeRunner) failed(id int, why string) (string, bool, error) {
 			why += fmt.Sprintf(" (could not tag it after %d failed runs: %v)", UpgradeGiveUpFails, err)
 		} else {
 			delete(r.state.Fails, id)
-			if r.state.Rest != nil && r.state.Rest.ID == id {
-				r.state.Rest = nil
-			}
+			delete(r.state.Begun, id)
 			tagged = true
 			why += fmt.Sprintf(" (%d runs in a row: tagged anyway so the turn can end; searched again next turn)", UpgradeGiveUpFails)
 		}
@@ -1150,7 +1179,7 @@ func (r *upgradeRunner) finishLast() (bool, error) {
 	if status == "completed" && len(u.Left) > 0 {
 		// The rest goes first in this run's batch, if it is still one to search.
 		r.took(grabs)
-		r.state.Rest = &UpgradeRest{ID: u.ID, Units: u.Left}
+		r.state.Begun = r.state.begun()
 		r.state.Searching = nil
 		r.result(u.ID, u.Title, u.Before, seenGrabs(u.Seen, grabs), "searched in part when the last run stopped; the rest goes first in the next search")
 		return false, r.save()

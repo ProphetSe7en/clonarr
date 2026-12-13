@@ -44,6 +44,7 @@ type fakeUpgradeArr struct {
 	getErr   error
 	// historyErr, if set, is what a history read answers.
 	historyErr error
+	onStart    func()        // called by StartSearch, locked
 	startErr   error         // StartSearch answers this
 	startTakes bool          // but takes the search all the same
 	filesErr   map[int]error // ListMovieFiles, per movie id
@@ -177,6 +178,9 @@ func (f *fakeUpgradeArr) EditTag(appType string, ids []int, tagID int, add bool)
 func (f *fakeUpgradeArr) StartSearch(cmd arr.SearchCommand) (*arr.ArrCommand, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.onStart != nil {
+		f.onStart()
+	}
 	if f.startErr != nil && !f.startTakes {
 		return nil, f.startErr
 	}
@@ -192,7 +196,7 @@ func (f *fakeUpgradeArr) StartSearch(cmd arr.SearchCommand) (*arr.ArrCommand, er
 	if v, ok := cmd["episodeIds"].([]int); ok && id == 0 {
 		id = v[0] / 100
 	}
-	c := &arr.ArrCommand{ID: f.nextCmd, Name: cmd["name"].(string), Status: "started", Queued: time.Now().UTC()}
+	c := &arr.ArrCommand{ID: f.nextCmd, Name: cmd["name"].(string), Status: "started", Queued: time.Now().UTC(), Body: cmd}
 	f.calls = append(f.calls, fmt.Sprintf("start:%d", c.ID))
 	f.cmds[c.ID] = c
 	f.cmdItem[c.ID] = id
@@ -858,7 +862,7 @@ func TestUpgradeRunSendsTheSeasonsLeft(t *testing.T) {
 	if len(f.searched) != 3 || f.searched[2]["seasonNumber"] != 3 || strings.Join(r3.Searched, ",") != "Show" || !r3.TurnDone {
 		t.Fatalf("run 3: %+v / %v", r3, f.searched)
 	}
-	if st, _ := h.store.UpgradeStateFor("inst"); st.Searching != nil || st.Rest != nil {
+	if st, _ := h.store.UpgradeStateFor("inst"); st.Searching != nil || len(st.Begun) != 0 {
 		t.Errorf("still unfinished: %+v", st)
 	}
 }
@@ -948,8 +952,8 @@ func TestUpgradeRunRestFollowsTheRules(t *testing.T) {
 	if r := h.run(f, set); len(f.searched) != 2 || f.searched[1]["seriesId"] != 2 || strings.Join(r.Searched, ",") != "Zulu" {
 		t.Fatalf("not one to search: %+v / %v", r, f.searched)
 	}
-	if st, _ := h.store.UpgradeStateFor("inst"); st.Rest != nil {
-		t.Errorf("rest kept: %+v", st.Rest)
+	if st, _ := h.store.UpgradeStateFor("inst"); len(st.Begun) != 0 {
+		t.Errorf("rest kept: %+v", st.Begun)
 	}
 }
 
@@ -961,7 +965,7 @@ func TestUpgradeRunRestThatIsRefused(t *testing.T) {
 	for i := 0; i < UpgradeGiveUpFails; i++ {
 		r = h.run(f, set)
 	}
-	if st, _ := h.store.UpgradeStateFor("inst"); st.Rest != nil || st.Searching != nil || !r.TurnDone || r.Remaining != 0 {
+	if st, _ := h.store.UpgradeStateFor("inst"); len(st.Begun) != 0 || st.Searching != nil || !r.TurnDone || r.Remaining != 0 {
 		t.Fatalf("not given up: %+v, %+v", st, r)
 	}
 }
@@ -974,6 +978,48 @@ func TestUpgradeRunUnclearAnswerToASearch(t *testing.T) {
 	f.grab[1] = "A.GOOD"
 	if r := h.run(f, UpgradeSettings{Count: 1}); strings.Join(r.Searched, ",") != "Alpha" || len(r.Grabs) != 1 || len(f.searched) != 1 {
 		t.Fatalf("%+v / %v", r, f.searched)
+	}
+}
+
+// Another search of the same kind is not taken for the one that was sent.
+func TestUpgradeRunUnclearAnswerIgnoresOthers(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha")
+	f.startErr = fmt.Errorf("HTTP 503")
+	f.onStart = func() {
+		f.cmds[900] = &arr.ArrCommand{ID: 900, Name: "MoviesSearch", Status: "completed", Body: map[string]any{"movieIds": []any{float64(77)}}}
+	}
+	if r := h.run(f, UpgradeSettings{Count: 1}); len(r.Searched) != 0 || len(r.Failed) != 1 || len(f.tagged(UpgradeDefaultSearchTag)) != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if !sameSearch(arr.MovieSearch(77), *f.cmds[900]) || !sameSearch(arr.SeasonSearch(1234567, 0), arr.ArrCommand{Name: "SeasonSearch", Body: map[string]any{"seriesId": float64(1234567), "seasonNumber": float64(0)}}) {
+		t.Error("the Arr's own form of the same search is not recognised")
+	}
+}
+
+// A season that fails is tried again from there, not from the first one.
+func TestUpgradeRunGoesOnFromTheFailedSeason(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("sonarr", "Show")
+	f.wanted = []arr.ArrWantedRecord{{ID: 101, SeriesID: 1, SeasonNumber: 1}, {ID: 201, SeriesID: 1, SeasonNumber: 2}, {ID: 301, SeriesID: 1, SeasonNumber: 3}}
+	f.onStart = func() {
+		if len(f.searched) == 1 {
+			f.outcome[1] = "failed"
+		}
+	}
+	set := UpgradeSettings{Count: 1, Mode: UpgradeModeCutoff}
+	h.run(f, set)
+	f.onStart, f.outcome[1] = nil, ""
+	r := h.run(f, set)
+	var got []string
+	for _, c := range f.searched {
+		got = append(got, fmt.Sprint(c["seasonNumber"]))
+	}
+	if strings.Join(got, ",") != "1,2,2,3" || strings.Join(r.Searched, ",") != "Show" {
+		t.Fatalf("seasons %v: %+v", got, r)
+	}
+	if st, _ := h.store.UpgradeStateFor("inst"); len(st.Begun) != 0 || len(st.Fails) != 0 {
+		t.Errorf("left behind: %+v", st)
 	}
 }
 

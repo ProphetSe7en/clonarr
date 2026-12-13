@@ -29,12 +29,13 @@ type UpgradeReader interface {
 // BuildUpgradePlan reads the Arr and works out the next run. s must be
 // normalized and valid.
 func BuildUpgradePlan(c UpgradeReader, appType string, s UpgradeSettings, now time.Time) (*UpgradePlan, error) {
-	return buildUpgradePlan(c, appType, s, now, 0)
+	return UpgradePlanFor(c, appType, s, now, UpgradeState{})
 }
 
-// buildUpgradePlan is BuildUpgradePlan with the item id to search first.
-func buildUpgradePlan(c UpgradeReader, appType string, s UpgradeSettings, now time.Time, first int) (*UpgradePlan, error) {
-	in := UpgradeInput{AppType: appType, Now: now, First: first}
+// UpgradePlanFor is BuildUpgradePlan given what earlier runs left: what they
+// searched in part goes first.
+func UpgradePlanFor(c UpgradeReader, appType string, s UpgradeSettings, now time.Time, st UpgradeState) (*UpgradePlan, error) {
+	in := UpgradeInput{AppType: appType, Now: now, Begun: st.begun()}
 	var err error
 	switch appType {
 	case "radarr":

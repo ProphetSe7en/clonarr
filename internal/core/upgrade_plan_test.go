@@ -483,3 +483,28 @@ func TestPlanUpgradeSkipsWhenTheInstanceCannotSearch(t *testing.T) {
 		t.Errorf("no indexers should be named first: %q", p.Skipped)
 	}
 }
+
+// What is left of items searched in part goes first, also when a season now
+// asks for another kind of search.
+func TestPlanUpgradeBegunItems(t *testing.T) {
+	s := UpgradeSettings{Count: 3, Mode: UpgradeModeCutoff, SearchBy: UpgradeSearchByEpisodes}.Normalize()
+	in := planInput(item(1, "A"), item(2, "B"), item(3, "C"))
+	in.AppType = "sonarr"
+	in.Wanted = UpgradeWanted{
+		1: {{ID: 11, Season: 1}, {ID: 12, Season: 1}},
+		2: {{ID: 21, Season: 1}, {ID: 22, Season: 1}, {ID: 31, Season: 2}, {ID: 41, Season: 3}, {ID: 42, Season: 3}},
+		3: {{ID: 51, Season: 1}},
+	}
+	in.Begun = map[int]UpgradeDone{2: {Seasons: []int{1}, Episodes: []int{41}}, 9: {Seasons: []int{1}}}
+	p := mustPlan(t, s, in)
+	if got := batchTitles(p); got != "B,A,C" {
+		t.Fatalf("batch = %s", got)
+	}
+	// Season 1 and episode 41 are done: episodes 31 and 42 are left.
+	if u := p.Batch[0].Units; len(u) != 1 || u[0].Kind != "episodes" || len(u[0].Episodes) != 2 || u[0].Episodes[0] != 31 || u[0].Episodes[1] != 42 {
+		t.Errorf("left of B: %+v", u)
+	}
+	if len(p.Begun) != 1 || p.Begun[0] != 2 {
+		t.Errorf("begun = %v", p.Begun)
+	}
+}

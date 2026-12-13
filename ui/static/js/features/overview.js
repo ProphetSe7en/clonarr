@@ -238,6 +238,8 @@ export default {
     ovInstanceByApp: {},
     ovDragIndex: null,
     ovDropIndex: null,
+    _ovShownApp: '',
+    _ovCancelReset: null,
     _ovErrAt: {},     // instance id -> when reading it failed
     ovProfOpen: {},   // card id -> all profiles shown
     // Upgrade Search, rename and recent upgrades, per instance.
@@ -297,6 +299,8 @@ export default {
     // Page shown: load the cards once, then read every instance in view
     // that has no data yet (or all of them, on Refresh).
     ovOnShow() {
+      // A window opened for the other app would save to this one.
+      if (this._ovShownApp !== this.ovApp()) { this.ovCloseDialogs(); this._ovShownApp = this.ovApp(); }
       this.ovStartClock();
       if (!this.ovServerLoaded && !this._ovCardsLoading) {
         this._ovCardsLoading = true;
@@ -461,6 +465,9 @@ export default {
     // Leaving the page (also with Back) closes its windows.
     ovCloseDialogs() {
       this.ovPickerOpen = this.ovEditorOpen = this.ovListOpen = this.ovEditing = false;
+      // Its question about the standard cards too, answered with no.
+      const no = this._ovCancelReset;
+      if (no) { this._ovCancelReset = null; this.confirmModal = { ...this.confirmModal, show: false }; no(); }
     },
 
     // --- Cards ---
@@ -497,8 +504,10 @@ export default {
     async ovReset() {
       const app = this.ovApp();
       const yes = await new Promise(resolve => {
+        this._ovCancelReset = () => resolve(false);
         this.confirmModal = { show: true, title: 'Back to the standard cards', message: 'This removes the cards you have added or changed for ' + this.ovAppName() + ', and puts the standard ones back.', confirmLabel: 'Use the standard cards', onConfirm: () => resolve(true), onCancel: () => resolve(false) };
       });
+      this._ovCancelReset = null;
       if (!yes) return;
       this.ovCardsByApp[app] = defaultCards(app);
       this.ovSave(app);

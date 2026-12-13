@@ -363,6 +363,8 @@ type ArrCommand struct {
 	Queued  time.Time  `json:"queued,omitempty"`
 	Started *time.Time `json:"started,omitempty"`
 	Ended   *time.Time `json:"ended,omitempty"`
+	// Body is the command as it was sent.
+	Body map[string]any `json:"body,omitempty"`
 }
 
 // Finished reports whether the command has stopped, either way.
