@@ -105,6 +105,16 @@ func (s *Server) handleUpgradeSettingsPut(w http.ResponseWriter, r *http.Request
 	// The scheduler reads and moves the same schedule.
 	upgradeSchedMu.Lock()
 	defer upgradeSchedMu.Unlock()
+	// From here the saved settings belong to the Arr configured now.
+	if unlock, free := s.Core.UpgradeRuns.TryExclusive(inst.ID); free {
+		_, err := s.checkIdentity(inst)
+		unlock()
+		if err != nil {
+			log.Printf("upgrade: check the library folder of %s: %v", inst.ID, err)
+			writeError(w, http.StatusInternalServerError, "Could not save the settings")
+			return
+		}
+	}
 	prev, prevOK, _ := s.Core.Library.UpgradeSettingsFor(inst.ID)
 	if err := s.Core.Library.SetUpgradeSettings(inst.ID, set); err != nil {
 		log.Printf("upgrade: save settings for %s: %v", inst.ID, err)
@@ -224,13 +234,17 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 	if !free {
 		return nil, http.StatusConflict, errors.New("upgrade search is checking earlier grabs on this instance; try again in a moment")
 	}
-	_, err = lib.CheckIdentity(inst.ID, core.LibraryIdentity{AppType: inst.Type, URL: inst.URL})
+	reset, err := s.checkIdentity(inst)
 	unlock()
 	if err != nil {
 		return nil, http.StatusInternalServerError, errors.New("could not open the library log: " + err.Error())
 	}
+	// The settings were made for another Arr.
+	if reset {
+		return nil, http.StatusConflict, errors.New("this instance now points at another " + core.ArrName(inst.Type) + "; check the settings and save them first")
+	}
 	id := inst.ID
-	record := s.upgradeRecord(id)
+	record := s.upgradeRecord(inst)
 	ctx, cancel := context.WithCancel(context.Background())
 	if ch := s.Core.ShutdownCh; ch != nil {
 		go func() {
@@ -247,7 +261,7 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 	run, err := s.Core.UpgradeRuns.StartRun(ctx, inst.ID, inst.Type, client, set, core.UpgradeRunDeps{
 		Store:  lib,
 		Record: record,
-		Alive:  s.upgradeAlive(id),
+		Alive:  s.upgradeAlive(inst),
 		Auto:   auto,
 		Done: func() {
 			cancel()
@@ -375,22 +389,19 @@ func (s *Server) handleUpgradeRunGet(w http.ResponseWriter, r *http.Request) {
 // instance, for the sidebar. Read from memory only; it never asks an Arr.
 // upgradeRecord writes a run's events to the instance's library log, while
 // the instance exists.
-func (s *Server) upgradeRecord(id string) func([]core.LibraryEvent) {
+func (s *Server) upgradeRecord(inst core.Instance) func([]core.LibraryEvent) {
 	return func(events []core.LibraryEvent) {
-		if _, ok := s.Core.Config.GetInstance(id); !ok {
+		if !s.stillArr(inst) {
 			return
 		}
-		if _, err := s.Core.Library.AppendEvents(id, events, time.Time{}); err != nil {
+		if _, err := s.Core.Library.AppendEvents(inst.ID, events, time.Time{}); err != nil {
 			log.Printf("upgrade: could not write %d event(s) to the library log: %v", len(events), err)
 		}
 	}
 }
 
-func (s *Server) upgradeAlive(id string) func() bool {
-	return func() bool {
-		_, ok := s.Core.Config.GetInstance(id)
-		return ok
-	}
+func (s *Server) upgradeAlive(inst core.Instance) func() bool {
+	return func() bool { return s.stillArr(inst) }
 }
 
 // upgradeFollowErrs keeps the last follow-up error per instance id.
@@ -408,9 +419,14 @@ func (s *Server) RunUpgradeFollow() {
 		if err != nil || len(st.Pending) == 0 {
 			continue
 		}
+		// The address may have been edited while earlier instances were read.
+		inst, ok := s.Core.Config.GetInstance(inst.ID)
+		if !ok {
+			continue
+		}
 		client := core.NewArrClientFor(inst, s.Core.HTTPClient)
 		err = s.Core.UpgradeRuns.FollowGrabs(inst.ID, core.LibraryIdentity{AppType: inst.Type, URL: inst.URL}, client, core.UpgradeRunDeps{
-			Store: s.Core.Library, Record: s.upgradeRecord(inst.ID), Alive: s.upgradeAlive(inst.ID),
+			Store: s.Core.Library, Record: s.upgradeRecord(inst), Alive: s.upgradeAlive(inst),
 		})
 		// One line per new problem, not one every 10 minutes while an
 		// instance stays down.

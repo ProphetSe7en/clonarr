@@ -182,13 +182,14 @@ func (s *Server) renameRecord(inst core.Instance) (func([]core.LibraryEvent), er
 	if lib == nil {
 		return nil, nil
 	}
-	if _, err := lib.CheckIdentity(inst.ID, core.LibraryIdentity{AppType: inst.Type, URL: inst.URL}); err != nil {
+	if _, err := s.checkIdentity(inst); err != nil {
 		return nil, err
 	}
 	id := inst.ID
 	return func(events []core.LibraryEvent) {
-		// Not for an instance deleted while the run was going.
-		if _, ok := s.Core.Config.GetInstance(id); !ok {
+		// Not for an instance deleted, or pointed at another Arr, while the
+		// run was going.
+		if !s.stillArr(inst) {
 			return
 		}
 		if _, err := lib.AppendEvents(id, events, time.Time{}); err != nil {

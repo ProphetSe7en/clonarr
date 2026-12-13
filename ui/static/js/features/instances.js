@@ -176,6 +176,11 @@ export default {
         this.showToast(err.error || 'Failed to save instance', 'error', 8000);
         return;
       }
+      const saved = await r.json().catch(() => ({}));
+      if (saved.libraryAutoOff) {
+        this.showToast('Saved. ' + data.name + ' now points at another ' + (data.type === 'sonarr' ? 'Sonarr' : 'Radarr') +
+          ', so automatic rename and automatic Upgrade Search are off there. Turn them on again if you want them.', 'info', 12000);
+      }
       this.showInstanceModal = false;
       this.inlineEditingId = null;
       await this.loadInstances();

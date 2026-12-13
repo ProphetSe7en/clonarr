@@ -54,6 +54,12 @@ func (s *Server) handleRenameAutoPut(w http.ResponseWriter, r *http.Request) {
 	}
 	renameSchedMu.Lock()
 	defer renameSchedMu.Unlock()
+	// From here the saved setting belongs to the Arr configured now.
+	if _, err := s.checkIdentity(inst); err != nil {
+		log.Printf("rename: check the library folder of %s: %v", inst.Name, err)
+		writeError(w, http.StatusInternalServerError, "Could not save")
+		return
+	}
 	prev, _ := s.Core.Library.RenameAutoFor(inst.ID)
 	// Turned on or a new time: the first run is the next time it comes round.
 	switch {
@@ -155,9 +161,19 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	}
 	res := core.RenameAutoResult{AppType: inst.Type}
 	report := func() {
-		if _, ok := s.Core.Config.GetInstance(inst.ID); ok && ctx.Err() == nil {
+		if s.stillArr(inst) && ctx.Err() == nil {
 			s.Core.NotifyRenameAuto(res, inst.Name)
 		}
+	}
+	// Turned on for the Arr this instance was, not for another one it was
+	// pointed at since.
+	if reset, err := s.checkIdentity(inst); err != nil || reset {
+		if err != nil {
+			res.Error = "could not open the library log: " + err.Error()
+			report()
+		}
+		log.Printf("rename: automatic run on %s left out: its library data does not belong to this Arr", inst.Name)
+		return
 	}
 	// A check the user ran a moment ago may still be open in their window:
 	// the automatic one would replace it. Try again in an hour.
@@ -231,6 +247,12 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	if len(picks) == 0 {
 		log.Printf("rename: automatic run on %s: nothing safe to rename (%d to look at)", inst.Name, look)
 		report()
+		return
+	}
+	// The check can take a while: the setting may have been turned off, or the
+	// instance edited, since it started.
+	if cur, err := s.Core.Library.RenameAutoFor(inst.ID); err != nil || cur.Interval() == 0 || cur.IgnoreTag != a.IgnoreTag || !s.stillArr(inst) {
+		log.Printf("rename: automatic run on %s left out: the setting changed during the check", inst.Name)
 		return
 	}
 	record, err := s.renameRecord(inst)

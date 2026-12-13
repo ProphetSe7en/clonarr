@@ -619,6 +619,9 @@ func (sc *scanCtx) sceneNames(id int) map[int]string {
 	return out
 }
 
+// ArrName is the app's name as shown to the user.
+func ArrName(appType string) string { return arrName(appType) }
+
 func arrName(appType string) string {
 	if appType == "sonarr" {
 		return "Sonarr"

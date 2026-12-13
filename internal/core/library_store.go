@@ -6,7 +6,9 @@ package core
 //
 //   meta.json    which Arr the files below belong to (app type and address).
 //                When that changes, everything is started over: ids from one
-//                Arr mean nothing in another.
+//                Arr mean nothing in another. The event log is set aside as
+//                events-old-<time>.json, since it has the only copy of old
+//                file names.
 //   files.json   the last read of every file: quality, custom formats, score
 //                and size. A file that is gone at the next read is kept for a
 //                while as "retired", because the Arr's history does not keep
@@ -229,8 +231,10 @@ func libraryWriteJSON(path string, v any) error {
 // CheckIdentity records which Arr an instance's data belongs to, and starts
 // over when it changed: an instance edited to point at the other app type or
 // at another Radarr or Sonarr has different ids, so old snapshots, events
-// and the history cursor would match the wrong titles. Call it before every
-// read or write for the instance. Returns true when it started over.
+// and the history cursor would match the wrong titles. Automatic rename and
+// automatic Upgrade Search are turned off with it: they were turned on for
+// the other Arr. Call it before every read or write for the instance, and
+// leave the work undone when it returns true: it started over.
 func (s *LibraryStore) CheckIdentity(instanceID string, id LibraryIdentity) (bool, error) {
 	dir, err := s.instanceDir(instanceID)
 	if err != nil {
@@ -248,13 +252,69 @@ func (s *LibraryStore) CheckIdentity(instanceID string, id LibraryIdentity) (boo
 	}
 	reset := old != (LibraryIdentity{})
 	if reset {
-		for _, name := range []string{"files.json", "events.json", upgradeStateFile, upgradeScheduleFile, renameOfferFile, renameAutoFile} {
+		aside := fmt.Sprintf("events-old-%s.json", s.now().UTC().Format("20060102-150405"))
+		if err := os.Rename(filepath.Join(dir, "events.json"), filepath.Join(dir, aside)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+		for _, name := range []string{"files.json", upgradeStateFile, upgradeScheduleFile, renameOfferFile, renameAutoFile} {
 			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return false, err
 			}
 		}
+		if err := resetUpgradeSettings(filepath.Join(dir, upgradeSettingsFile)); err != nil {
+			return false, err
+		}
+		log.Printf("library: %s now points at another Arr (%s): its library data was started over, and automatic runs there are off", instanceID, id.AppType)
 	}
 	return reset, libraryWriteJSON(path, id)
+}
+
+// resetUpgradeSettings turns automatic runs off in a saved settings file and
+// drops the quality profile ids, which mean other profiles in another Arr.
+func resetUpgradeSettings(path string) error {
+	var saved struct {
+		Settings *UpgradeSettings `json:"settings"`
+	}
+	if err := libraryReadJSON(path, &saved); err != nil || saved.Settings == nil {
+		return err
+	}
+	saved.Settings.Auto = false
+	saved.Settings.QualityProfiles = nil
+	return libraryWriteJSON(path, saved)
+}
+
+// InstanceEdited is called when an instance's app type or address was
+// edited. sameArr: it is still the same Arr at a new address, and its data
+// stays. Otherwise the data starts over as in CheckIdentity. Returns true
+// when it started over. An instance with nothing stored is left alone.
+func (s *LibraryStore) InstanceEdited(instanceID string, old, now LibraryIdentity, sameArr bool) (bool, error) {
+	dir, err := s.instanceDir(instanceID)
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if sameArr {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		path := filepath.Join(dir, "meta.json")
+		var stored LibraryIdentity
+		if err := libraryReadJSON(path, &stored); err != nil {
+			return false, err
+		}
+		if stored != (LibraryIdentity{}) && stored != old {
+			return false, nil // already another Arr's data: the next CheckIdentity starts over
+		}
+		return false, libraryWriteJSON(path, now)
+	}
+	// Data saved before the folder said whose it is belongs to the old Arr.
+	again, err := s.CheckIdentity(instanceID, old)
+	if err != nil {
+		return false, err
+	}
+	reset, err := s.CheckIdentity(instanceID, now)
+	return reset || again, err
 }
 
 // --- Snapshot ---
