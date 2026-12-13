@@ -1,5 +1,4 @@
-/* Overview: numbers along the top, cards the user picks below. Card sizes
-   follow resolvarr's Overview so the two look alike. */
+/* Overview: numbers along the top, cards the user picks below. */
 
 .ov-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
 .ov-title { font-size: 18px; font-weight: 600; margin-bottom: 4px; color: var(--text-primary); }
@@ -118,7 +117,7 @@
 .ov-seg button:disabled { opacity: .45; cursor: not-allowed; }
 
 /* Add card */
-.ov-picker { width: 600px; max-width: 100%; max-height: 88vh; display: flex; flex-direction: column; }
+.ov-picker { width: 600px; max-width: 100%; max-height: calc(88vh / var(--ui-scale, 1)); display: flex; flex-direction: column; }
 .ov-picker-hint { margin: -8px 0 12px; }
 .ov-preset-list { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
 .ov-preset { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border-muted); border-radius: 8px; background: var(--bg-elevated); }
@@ -129,7 +128,7 @@
 .ov-preset-on { font-size: 12px; color: var(--text-muted-secondary); white-space: nowrap; }
 
 /* The card editor */
-.ov-editor { width: 620px; max-width: 100%; max-height: 90vh; overflow-y: auto; }
+.ov-editor { width: 620px; max-width: 100%; max-height: calc(90vh / var(--ui-scale, 1)); overflow-y: auto; }
 .ov-picks { display: flex; flex-wrap: wrap; gap: 6px; }
 .ov-pick { font: inherit; font-size: 12.5px; padding: 3px 11px 3px 9px; border-radius: 999px; border: 1px solid var(--border-subtle); background: transparent; color: var(--text-secondary); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .ov-pick i { width: 8px; height: 8px; border-radius: 2px; background: var(--pick-c); display: inline-block; flex-shrink: 0; }
@@ -157,11 +156,11 @@
 .ov-editor-preview strong { font-size: 18px; color: var(--text-primary); }
 
 /* The titles behind a card */
-.ov-list { width: 900px; max-width: 100%; max-height: 86vh; display: flex; flex-direction: column; }
+.ov-list { width: 900px; max-width: 100%; max-height: calc(86vh / var(--ui-scale, 1)); display: flex; flex-direction: column; }
 .ov-list-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
 .ov-list-head .modal-title { margin-bottom: 2px; }
 .ov-list-head input { width: 220px; }
-.ov-list-body { overflow: auto; max-height: 60vh; }
+.ov-list-body { overflow: auto; max-height: calc(60vh / var(--ui-scale, 1)); }
 .ov-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .ov-table th { text-align: left; font-weight: 600; color: var(--text-muted-secondary); padding: 6px 8px; border-bottom: 1px solid var(--border-subtle); position: sticky; top: 0; background: var(--bg-card); }
 .ov-table td { padding: 6px 8px; border-bottom: 1px solid var(--bg-muted); color: var(--text-body); white-space: nowrap; }

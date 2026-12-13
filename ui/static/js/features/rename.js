@@ -34,6 +34,8 @@ export default {
     renameAuto: null,
     renameAutoForm: null,
     renameAutoFor: '',
+    _renamePollMissed: 0,
+    _renameRunPollMissed: 0,
     renameAutoOpen: false,
     renameAutoSaving: false,
   },
@@ -119,6 +121,7 @@ export default {
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || resp.statusText);
         if (this.renameAutoFor !== id) return;
+        this.ovStale(id);
         this.renameAuto = data;
         this.renameAutoForm = this._renameAutoFormOf(data);
         this.renameAutoOpen = false;
@@ -243,6 +246,7 @@ export default {
         if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'HTTP ' + resp.status);
         const scan = await resp.json();
         if (id !== this.renameInstanceId) return;
+        this._renamePollMissed = 0;
         this.renameScan = scan.never ? null : scan;
         // Each instance shows the options of its own last check; one that
         // was never checked starts from the defaults.
@@ -250,6 +254,8 @@ export default {
         if (scan.running) this._renameStartPoll(); else this._renameStopPoll();
         if (!scan.running && scan.finished && this.renamePicksFor !== scan.started) this.renameDefaultPicks();
       } catch (e) {
+        // A missed answer or two while it is followed is not the end of it.
+        if (this._renamePoll && ++this._renamePollMissed < 10) return;
         this._renameStopPoll();
         this.showToast('Could not read the rename check: ' + e.message, 'error', 8000);
       }
@@ -417,6 +423,8 @@ export default {
       this.renamePicksFor = s ? s.started : '';
     },
 
+    renamePickNone() { this.renamePicks = {}; },
+
     renamePick(it) { return this.renamePicks['i' + it.id] || { folder: false, files: {} }; },
 
     renameSetFolder(it, on) {
@@ -460,13 +468,17 @@ export default {
 
     renamePickedCounts() {
       const picks = this.renameBuildPicks();
+      const items = new Map(((this.renameScan && this.renameScan.items) || []).map(i => [i.id, i]));
       return {
         items: picks.length,
         folders: picks.filter(p => p.folderTo).length,
         files: picks.reduce((n, p) => n + p.files.length, 0),
         held: picks.filter(p => {
-          const it = this.renameScan.items.find(i => i.id === p.id);
-          return it && ((p.folderTo && it.folder.irregular && it.folder.irregular.length) || p.files.some(pf => this.renameFileHeld((it.files || []).find(f => f.fileId === pf.id) || {})));
+          const it = items.get(p.id);
+          if (!it) return false;
+          if (p.folderTo && it.folder.irregular && it.folder.irregular.length) return true;
+          const held = new Set((it.files || []).filter(f => this.renameFileHeld(f)).map(f => f.fileId));
+          return p.files.some(f => held.has(f.id));
         }).length,
       };
     },
@@ -493,6 +505,7 @@ export default {
         if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'HTTP ' + resp.status);
         const run = await resp.json();
         if (id !== this.renameInstanceId) return;
+        this._renameRunPollMissed = 0;
         const wasRunning = !!(this.renameRun && this.renameRun.running);
         this.renameRun = run.never ? null : run;
         if (run.running) this._renameRunStartPoll();
@@ -505,6 +518,7 @@ export default {
           }
         }
       } catch (e) {
+        if (this._renameRunPoll && ++this._renameRunPollMissed < 10) return;
         this._renameRunStopPoll();
         this.showToast('Could not read the rename run: ' + e.message, 'error', 8000);
       }

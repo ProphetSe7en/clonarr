@@ -19,7 +19,7 @@ func TestRenameAutoPicks(t *testing.T) {
 		{ID: 5, Title: "Error", Error: "could not read"},
 		{ID: 6, Title: "Later", Files: []RenameFile{{FileID: 60, Old: "g", New: "h"}}},
 	}}
-	picks, later, look := RenameAutoPicks(scan, 3)
+	picks, later, look := RenameAutoPicks(scan, 3, nil)
 	if len(picks) != 3 || later != 1 || look != 3 {
 		t.Fatalf("picks %d later %d look %d", len(picks), later, look)
 	}
@@ -120,5 +120,25 @@ func TestRenameAutoNotice(t *testing.T) {
 	stop := RenameAutoNotice(RenameAutoResult{Found: 1, Run: &RenameRun{Cancelled: true}}, "Radarr")
 	if stop.Color != upgradeColorRed || !strings.Contains(stop.Message, "Stopped** by the user") {
 		t.Errorf("user stop: %+v", stop)
+	}
+}
+
+// An item that keeps failing goes last, so it does not hold back the rest.
+func TestRenameAutoFailedItemsGoLast(t *testing.T) {
+	scan := &RenameScan{}
+	for id := 1; id <= 3; id++ {
+		scan.Items = append(scan.Items, RenameItem{ID: id, Files: []RenameFile{{FileID: id, Old: "a", New: "b"}}})
+	}
+	a := RenameAuto{Failed: []int{9}}
+	a.Failed = a.FailedAfter(&RenameRun{Items: []RenameRunItem{{ID: 1, Status: RenameFailed}}})
+	if len(a.Failed) != 2 {
+		t.Fatalf("failed = %v", a.Failed)
+	}
+	picks, later, _ := RenameAutoPicks(scan, 2, a.Failed)
+	if len(picks) != 2 || picks[0].ID != 2 || picks[1].ID != 3 || later != 1 {
+		t.Errorf("picks = %+v, later %d", picks, later)
+	}
+	if got := a.FailedAfter(&RenameRun{Items: []RenameRunItem{{ID: 1, Status: RenameRenamed}}}); len(got) != 1 || got[0] != 9 {
+		t.Errorf("after it went well: %v", got)
 	}
 }

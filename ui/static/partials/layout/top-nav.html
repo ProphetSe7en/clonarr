@@ -178,6 +178,9 @@
       </div>
 
       <nav class="topnav-tabs" aria-label="Main">
+        <a class="topnav-tab" :class="{ active: currentSection === 'overview' }"
+           :href="navHref('overview')"
+           :aria-current="currentSection === 'overview' ? 'page' : null">Overview</a>
         <a class="topnav-tab" :class="{ active: currentSection === 'profiles' }"
            :href="navHref('profiles')"
            :aria-current="currentSection === 'profiles' ? 'page' : null">Profiles</a>

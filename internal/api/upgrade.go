@@ -172,7 +172,7 @@ func (s *Server) handleUpgradePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := set.Validate(); err != nil {
-		writeError(w, http.StatusConflict, "The saved settings are not valid: "+err.Error())
+		writeError(w, http.StatusUnprocessableEntity, "The saved settings are not valid: "+err.Error())
 		return
 	}
 	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
@@ -180,7 +180,7 @@ func (s *Server) handleUpgradePlan(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var se *core.UpgradeSettingsError
 		if errors.As(err, &se) {
-			writeError(w, http.StatusConflict, "Check the settings: "+se.Error())
+			writeError(w, http.StatusUnprocessableEntity, "Check the settings: "+se.Error())
 			return
 		}
 		writeError(w, http.StatusBadGateway, err.Error())

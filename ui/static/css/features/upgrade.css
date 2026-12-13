@@ -41,7 +41,7 @@
 .up-new { color: var(--accent-green); }
 .up-list-block { font-size: 13px; margin: 10px 0; }
 .up-list-block ul { margin: 4px 0 0 18px; padding: 0; line-height: 1.6; }
-.up-confirm { max-width: 640px; width: calc(100vw - 32px); }
+.up-confirm { max-width: 640px; width: calc(100vw / var(--ui-scale, 1) - 32px); }
 .up-confirm-list { max-height: 300px; overflow-y: auto; margin: 8px 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
 .up-dirty { display: block; margin: 8px 0; padding: 6px 10px; font-size: 12px; color: var(--text-body); background: var(--bg-page); border: 1px solid var(--border-subtle); border-left: 3px solid var(--accent-orange); border-radius: 6px; }
 .up-actions .up-dirty { display: inline-block; margin: 0 0 0 10px; }
@@ -121,7 +121,7 @@
 .up-card > div[x-show] > .up-grid { margin-top: 12px; }
 .up-step-old { color: var(--text-secondary); margin-top: 3px; }
 .up-run-step { font-size: 13px; color: var(--text-secondary); margin: 6px 0 4px; overflow-wrap: anywhere; }
-.up-last { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-body); padding: 8px 10px; margin: 8px 0 12px; border-left: 3px solid var(--border); }
+.up-last { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-body); padding: 8px 10px; margin: 8px 0 12px; border-left: 3px solid var(--border-subtle); }
 .up-last-line { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .up-link { padding: 0; border: 0; background: none; color: var(--accent-blue); cursor: pointer; font: inherit; text-decoration: underline; }
 .up-check { display: flex; align-items: center; gap: 6px; font-size: 13px; }

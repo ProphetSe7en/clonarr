@@ -249,6 +249,7 @@ export default {
           this.upgradeRun = run;
           if (!run.running) {
             end();
+            this.ovStale(id);
             const msg = this.upgradeRunSummary(run);
             const bad = run.stopped || run.failed.length;
             this.showToast('Upgrade search finished: ' + msg, bad ? 'error' : 'success', bad ? 12000 : 6000);
@@ -390,6 +391,7 @@ export default {
         this.upgradeConfigured = true;
         this.upgradeCountInput = String(data.count);
         this._upgradeSaved = this._upgradeFormKey();
+        this.ovStale(id);
         this.upgradeSettingsOpen = false;
         this.showToast('Upgrade search settings saved.', 'success', 3000);
         this.loadUpgradePlan();

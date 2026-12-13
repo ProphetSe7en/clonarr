@@ -64,6 +64,7 @@ func (s *Server) handleRenameAutoPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prev, _ := s.Core.Library.RenameAutoFor(inst.ID)
+	in.Failed = prev.Failed
 	// Turned on or a new time: the first run is the next time it comes round.
 	switch {
 	case in.Every == core.RenameEveryOff:
@@ -148,8 +149,7 @@ func (s *Server) renameDue(inst core.Instance) (core.RenameAuto, bool) {
 }
 
 // runRenameAuto does one automatic run: check, pick the safe ones, rename,
-// report. A check or run already going (by hand) means this one is left
-// for the next slot.
+// report. A check or run already going (by hand) puts this one off an hour.
 func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -168,6 +168,22 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 			s.Core.NotifyRenameAuto(res, inst.Name)
 		}
 	}
+	// changeAuto saves a change to the setting, unless it was turned off or
+	// the instance now points at another Arr.
+	changeAuto := func(fn func(*core.RenameAuto)) {
+		renameSchedMu.Lock()
+		defer renameSchedMu.Unlock()
+		if cur, err := s.Core.Library.RenameAutoFor(inst.ID); err == nil && cur.Interval() > 0 && s.stillArr(inst) {
+			fn(&cur)
+			_ = s.Core.Library.SetRenameAuto(inst.ID, cur)
+		}
+	}
+	putOff := func() {
+		changeAuto(func(cur *core.RenameAuto) {
+			t := time.Now().Add(time.Hour).UTC()
+			cur.Next = &t
+		})
+	}
 	// Turned on for the Arr this instance was, not for another one it was
 	// pointed at since.
 	if reset, err := s.checkIdentity(inst, false); err != nil || reset {
@@ -182,13 +198,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	// the automatic one would replace it. Try again in an hour.
 	if last := s.Core.RenameScans.Get(inst.ID); last != nil && !last.Running && last.Finished != nil &&
 		time.Since(*last.Finished) < 15*time.Minute {
-		renameSchedMu.Lock()
-		if cur, err := s.Core.Library.RenameAutoFor(inst.ID); err == nil && cur.Interval() > 0 {
-			t := time.Now().Add(time.Hour).UTC()
-			cur.Next = &t
-			_ = s.Core.Library.SetRenameAuto(inst.ID, cur)
-		}
-		renameSchedMu.Unlock()
+		putOff()
 		log.Printf("rename: automatic run on %s put off an hour: a check was run there a moment ago", inst.Name)
 		return
 	}
@@ -206,7 +216,8 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	if err != nil {
 		scanCancel()
 		if errors.Is(err, core.ErrScanRunning) || errors.Is(err, core.ErrRenameBusy) {
-			log.Printf("rename: automatic run on %s skipped: a check or rename is going on", inst.Name)
+			putOff()
+			log.Printf("rename: automatic run on %s put off an hour: a check or rename is going on", inst.Name)
 			return
 		}
 		res.Error = "the check could not start: " + err.Error()
@@ -225,7 +236,8 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 		scan = s.Core.RenameScans.Get(inst.ID)
 	}
 	if scan != nil && !scan.Started.Equal(started) {
-		log.Printf("rename: automatic run on %s left off: another check was started", inst.Name)
+		putOff()
+		log.Printf("rename: automatic run on %s put off an hour: another check was started", inst.Name)
 		return
 	}
 	if scan == nil || scan.Cancelled {
@@ -245,7 +257,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 			res.Errors++
 		}
 	}
-	picks, later, look := core.RenameAutoPicks(scan, a.Max)
+	picks, later, look := core.RenameAutoPicks(scan, a.Max, a.Failed)
 	res.Later, res.Look = later, look
 	if len(picks) == 0 {
 		log.Printf("rename: automatic run on %s: nothing safe to rename (%d to look at)", inst.Name, look)
@@ -269,7 +281,8 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	run, err := s.Core.RenameScans.StartRun(runCtx, inst.ID, inst.Type, client, picks, record, runCancel)
 	if err != nil {
 		if errors.Is(err, core.ErrRenameBusy) {
-			log.Printf("rename: automatic run on %s skipped: a rename is going on", inst.Name)
+			putOff()
+			log.Printf("rename: automatic run on %s put off an hour: a rename is going on", inst.Name)
 			return
 		}
 		res.Error = "the rename could not start: " + err.Error()
@@ -294,6 +307,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	}
 	res.Run = run
 	if run != nil {
+		changeAuto(func(cur *core.RenameAuto) { cur.Failed = cur.FailedAfter(run) })
 		// Picks the run never reached (stopped early) wait for the next.
 		if n := len(picks) - len(run.Items); n > 0 {
 			res.Later += n

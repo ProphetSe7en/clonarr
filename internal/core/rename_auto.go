@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -39,6 +40,9 @@ type RenameAuto struct {
 	Day int `json:"day,omitempty"`
 	// Next is when the next run is due; nil when off.
 	Next *time.Time `json:"next,omitempty"`
+	// Failed are the items the last runs failed on: they go last, so one
+	// that keeps failing does not hold back the rest.
+	Failed []int `json:"failed,omitempty"`
 }
 
 // Interval is the time between runs, 0 when off.
@@ -167,9 +171,12 @@ func (s *LibraryStore) SetRenameAuto(instanceID string, a RenameAuto) error {
 // automatic run may rename: per item the folder when nothing blocks it and
 // nothing about it asks for a look, and the files without holds; at most max
 // items. later counts safe items left for the next run, look the items with
-// something held or blocked (whether or not other parts were picked).
-func RenameAutoPicks(scan *RenameScan, max int) (picks []RenamePick, later, look int) {
-	for _, it := range scan.Items {
+// something held or blocked (whether or not other parts were picked). Items
+// that failed before (last) are picked after all others.
+func RenameAutoPicks(scan *RenameScan, max int, last []int) (picks []RenamePick, later, look int) {
+	items := append([]RenameItem(nil), scan.Items...)
+	sort.SliceStable(items, func(i, j int) bool { return !containsInt(last, items[i].ID) && containsInt(last, items[j].ID) })
+	for _, it := range items {
 		if it.Error != "" {
 			continue
 		}
@@ -210,6 +217,24 @@ func renameItemName(it RenameItem) string {
 		return fmt.Sprintf("%s (%d)", it.Title, it.Year)
 	}
 	return it.Title
+}
+
+// FailedAfter returns the items to put last after a run.
+func (a RenameAuto) FailedAfter(run *RenameRun) []int {
+	done := map[int]bool{}
+	var out []int
+	for _, it := range run.Items {
+		done[it.ID] = true
+		if it.Status == RenameFailed {
+			out = append(out, it.ID)
+		}
+	}
+	for _, id := range a.Failed {
+		if !done[id] && len(out) < 500 {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // RenameAutoResult is what an automatic run came to, for the notification.

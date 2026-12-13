@@ -340,7 +340,7 @@ func TestRenameScanHoldsWhatItCouldNotCheck(t *testing.T) {
 	if it == nil || len(it.Files) != 1 || len(it.Files[0].Holds) != 1 {
 		t.Fatalf("item: %+v", it)
 	}
-	if picks, _, look := RenameAutoPicks(scan, 50); len(picks) != 0 || look != 1 {
+	if picks, _, look := RenameAutoPicks(scan, 50, nil); len(picks) != 0 || look != 1 {
 		t.Errorf("an automatic run picks it: %+v, look %d", picks, look)
 	}
 }

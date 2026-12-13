@@ -1,6 +1,6 @@
 /* Rename check modal (read only). */
-.rn-modal { max-width: 1100px; width: calc(100vw - 32px); }
-.rn-body { max-height: calc(100vh - 140px); overflow-y: auto; }
+.rn-modal { max-width: 1100px; width: calc(100vw / var(--ui-scale, 1) - 32px); }
+.rn-body { max-height: calc(100vh / var(--ui-scale, 1) - 140px); overflow-y: auto; }
 .rn-intro { font-size: 13px; color: var(--text-muted); margin: 0 0 12px; line-height: 1.5; }
 .rn-options { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 12px; font-size: 13px; color: var(--text-body); }
 .rn-opt { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
@@ -89,7 +89,7 @@
 .rn-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 
 /* Progress box for a run followed in the background. */
-.rn-bg { position: fixed; right: 16px; bottom: 16px; z-index: 90; display: flex; align-items: stretch; width: 300px; max-width: calc(100vw - 32px); border: 1px solid var(--border-subtle); border-left: 3px solid var(--app-color, var(--accent-blue)); border-radius: 8px; background: var(--bg-card, var(--bg-page)); }
+.rn-bg { position: fixed; right: 16px; bottom: 16px; z-index: 90; display: flex; align-items: stretch; width: 300px; max-width: calc(100vw / var(--ui-scale, 1) - 32px); border: 1px solid var(--border-subtle); border-left: 3px solid var(--app-color, var(--accent-blue)); border-radius: 8px; background: var(--bg-card, var(--bg-page)); }
 .rn-bg-failed { border-left-color: var(--accent-red); }
 .rn-bg-open { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; background: none; border: 0; color: var(--text-body); text-align: left; cursor: pointer; }
 .rn-bg-title { font-size: 13px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -131,8 +131,8 @@
                 <div class="rn-empty">Everything is named the way <span x-text="renameScan.appType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span> wants it.</div>
               </template>
 
-              <!-- Filters -->
-              <template x-if="(renameScan.items || []).length > 0">
+              <!-- Filters and the list come when the check is done. -->
+              <template x-if="(renameScan.items || []).length > 0 && !renameScan.running">
                 <div class="rn-filters">
                   <template x-for="f in [['all','All'],['files','Files'],['folders','Folders'],['held','Look at first'],['blocked','Cannot rename'],['errors','Errors']]" :key="f[0]">
                     <button type="button" class="btn btn-sm" :class="{ 'rn-active': renameFilter === f[0] }" @click="renameFilter = f[0]" x-text="f[1]"></button>
@@ -163,6 +163,7 @@
                     <span class="rn-muted rn-pick-warn" x-show="renameScan.appType === 'sonarr'">Sonarr also renames the subtitles and other extra files of every episode in a series it renames, not only the episodes you pick. clonarr logs their old names.</span>
                     <span class="rn-pickbar-actions">
                       <button type="button" class="btn btn-sm" @click="renameDefaultPicks()" :disabled="!!(renameRun && renameRun.running)">Reset picks</button>
+                      <button type="button" class="btn btn-sm" @click="renamePickNone()" :disabled="!!(!pc.items || (renameRun && renameRun.running))">Pick none</button>
                       <button type="button" class="btn btn-primary btn-sm" :disabled="!!renameRunBlocked()" :title="renameRunBlocked()" @click="renameConfirm = true">Rename picked…</button>
                     </span>
                   </div>
@@ -170,6 +171,7 @@
               </template>
 
               <!-- Tree: item, then season (Sonarr), then file -->
+              <template x-if="!renameScan.running">
               <div class="rn-list">
                 <template x-for="it in renameVisibleItems()" :key="it.id">
                   <div class="rn-item" :class="{ 'rn-item-held': renameItemHeld(it), 'rn-item-blocked': renameItemBlocked(it) || it.error }">
@@ -191,7 +193,8 @@
                     </button>
                     </div>
 
-                    <div x-show="renameExpanded['i' + it.id]" class="rn-item-body">
+                    <template x-if="renameExpanded['i' + it.id]">
+                    <div class="rn-item-body">
                       <template x-if="it.error"><div class="rn-error" x-text="it.error"></div></template>
 
                       <template x-if="it.folder && renameFilter !== 'files'">
@@ -220,7 +223,8 @@
                               <template x-if="g.files.some(f => renameFileHeld(f))"><span class="rn-badge rn-badge-orange">Look first</span></template>
                             </button>
                           </template>
-                          <div x-show="!g.label || renameExpanded['i' + it.id + g.key]">
+                          <template x-if="!g.label || renameExpanded['i' + it.id + g.key]">
+                          <div>
                             <template x-for="f in g.files" :key="f.fileId + ':' + f.old">
                               <div class="rn-file" :class="{ 'rn-file-held': renameFileHeld(f) }">
                                 <div class="rn-file-row">
@@ -242,14 +246,17 @@
                               </div>
                             </template>
                           </div>
+                          </template>
                         </div>
                       </template>
 
                       <template x-for="n in it.notes || []" :key="n"><div class="rn-why rn-muted" x-text="n"></div></template>
                     </div>
+                    </template>
                   </div>
                 </template>
               </div>
+              </template>
             </div>
           </template>
 

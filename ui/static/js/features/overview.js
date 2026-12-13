@@ -238,6 +238,7 @@ export default {
     ovInstanceByApp: {},
     ovDragIndex: null,
     ovDropIndex: null,
+    _ovErrAt: {},     // instance id -> when reading it failed
     ovProfOpen: {},   // card id -> all profiles shown
     // Upgrade Search, rename and recent upgrades, per instance.
     ovUp: {},         // id -> { plan, planError, state, run }
@@ -324,7 +325,8 @@ export default {
       this.ovScopeInstances().forEach(inst => {
         this.ovLoadSide(inst.id, force);
         if (this.ovLoading[inst.id]) return;
-        if (!force && (this.ovData[inst.id] || this.ovErrors[inst.id])) return;
+        // One that could not be read is tried again after a minute.
+        if (!force && (this.ovData[inst.id] || (this.ovErrors[inst.id] && Date.now() - (this._ovErrAt[inst.id] || 0) < 60000))) return;
         this.ovLoading = { ...this.ovLoading, [inst.id]: true };
         const errs = { ...this.ovErrors }; delete errs[inst.id]; this.ovErrors = errs;
         this.ovRead(inst.id, force);
@@ -345,7 +347,9 @@ export default {
         this.ovData = { ...this.ovData, [id]: { rows: d.rows || [], profiles: d.profiles || [], fetchedAt: d.fetchedAt, failed: d.failed || 0 } };
         this.ovDataVersion++;
       } catch (e) {
-        if (this.ovEpoch(id) === epoch) this.ovErrors = { ...this.ovErrors, [id]: errText(e) };
+        if (this.ovEpoch(id) !== epoch) return;
+        this._ovErrAt[id] = Date.now();
+        this.ovErrors = { ...this.ovErrors, [id]: errText(e) };
       } finally {
         if (this.ovEpoch(id) !== epoch) return;
         const l = { ...this.ovLoading }; delete l[id]; this.ovLoading = l;
@@ -353,25 +357,39 @@ export default {
     },
     // What the Upgrade Search, Rename and Recent cards need, for the cards
     // on the page only.
-    // Read again on each visit when older than a minute.
-    ovLoadSide(id, force) {
+    // Read again on each visit when older than a minute, and every five while
+    // the page stays open.
+    ovLoadSide(id, force, age = 60000) {
       const kinds = this.ovCards().map(c => c.kind);
       const at = this._ovSideAt || (this._ovSideAt = {});
-      const stale = k => force || !at[k + id] || Date.now() - at[k + id] > 60000;
-      if (kinds.includes('upgrade') && stale('u')) { at['u' + id] = Date.now(); this.ovLoadUpgrade(id); }
+      const stale = k => force || !at[k + id] || Date.now() - at[k + id] > age;
+      if (kinds.includes('upgrade') && stale('u')) { at['u' + id] = Date.now(); this.ovLoadUpgrade(id, force); }
       else if (kinds.includes('upgrade') && this.ovUp[id] && this.ovUp[id].run && this.ovUp[id].run.running) this.ovFollowRun(id);
       if (kinds.includes('naming') && stale('n')) { at['n' + id] = Date.now(); this.ovLoadRename(id); }
       if (kinds.includes('recent') && stale('r')) { at['r' + id] = Date.now(); this.ovLoadRecent(id); }
     },
-    async ovLoadUpgrade(id) {
+    // The settings were saved or a run ended on their own page: read anew on
+    // the next visit.
+    ovStale(id) {
+      for (const k of ['u', 'n', 'r']) delete (this._ovSideAt || {})[k + id];
+      if (this.ovUp[id]) this.ovUp = { ...this.ovUp, [id]: { ...this.ovUp[id], planFor: null } };
+    },
+    // The plan reads the whole library from the Arr, so it is kept for half
+    // an hour unless a run ended since.
+    async ovLoadUpgrade(id, force) {
       const epoch = this.ovEpoch(id);
       const cur = this.ovUp[id] || {};
       this.ovUp = { ...this.ovUp, [id]: { ...cur, loading: true } };
       const out = { ...cur, loading: false };
       try { out.state = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/state'); } catch (e) { out.state = null; }
       try { out.run = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/run'); } catch (e) { out.run = null; }
-      try { out.plan = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/plan'); out.planError = ''; }
-      catch (e) { out.plan = null; out.planError = e.status === 409 ? 'setup' : errText(e); }
+      const planFor = out.run ? (out.run.id || '') + '|' + (out.run.finished || '') : '';
+      if (force || !cur.plan || cur.planFor !== planFor || Date.now() - cur.planAt > 1800000) {
+        try { out.plan = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/plan'); out.planError = ''; }
+        catch (e) { out.plan = null; out.planError = e.status === 409 ? 'setup' : errText(e); }
+        out.planFor = planFor;
+        out.planAt = Date.now();
+      }
       if (this.ovEpoch(id) !== epoch) return;
       this.ovUp = { ...this.ovUp, [id]: out };
       if (out.run && out.run.running) this.ovFollowRun(id);
@@ -381,14 +399,17 @@ export default {
     ovFollowRun(id) {
       if (this._ovFollow && this._ovFollow[id]) return;
       this._ovFollow = { ...(this._ovFollow || {}), [id]: true };
+      const epoch = this.ovEpoch(id);
       const tick = async () => {
-        if (this.currentSection !== 'overview') { this._ovFollow[id] = false; return; }
+        if (this.currentSection !== 'overview' || this.ovEpoch(id) !== epoch) { this._ovFollow[id] = false; return; }
         let run = null;
         try { run = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/run'); } catch (e) { run = null; }
+        if (this.ovEpoch(id) !== epoch) { this._ovFollow[id] = false; return; }
         this.ovUp = { ...this.ovUp, [id]: { ...(this.ovUp[id] || {}), run } };
         if (run && run.running) { setTimeout(tick, 3000); return; }
         this._ovFollow[id] = false;
         this.ovLoadUpgrade(id);
+        if (this.ovCards().some(c => c.kind === 'recent')) this.ovLoadRecent(id);
       };
       setTimeout(tick, 3000);
     },
@@ -429,7 +450,17 @@ export default {
     },
     ovStartClock() {
       if (window.__ovClock) return;
-      window.__ovClock = setInterval(() => { this.ovNow = Date.now(); }, 30000);
+      window.__ovClock = setInterval(() => {
+        this.ovNow = Date.now();
+        if (this.currentSection !== 'overview' || document.hidden) return;
+        this.ovScopeInstances().forEach(i => this.ovLoadSide(i.id, false, 300000));
+        // An instance that answers again is read without a Refresh.
+        if (this.ovErrorList().some(e => this.instanceStatus[e.id] === 'connected')) this.ovEnsureLoaded(false);
+      }, 30000);
+    },
+    // Leaving the page (also with Back) closes its windows.
+    ovCloseDialogs() {
+      this.ovPickerOpen = this.ovEditorOpen = this.ovListOpen = this.ovEditing = false;
     },
 
     // --- Cards ---
@@ -463,9 +494,14 @@ export default {
         });
       this.ovEnsureLoaded(false);
     },
-    ovReset() {
-      this.ovCardsByApp[this.ovApp()] = defaultCards(this.ovApp());
-      this.ovSave();
+    async ovReset() {
+      const app = this.ovApp();
+      const yes = await new Promise(resolve => {
+        this.confirmModal = { show: true, title: 'Back to the standard cards', message: 'This removes the cards you have added or changed for ' + this.ovAppName() + ', and puts the standard ones back.', confirmLabel: 'Use the standard cards', onConfirm: () => resolve(true), onCancel: () => resolve(false) };
+      });
+      if (!yes) return;
+      this.ovCardsByApp[app] = defaultCards(app);
+      this.ovSave(app);
     },
     ovIdx(card) { return this.ovCards().indexOf(card); },
     ovHeroCards() { return this.ovCards().filter(c => HERO_KINDS.includes(c.kind)); },
@@ -873,11 +909,12 @@ export default {
     // --- Sync card: a ring of the synced profiles that are up to date ---
     ovSyncRules() {
       const ids = this.ovScopeInstances().map(i => i.id);
-      return (this.autoSyncRules || []).filter(r => r.enabled && ids.includes(r.instanceId));
+      return (this.autoSyncRules || []).filter(r => !r.orphanedAt && ids.includes(r.instanceId));
     },
     ovSyncFailed() { return this.ovSyncRules().filter(r => r.lastSyncError); },
-    ovSyncPending(r) { return !r.lastSyncError && r.updatedAt && (!r.lastSyncTime || r.updatedAt > r.lastSyncTime); },
-    ovSyncOk() { return this.ovSyncRules().filter(r => !r.lastSyncError && !this.ovSyncPending(r)).length; },
+    // The same states as on the Sync Rules page.
+    ovSyncIs(state) { return this.ovSyncRules().filter(r => this.v3RuleStatus(r) === state).length; },
+    ovSyncOk() { return this.ovSyncIs('ok'); },
     ovSyncPct() {
       const n = this.ovSyncRules().length;
       return n ? this.ovPctText(this.ovSyncOk() / n * 100) : '–';
@@ -893,8 +930,10 @@ export default {
       if (!rules.length) return 'Add one under Profiles';
       const failed = this.ovSyncFailed().length;
       if (failed) return failed + ' failed on the last sync';
-      const pending = rules.filter(r => this.ovSyncPending(r)).length;
+      const pending = this.ovSyncIs('pending'), drift = this.ovSyncIs('out-of-sync'), updates = this.ovSyncIs('updates');
       if (pending) return pending + ' with changes not synced yet';
+      if (drift) return drift + ' changed in ' + this.ovAppName() + ' since the last sync';
+      if (updates) return updates + ' with guide updates waiting';
       const last = rules.map(r => Date.parse(r.lastSyncTime || '')).filter(n => !isNaN(n)).sort((a, b) => b - a)[0];
       return last ? 'Last sync ' + this.ovAgo(last) : 'In sync';
     },
@@ -904,7 +943,7 @@ export default {
         return p ? p.name : 'Profile ' + r.arrProfileId;
       };
       const rules = [...this.ovSyncRules()].sort((a, b) => (b.lastSyncError ? 1 : 0) - (a.lastSyncError ? 1 : 0));
-      const out = rules.slice(0, 5).map(r => ({ label: name(r), bad: !!r.lastSyncError, warn: this.ovSyncPending(r) }));
+      const out = rules.slice(0, 5).map(r => ({ label: name(r), bad: !!r.lastSyncError, warn: !r.lastSyncError && this.v3RuleStatus(r) !== 'ok' }));
       if (rules.length > 5) out.push({ label: '+ ' + (rules.length - 5) + ' more' });
       return out;
     },
