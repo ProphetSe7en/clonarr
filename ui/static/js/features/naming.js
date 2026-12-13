@@ -312,6 +312,25 @@ export default {
       return inst ? inst.name : '';
     },
 
+    // Picks the instance the Media Management pages show for an app and loads
+    // what they show. The last instance's data is cleared first, so it is
+    // never shown under the new one's name.
+    selectMediaInstance(appType, id) {
+      if (this.mediaInstanceId[appType] === id) return;
+      this.mediaInstanceId = { ...this.mediaInstanceId, [appType]: id };
+      this.namingInstanceData = { ...this.namingInstanceData, [appType]: null };
+      this.namingAutoSync = { ...this.namingAutoSync, [appType]: {} };
+      this.namingApplied = { ...this.namingApplied, [appType]: {} };
+      this.namingChanges = { ...this.namingChanges, [appType]: {} };
+      this.loadInstanceQS(appType, '');
+      if (!id) return;
+      const inst = (this.instances || []).find(i => i.id === id);
+      if (inst) this.testInstance(inst);
+      this.loadInstanceQS(appType, id);
+      this.loadInstanceNaming(appType);
+      this.loadNamingAutoSync(appType);
+    },
+
     async loadInstanceNaming(appType) {
       const instId = this.mediaInstanceId[appType];
       if (!instId) {
@@ -322,6 +341,7 @@ export default {
         const r = await fetch(`/api/instances/${instId}/naming`);
         if (r.ok) {
           const data = await r.json();
+          if (this.mediaInstanceId[appType] !== instId) return; // another instance was picked
           this.namingInstanceData = { ...this.namingInstanceData, [appType]: data };
         }
       } catch (e) { console.error('Failed to load instance naming:', e); }
@@ -663,6 +683,7 @@ export default {
         const r = await fetch(`/api/instances/${instId}/naming/auto-sync`);
         if (r.ok) {
           const data = await r.json();
+          if (this.mediaInstanceId[appType] !== instId) return; // another instance was picked
           this.namingAutoSync = { ...this.namingAutoSync, [appType]: data || {} };
         }
       } catch (e) { /* ignore, toggle just shows off */ }

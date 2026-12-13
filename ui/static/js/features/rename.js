@@ -59,6 +59,8 @@ export default {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/rename/auto');
         if (!resp.ok) return;
         const a = await resp.json();
+        // Both apps' instances are loaded at startup; the row shows one.
+        if (this.mediaInstanceId[this.activeAppType] !== id) return;
         this.renameAuto = a;
         this.renameAutoForm = this._renameAutoFormOf(a);
         if (this.renameAutoFor !== id) this.renameAutoOpen = false;

@@ -310,14 +310,7 @@ export default {
     openUpgradeActive() {
       const r = this.upgradeActive[0];
       if (!r) return;
-      if (this.mediaInstanceId[r.appType] !== r.instanceId) {
-        this.mediaInstanceId = { ...this.mediaInstanceId, [r.appType]: r.instanceId };
-        const inst = (this.instances || []).find(i => i.id === r.instanceId);
-        if (inst) this.testInstance(inst);
-        this.loadInstanceQS(r.appType, r.instanceId);
-        this.loadInstanceNaming(r.appType);
-        this.loadNamingAutoSync(r.appType);
-      }
+      this.selectMediaInstance(r.appType, r.instanceId);
       this.navigateHash(this.navHref('media-management', { appType: r.appType, mediaTab: 'upgrade' }));
     },
 

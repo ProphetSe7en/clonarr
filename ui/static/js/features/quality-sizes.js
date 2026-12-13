@@ -60,6 +60,7 @@ export default {
           fetch(`/api/instances/${instanceId}/quality-sizes/overrides`),
           fetch(`/api/instances/${instanceId}/quality-sizes/auto-sync`)
         ]);
+        if (this.mediaInstanceId[appType] !== instanceId) return; // another instance was picked
         if (defsR.ok) {
           // The endpoint reports where this instance keeps its sizes: on the
           // quality profiles, or in the one shared list this tab edits.

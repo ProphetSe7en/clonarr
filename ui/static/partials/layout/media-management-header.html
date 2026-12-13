@@ -10,14 +10,7 @@
     <span class="media-mgmt-app-tag" x-text="activeAppType === 'sonarr' ? 'SONARR' : 'RADARR'"></span>
     <span class="media-mgmt-instance-label">Instance:</span>
     <select class="input media-mgmt-instance-select"
-            @change="mediaInstanceId = { ...mediaInstanceId, [activeAppType]: $event.target.value };
-                     if ($event.target.value) {
-                       const _inst = instances.find(i => i.id === $event.target.value);
-                       if (_inst) testInstance(_inst);
-                       loadInstanceQS(activeAppType, $event.target.value);
-                       loadInstanceNaming(activeAppType);
-                       loadNamingAutoSync(activeAppType);
-                     }">
+            @change="selectMediaInstance(activeAppType, $event.target.value)">
       <option value="" :selected="!mediaInstanceId[activeAppType]">Select instance…</option>
       <template x-for="inst in instancesOfType(activeAppType)" :key="inst.id">
         <option :value="inst.id" x-text="inst.name" :selected="mediaInstanceId[activeAppType] === inst.id"></option>

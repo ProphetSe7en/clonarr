@@ -374,9 +374,9 @@ export default {
       setTimeout(tick, 3000);
     },
     async ovLoadRename(id) {
-      const out = {};
+      const out = { loaded: true };
       try { out.auto = await getJSON('/api/instances/' + encodeURIComponent(id) + '/rename/auto'); } catch (e) { out.auto = null; }
-      try { out.offer = await getJSON('/api/instances/' + encodeURIComponent(id) + '/rename/offer'); } catch (e) { out.offer = null; }
+      try { out.offer = ((await getJSON('/api/instances/' + encodeURIComponent(id) + '/rename/offer')) || {}).offer || null; } catch (e) { out.offer = null; }
       this.ovRename = { ...this.ovRename, [id]: out };
     },
     async ovLoadRecent(id) {
@@ -895,7 +895,7 @@ export default {
     },
     ovGoUpgrade() {
       const id = this.ovInstanceId() || ((this.ovScopeInstances()[0] || {}).id);
-      if (id) this.mediaInstanceId[this.activeAppType] = id;
+      if (id) this.selectMediaInstance(this.activeAppType, id);
       location.hash = this.navHref('media-management', { mediaTab: 'upgrade' });
     },
 
@@ -917,17 +917,22 @@ export default {
     },
     ovRenameOn() { return this.ovRenameFor().some(x => x.d.auto && x.d.auto.every); },
     ovRenameOf() {
-      if (!this.ovRenameOn()) return 'Automatic rename is off';
+      if (!this.ovRenameOn()) {
+        const list = this.ovRenameFor();
+        if (list.some(x => !x.d.loaded)) return 'Reading…';
+        if (list.some(x => !x.d.auto)) return 'Could not read the automatic rename setting';
+        return 'Automatic rename is off';
+      }
       const next = this.ovRenameNext();
       return next ? 'Next automatic rename ' + this.ovWhen(next) : 'Automatic rename is on';
     },
     ovRenameWarn() { return this.ovRenameFor().some(x => x.d.offer && (x.d.offer.formats || []).length); },
     ovRenameWhat() {
-      return this.ovRenameWarn() ? 'The naming changed: check the files' : 'Naming unchanged since the last check';
+      return this.ovRenameWarn() ? 'The naming changed: check the files' : 'No naming change waiting for a check';
     },
     ovGoRename() {
       const id = this.ovInstanceId() || ((this.ovScopeInstances()[0] || {}).id);
-      if (id) this.mediaInstanceId[this.activeAppType] = id;
+      if (id) this.selectMediaInstance(this.activeAppType, id);
       location.hash = this.navHref('media-management', { mediaTab: 'naming' });
     },
 
