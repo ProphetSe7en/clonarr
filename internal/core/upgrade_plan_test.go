@@ -99,6 +99,7 @@ func TestPlanUpgradeHeldItemsDoNotTakeASlot(t *testing.T) {
 	in.Queue = []arr.ArrQueueRecord{
 		{MovieID: 1, Added: ptrTime(planNow.Add(-5 * time.Hour)), TrackedDownloadState: "importPending"},
 		{MovieID: 3, Added: ptrTime(planNow.Add(-100 * time.Hour)), TrackedDownloadState: "downloading"}, // too old to hold
+		{MovieID: 2, TrackedDownloadState: "downloading"},                                                // no date: not held
 	}
 	p := mustPlan(t, planSettings(2), in)
 	if got := batchTitles(p); got != "A(held),B,C" {
@@ -109,6 +110,15 @@ func TestPlanUpgradeHeldItemsDoNotTakeASlot(t *testing.T) {
 	}
 	if p.Searching != 2 {
 		t.Errorf("searching = %d", p.Searching)
+	}
+}
+
+// The Arr removes tags nothing uses: a missing exclude tag leaves out nothing.
+func TestPlanUpgradeMissingExcludeTag(t *testing.T) {
+	s := planSettings(1)
+	s.ExcludeTags = []string{"gone"}
+	if got := batchTitles(mustPlan(t, s, planInput(item(1, "A")))); got != "A" {
+		t.Errorf("batch = %s", got)
 	}
 }
 

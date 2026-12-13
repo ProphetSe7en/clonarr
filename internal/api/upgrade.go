@@ -238,7 +238,7 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 	// Not while a grab follow-up works on the folder.
 	unlock, free := s.Core.UpgradeRuns.TryExclusive(inst.ID)
 	if !free {
-		return nil, http.StatusConflict, errors.New("upgrade search is checking earlier grabs on this instance; try again in a moment")
+		return nil, http.StatusConflict, errUpgradeFollowing
 	}
 	reset, err := s.checkIdentity(inst, true)
 	unlock()
@@ -304,6 +304,24 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 	return run, http.StatusOK, nil
 }
 
+// errUpgradeFollowing: a run cannot start in the moments a grab follow-up takes.
+var errUpgradeFollowing = errors.New("upgrade search is checking earlier grabs on this instance; try again in a moment")
+
+// upgradeRetry makes an automatic run due again at once, so a run that met a
+// grab follow-up starts a minute later instead of an interval later.
+func (s *Server) upgradeRetry(inst core.Instance) {
+	upgradeSchedMu.Lock()
+	defer upgradeSchedMu.Unlock()
+	set, ok, err := s.Core.Library.UpgradeSettingsFor(inst.ID)
+	if err != nil || !ok || !set.Auto || !s.stillArr(inst) {
+		return
+	}
+	now := time.Now().UTC()
+	if err := s.Core.Library.SetUpgradeSchedule(inst.ID, core.UpgradeSchedule{Next: &now}); err != nil {
+		log.Printf("upgrade: could not save the schedule for %s: %v", inst.Name, err)
+	}
+}
+
 // upgradeSchedMu keeps a settings save and the scheduler from interleaving
 // their read and write of an instance's settings and schedule.
 var upgradeSchedMu sync.Mutex
@@ -317,7 +335,9 @@ func (s *Server) RunUpgradeSchedule() {
 			continue
 		}
 		if s.upgradeDue(inst) {
-			if _, _, err := s.startUpgradeRun(inst, true); err != nil {
+			if _, _, err := s.startUpgradeRun(inst, true); errors.Is(err, errUpgradeFollowing) {
+				s.upgradeRetry(inst)
+			} else if err != nil {
 				log.Printf("upgrade: automatic run on %s did not start: %v", inst.Name, err)
 			}
 		}
@@ -343,6 +363,14 @@ func (s *Server) upgradeDue(inst core.Instance) bool {
 		if sc.Next == nil {
 			// Turned on before schedules were saved: one interval from now.
 			t := now.Add(time.Duration(set.EveryHours) * time.Hour).UTC()
+			sc.Next = &t
+			_ = s.Core.Library.SetUpgradeSchedule(inst.ID, sc)
+			return false
+		}
+		every := time.Duration(set.EveryHours) * time.Hour
+		if sc.Next.After(now.Add(every + time.Minute)) {
+			// Further off than one interval: saved while the clock was wrong.
+			t := now.Add(every).UTC()
 			sc.Next = &t
 			_ = s.Core.Library.SetUpgradeSchedule(inst.ID, sc)
 			return false

@@ -508,11 +508,11 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 	}
 	exclude := map[int]bool{}
 	for _, label := range s.ExcludeTags {
-		id, ok := tagIDs[label]
-		if !ok {
-			return nil, &UpgradeSettingsError{fmt.Sprintf("the Arr has no tag %q", label)}
+		// The Arr removes tags nothing uses, so a missing one leaves out
+		// nothing.
+		if id, ok := tagIDs[label]; ok {
+			exclude[id] = true
 		}
-		exclude[id] = true
 	}
 	ignoreID, hasIgnore := 0, false
 	if s.IgnoreTag != "" {
@@ -660,10 +660,12 @@ func upgradeHeld(appType string, queue []arr.ArrQueueRecord, now time.Time) map[
 		if id == 0 {
 			continue
 		}
-		age := 0.0
-		if q.Added != nil {
-			age = now.Sub(*q.Added).Hours()
+		// Without a date there is no telling when to stop holding it, and
+		// the Arr itself compares new releases with what is in the queue.
+		if q.Added == nil {
+			continue
 		}
+		age := now.Sub(*q.Added).Hours()
 		if age > UpgradeHeldHours {
 			continue
 		}
@@ -690,9 +692,9 @@ func upgradeHeld(appType string, queue []arr.ArrQueueRecord, now time.Time) map[
 
 // UpgradeSearch is one search command a run sends for an item.
 type UpgradeSearch struct {
-	Kind     string // movie, series, season, episodes
-	Season   int
-	Episodes []int
+	Kind     string `json:"kind"` // movie, series, season, episodes
+	Season   int    `json:"season,omitempty"`
+	Episodes []int  `json:"episodes,omitempty"`
 }
 
 // upgradeSearchesFor works out an item's searches, and the seasons left out

@@ -44,6 +44,8 @@ type fakeUpgradeArr struct {
 	getErr   error
 	// historyErr, if set, is what a history read answers.
 	historyErr error
+	filesErr   map[int]error // ListMovieFiles, per movie id
+	onGet      func()        // called by GetCommand
 }
 
 func newFakeUpgradeArr(appType string, titles ...string) *fakeUpgradeArr {
@@ -100,6 +102,9 @@ func (f *fakeUpgradeArr) ListHealth() ([]arr.ArrHealth, error)     { return f.he
 func (f *fakeUpgradeArr) ListMovieFiles(ids []int) ([]arr.ArrMovieFile, error) {
 	var out []arr.ArrMovieFile
 	for _, id := range ids {
+		if err := f.filesErr[id]; err != nil {
+			return nil, err
+		}
 		out = append(out, arr.ArrMovieFile{ID: id * 10, MovieID: id, RelativePath: fmt.Sprintf("Old.%d.mkv", id),
 			SceneName: fmt.Sprintf("Old.Release.%d-GRP", id), CustomFormatScore: -8200,
 			Quality:       &arr.ArrFileQuality{Quality: arr.ArrQualityRef{Name: "WEBDL-1080p"}},
@@ -200,6 +205,9 @@ func (f *fakeUpgradeArr) StartSearch(cmd arr.SearchCommand) (*arr.ArrCommand, er
 	return &cp, nil
 }
 func (f *fakeUpgradeArr) GetCommand(id int) (*arr.ArrCommand, error) {
+	if f.onGet != nil {
+		f.onGet()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.getErr != nil {
@@ -803,5 +811,95 @@ func TestUpgradeShort(t *testing.T) {
 	}
 	if got := upgradeShort("71° nord", 3); got != "71…" {
 		t.Errorf("cut inside a rune: %q", got)
+	}
+}
+
+// A series whose seasons were not all sent when the run stopped gets the rest
+// in the next run, and only then its tag.
+func TestUpgradeRunSendsTheSeasonsLeft(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("sonarr", "Show")
+	f.wanted = []arr.ArrWantedRecord{{ID: 101, SeriesID: 1, SeasonNumber: 1}, {ID: 201, SeriesID: 1, SeasonNumber: 2}, {ID: 301, SeriesID: 1, SeasonNumber: 3}}
+	f.outcome[1] = "running"
+	set := UpgradeSettings{Count: 1, Mode: UpgradeModeCutoff}
+	if r := h.run(f, set); r.StoppedAt != "Show" || len(f.searched) != 1 || r.Remaining != 1 {
+		t.Fatalf("run 1: %+v / %v", r, f.searched)
+	}
+	st, _ := h.store.UpgradeStateFor("inst")
+	if st.Searching == nil || len(st.Searching.Left) != 2 {
+		t.Fatalf("seasons left: %+v", st.Searching)
+	}
+	f.finish(1, "completed")
+	r2 := h.run(f, set) // season 2 is sent and keeps running
+	if r2.StoppedAt != "Show" || len(f.searched) != 2 || len(f.tagged(UpgradeDefaultSearchTag)) != 0 {
+		t.Fatalf("run 2: %+v / %v", r2, f.searched)
+	}
+	f.finish(1, "completed")
+	f.outcome[1] = ""
+	r3 := h.run(f, set)
+	if len(f.searched) < 3 || f.searched[2]["seasonNumber"] != 3 || r3.FinishedLast != "Show" {
+		t.Fatalf("run 3: %+v / %v", r3, f.searched)
+	}
+	if st, _ := h.store.UpgradeStateFor("inst"); st.Searching != nil {
+		t.Errorf("still unfinished: %+v", st.Searching)
+	}
+}
+
+// The search is saved as soon as it is sent, for a clonarr that is killed.
+func TestUpgradeRunSavesTheSearchWhenSent(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha")
+	saved := false
+	f.onGet = func() {
+		st, _ := h.store.UpgradeStateFor("inst")
+		saved = st.Searching != nil && len(st.Searching.Commands) == 1 && st.Searching.ID == 1
+	}
+	if r := h.run(f, UpgradeSettings{Count: 1}); len(r.Searched) != 1 || !saved {
+		t.Fatalf("saved while searching: %v, %+v", saved, r)
+	}
+	if st, _ := h.store.UpgradeStateFor("inst"); st.Searching != nil {
+		t.Errorf("not cleared: %+v", st.Searching)
+	}
+}
+
+// Grabs no search of ours made are not counted: RSS, pushes, picks by hand,
+// and for a search an earlier run left, what came after it ended.
+func TestUpgradeRunCountsOnlyItsOwnGrabs(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	f.outcome[1] = "running"
+	h.run(f, UpgradeSettings{Count: 1})
+	f.finish(1, "completed")
+	now := time.Now().UTC()
+	f.mu.Lock()
+	for _, c := range f.cmds {
+		c.Ended = &now
+	}
+	for i, src := range []string{"Rss", "ReleasePush", "InteractiveSearch", "UserInvokedSearch", ""} {
+		f.history = append(f.history, arr.ArrHistoryRecord{EventType: arr.HistoryGrabbed, Date: now, MovieID: 1, SourceTitle: fmt.Sprintf("R%d", i), Data: map[string]string{"releaseSource": src}})
+	}
+	f.history = append(f.history, arr.ArrHistoryRecord{EventType: arr.HistoryGrabbed, Date: now.Add(time.Hour), MovieID: 1, SourceTitle: "LATER", Data: map[string]string{"releaseSource": "UserInvokedSearch"}})
+	f.mu.Unlock()
+	r := h.run(f, UpgradeSettings{Count: 1})
+	var got []string
+	for _, g := range r.Grabs {
+		got = append(got, g.Release)
+	}
+	if r.FinishedLast != "Alpha" || strings.Join(got, ",") != "R3,R4" {
+		t.Fatalf("grabs %v: %+v", got, r)
+	}
+}
+
+// An item that cannot be read counts as failed, so the turn can end.
+func TestUpgradeRunUnreadableItemIsGivenUp(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	f.filesErr = map[int]error{1: fmt.Errorf("HTTP 500")}
+	var r *UpgradeRun
+	for i := 0; i < UpgradeGiveUpFails; i++ {
+		r = h.run(f, UpgradeSettings{Count: 2})
+	}
+	if !r.TurnDone || len(r.Failed) != 1 || !strings.Contains(r.Failed[0], "tagged anyway") {
+		t.Fatalf("want the turn to end: %+v", r)
 	}
 }

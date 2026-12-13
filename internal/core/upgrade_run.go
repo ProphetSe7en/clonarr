@@ -97,8 +97,10 @@ type UpgradeUnfinished struct {
 	Commands []int           `json:"commands"`
 	Since    time.Time       `json:"since"`
 	Before   UpgradeSnapshot `json:"before"`
-	Seen     []string        `json:"seen,omitempty"`
-	Started  time.Time       `json:"started"`
+	// Left are the item's searches not sent yet (seasons go one at a time).
+	Left    []UpgradeSearch `json:"left,omitempty"`
+	Seen    []string        `json:"seen,omitempty"`
+	Started time.Time       `json:"started"`
 }
 
 // Grab statuses.
@@ -459,6 +461,8 @@ type upgradeRunner struct {
 	// cfScores is profile id -> custom format id -> score, read once.
 	cfScores map[int]map[int]int
 	cfRead   bool
+	// lastEnded is when the last command seen to end ended, by the Arr's clock.
+	lastEnded time.Time
 }
 
 // scored lists the custom formats that count in a score under a quality
@@ -558,21 +562,8 @@ func (r *upgradeRunner) do() error {
 
 	// 3. The Arr busy with other searches: next time.
 	r.say("Reading the instance")
-	cmds, err := r.w.ListCommands()
-	if err != nil {
+	if busy, err := r.busy(); err != nil || busy {
 		return err
-	}
-	busy := 0
-	for _, c := range cmds {
-		if upgradeSearchCommands[c.Name] && (c.Status == "queued" || c.Status == "started") {
-			busy++
-		}
-	}
-	if busy >= UpgradeMaxBusy {
-		r.ur.update(func() {
-			r.run.Skipped = fmt.Sprintf("the Arr already has %d searches queued or running; the next run searches", busy)
-		})
-		return nil
 	}
 
 	// 4. The batch.
@@ -613,7 +604,7 @@ func (r *upgradeRunner) do() error {
 		untagged = plan.Pool
 		r.ur.update(func() { r.run.StartedOver = true })
 	}
-	r.ur.update(func() { r.run.Total, r.run.Pool = plan.Searching, plan.Pool })
+	r.ur.update(func() { r.run.Total, r.run.Pool, r.run.Remaining = plan.Searching, plan.Pool, untagged })
 
 	tagged, problems, started := 0, 0, 0
 	stopped := false
@@ -640,14 +631,31 @@ func (r *upgradeRunner) do() error {
 		if errors.Is(err, errUpgradeStopping) {
 			break
 		}
+		if err != nil && outcome == "stopped" {
+			return err // sent, and left for the next run
+		}
 		if err != nil {
 			problems++
-			r.ur.update(func() { r.run.Done++ })
-			r.ur.update(func() { r.run.Failed = append(r.run.Failed, name+": "+err.Error()) })
+			why := name + ": " + err.Error()
+			// The Arr answers, so it is this item: it counts as failed, so
+			// the turn can end without it.
+			if _, aerr := r.w.ListCommands(); aerr == nil {
+				var gaveUp bool
+				if why, gaveUp, err = r.failed(b.ID, why); err != nil {
+					return err
+				}
+				if gaveUp {
+					tagged++
+				}
+			}
 			searched := 0
-			r.ur.update(func() { searched = len(r.run.Searched) })
+			r.ur.update(func() {
+				r.run.Done++
+				r.run.Failed = append(r.run.Failed, why)
+				searched = len(r.run.Searched)
+			})
 			if problems >= 3 && searched == 0 {
-				return errors.New("the Arr is not answering: stopped after 3 failed searches")
+				return errors.New("stopped after 3 searches that could not be done")
 			}
 			continue
 		}
@@ -657,7 +665,10 @@ func (r *upgradeRunner) do() error {
 		case "stopped":
 			stopped = true
 		}
-		r.ur.update(func() { r.run.Done++ })
+		r.ur.update(func() {
+			r.run.Done++
+			r.run.Remaining = max(untagged-tagged, 0)
+		})
 		if stopped {
 			break
 		}
@@ -680,6 +691,27 @@ func (r *upgradeRunner) do() error {
 		}
 	}
 	return nil
+}
+
+// busy reports, and notes on the run, that the Arr has enough searches going.
+func (r *upgradeRunner) busy() (bool, error) {
+	cmds, err := r.w.ListCommands()
+	if err != nil {
+		return false, err
+	}
+	n := 0
+	for _, c := range cmds {
+		if upgradeSearchCommands[c.Name] && (c.Status == "queued" || c.Status == "started") {
+			n++
+		}
+	}
+	if n < UpgradeMaxBusy {
+		return false, nil
+	}
+	r.ur.update(func() {
+		r.run.Skipped = fmt.Sprintf("the Arr already has %d searches queued or running; the next run searches", n)
+	})
+	return true, nil
 }
 
 // grabbedItems is how many searches this run grabbed something (max grabs
@@ -730,88 +762,101 @@ func (r *upgradeRunner) searchItem(b UpgradePlanItem, name string) (string, erro
 	sent := r.now().UTC()
 	r.sentAt, r.resumed = sent, false
 	r.searchWhat = strings.Join(b.Searches, ", ")
-	var ids []int
-	var queued []time.Time
-	// Several searches (seasons) go one at a time, each waited for, as
-	// Sonarr's own series search does, rather than all at once against the
-	// indexers. One that does not complete ends the item there: the wait
-	// below reports it.
-	cmds := upgradeCommands(b.ID, b.Units)
-	for i, cmd := range cmds {
-		c, err := r.w.StartSearch(cmd)
-		if err != nil {
-			if len(ids) == 0 {
-				return "", err
-			}
-			// Part of it was sent: leave that for the next run to finish.
-			return r.leaveUnfinished(b.ID, name, ids, upgradeSince(sent, queued), before, nil, err)
-		}
-		ids = append(ids, c.ID)
-		if !c.Queued.IsZero() {
-			queued = append(queued, c.Queued)
-		}
-		if i == len(cmds)-1 {
-			break
-		}
-		st, err := r.wait([]int{c.ID}, r.t.SearchWait)
-		r.say("Searching")
-		if err != nil {
-			return r.leaveUnfinished(b.ID, name, ids, upgradeSince(sent, queued), before, nil, err)
-		}
-		if st != "completed" {
-			break
-		}
+	u := &UpgradeUnfinished{ID: b.ID, Title: name, Before: before, Since: upgradeSince(sent, nil), Left: b.Units}
+	status, err := r.send(u)
+	if err != nil && len(u.Commands) == 0 {
+		return "", err
 	}
-	since := upgradeSince(sent, queued)
-
 	// From here the search has been sent: an error leaves it for the next
 	// run to finish, rather than going on to the next search while this
 	// one may still be running in the Arr.
-	status, err := r.wait(ids, r.t.SearchWait)
+	if err != nil {
+		return r.leaveUnfinished(u, err)
+	}
 	r.say("Reading the grabs")
+	grabs, err := r.grabs(u)
 	if err != nil {
-		return r.leaveUnfinished(b.ID, name, ids, since, before, nil, err)
+		return r.leaveUnfinished(u, err)
 	}
-	grabs, err := r.grabs(b.ID, name, since, before, nil)
-	if err != nil {
-		return r.leaveUnfinished(b.ID, name, ids, since, before, nil, err)
-	}
-	r.took(grabs)
-	switch status {
-	case "completed":
-		if err := r.w.EditTag(r.appType, []int{b.ID}, r.tagID, true); err != nil {
-			seen := make([]string, len(grabs))
-			for i, g := range grabs {
-				seen[i] = g.Release
-			}
-			return r.leaveUnfinished(b.ID, name, ids, since, before, seen, err)
+	return r.settle(u, status, grabs)
+}
+
+// send sends the searches left, one at a time, each waited for, as Sonarr's
+// own series search does, rather than all at once against the indexers. Each
+// is saved as soon as it is sent, so a clonarr that is killed still knows of
+// it. One that does not complete ends it there: its status is returned, and
+// the rest stay in u.Left.
+func (r *upgradeRunner) send(u *UpgradeUnfinished) (string, error) {
+	for len(u.Left) > 0 {
+		if len(u.Commands) > 0 && r.ctx.Err() != nil {
+			return "cancelled-wait", nil
 		}
-		delete(r.state.Fails, b.ID)
-		r.ur.update(func() { r.run.Searched = append(r.run.Searched, name) })
-		r.result(b.ID, name, before, grabs, "")
-		return "tagged", r.save()
-	case "timeout", "cancelled-wait":
-		seen := make([]string, len(grabs))
-		for i, g := range grabs {
-			seen[i] = g.Release
-		}
-		r.state.Searching = &UpgradeUnfinished{ID: b.ID, Title: name, Commands: ids, Since: since,
-			Before: before, Seen: seen, Started: r.now().UTC()}
-		r.ur.update(func() { r.run.StoppedAt = name })
-		r.result(b.ID, name, before, grabs, "still being searched when the run stopped; the next run finishes it")
-		return "stopped", r.save()
-	default:
-		why, tagged, err := r.failed(b.ID, name, status)
+		r.say("Searching")
+		u.Started = r.now().UTC()
+		c, err := r.w.StartSearch(upgradeCommands(u.ID, u.Left[:1])[0])
 		if err != nil {
 			return "", err
 		}
-		r.ur.update(func() { r.run.Failed = append(r.run.Failed, why) })
-		r.result(b.ID, name, before, grabs, "the search ended "+status)
-		if tagged {
-			return "tagged", nil
+		if len(u.Commands) == 0 && !c.Queued.IsZero() {
+			u.Since = upgradeSince(c.Queued, nil)
 		}
-		return "failed", nil
+		u.Commands = append(u.Commands, c.ID)
+		u.Left = u.Left[1:]
+		r.state.Searching = u
+		if err := r.save(); err != nil {
+			return "", err
+		}
+		if st, err := r.wait([]int{c.ID}, r.t.SearchWait); err != nil || st != "completed" {
+			return st, err
+		}
 	}
+	return "completed", nil
+}
+
+// settle ends a sent search by how it went: tagged when all of it finished,
+// left for the next run when it is still going, else counted as failed.
+func (r *upgradeRunner) settle(u *UpgradeUnfinished, status string, grabs []UpgradeGrab) (string, error) {
+	r.took(grabs)
+	all := seenGrabs(u.Seen, grabs)
+	for _, g := range grabs {
+		u.Seen = append(u.Seen, g.Release)
+	}
+	switch status {
+	case "completed":
+		tag, err := r.searchTag()
+		if err == nil {
+			err = r.w.EditTag(r.appType, []int{u.ID}, tag, true)
+		}
+		if err != nil {
+			return r.leaveUnfinished(u, err)
+		}
+		delete(r.state.Fails, u.ID)
+		r.state.Searching = nil
+		r.ur.update(func() { r.run.Searched = append(r.run.Searched, u.Title) })
+		r.result(u.ID, u.Title, u.Before, all, "")
+		return "tagged", r.save()
+	case "timeout", "cancelled-wait":
+		r.state.Searching = u
+		r.ur.update(func() { r.run.StoppedAt = u.Title })
+		r.result(u.ID, u.Title, u.Before, all, "still being searched when the run stopped; the next run finishes it")
+		return "stopped", r.save()
+	}
+	tag, err := r.searchTag()
+	if err != nil {
+		return r.leaveUnfinished(u, err)
+	}
+	r.tagID = tag
+	r.state.Searching = nil
+	why, tagged, err := r.failed(u.ID, u.Title+": the search ended "+status)
+	r.ur.update(func() { r.run.Failed = append(r.run.Failed, why) })
+	r.result(u.ID, u.Title, u.Before, all, "the search ended "+status)
+	if err != nil {
+		return "stopped", err
+	}
+	if tagged {
+		return "tagged", nil
+	}
+	return "failed", nil
 }
 
 // Result outcomes.
@@ -895,22 +940,21 @@ func upgradeSince(sent time.Time, queued []time.Time) time.Time {
 
 // leaveUnfinished stores a sent search that could not be seen through (an
 // error reading or tagging) for the next run to finish, and stops the run.
-func (r *upgradeRunner) leaveUnfinished(id int, name string, ids []int, since time.Time, before UpgradeSnapshot, seen []string, cause error) (string, error) {
-	r.state.Searching = &UpgradeUnfinished{ID: id, Title: name, Commands: ids, Since: since,
-		Before: before, Seen: seen, Started: r.now().UTC()}
+func (r *upgradeRunner) leaveUnfinished(u *UpgradeUnfinished, cause error) (string, error) {
+	r.state.Searching = u
 	r.ur.update(func() {
-		r.run.StoppedAt = name
-		r.run.Failed = append(r.run.Failed, name+": "+cause.Error()+" (the next run finishes this search)")
+		r.run.StoppedAt = u.Title
+		r.run.Failed = append(r.run.Failed, u.Title+": "+cause.Error()+" (the next run finishes this search)")
 	})
-	r.result(id, name, before, seenGrabs(seen, nil), "could not be followed to the end ("+cause.Error()+"); the next run finishes it")
+	r.result(u.ID, u.Title, u.Before, seenGrabs(u.Seen, nil), "could not be followed to the end ("+cause.Error()+"); the next run finishes it")
 	return "stopped", r.save()
 }
 
-// failed counts a search the Arr says failed; after UpgradeGiveUpFails runs
-// in a row the item is tagged anyway, so the turn can end.
-func (r *upgradeRunner) failed(id int, name, status string) (string, bool, error) {
+// failed counts a search that failed, why being what went wrong; after
+// UpgradeGiveUpFails runs in a row the item is tagged anyway, so the turn can
+// end. Returns why with the count, and whether it was tagged.
+func (r *upgradeRunner) failed(id int, why string) (string, bool, error) {
 	r.state.Fails[id]++
-	why := fmt.Sprintf("%s: the search ended %s", name, status)
 	tagged := false
 	if r.state.Fails[id] >= UpgradeGiveUpFails {
 		if err := r.w.EditTag(r.appType, []int{id}, r.tagID, true); err != nil {
@@ -949,6 +993,9 @@ func (r *upgradeRunner) wait(ids []int, limit time.Duration) (string, error) {
 			}
 			if c.Finished() {
 				ended[id] = c.Status
+				if c.Ended != nil && c.Ended.After(r.lastEnded) {
+					r.lastEnded = *c.Ended
+				}
 			} else if c.Message != "" {
 				// What the Arr says it is doing, e.g. which season it is on.
 				r.say(upgradeArrName(r.appType) + ": " + upgradeShort(c.Message, 160))
@@ -978,8 +1025,8 @@ func (r *upgradeRunner) wait(ids []int, limit time.Duration) (string, error) {
 func (r *upgradeRunner) finishLast() (bool, error) {
 	u := r.state.Searching
 	r.say("Checking the last run's search")
+	r.lastEnded = time.Time{}
 	status, err := r.wait(u.Commands, 0)
-	r.say("Reading the grabs")
 	if err != nil {
 		return false, err
 	}
@@ -998,44 +1045,31 @@ func (r *upgradeRunner) finishLast() (bool, error) {
 		r.ur.update(func() { r.run.Notes = append(r.run.Notes, u.Title+" is no longer in the Arr; its search is let go.") })
 		return false, r.save()
 	}
+	if status == "timeout" {
+		status = "completed" // given up on: what it grabbed counts
+	}
+	if status == "completed" && len(u.Left) > 0 {
+		if busy, err := r.busy(); err != nil || busy {
+			return busy, err
+		}
+		r.ur.update(func() { r.run.Current = u.Title })
+		if status, err = r.send(u); err != nil {
+			r.sentAt, r.searchWhat, r.resumed = u.Since, "", true
+			_, err = r.leaveUnfinished(u, err)
+			return true, err
+		}
+		r.say("Reading the grabs")
+	}
 	r.sentAt, r.searchWhat, r.resumed = u.Since, "", true
-	grabs, err := r.grabs(u.ID, u.Title, u.Since, u.Before, u.Seen)
+	grabs, err := r.grabs(u)
 	if err != nil {
 		return false, err
 	}
-	r.took(grabs)
-	if status == "completed" || status == "timeout" {
-		tag, err := r.searchTag()
-		if err != nil {
-			return false, err
-		}
-		if err := r.w.EditTag(r.appType, []int{u.ID}, tag, true); err != nil {
-			return false, err
-		}
-		delete(r.state.Fails, u.ID)
-		r.state.Searching = nil
-		r.ur.update(func() {
-			r.run.FinishedLast = u.Title
-		})
-		r.result(u.ID, u.Title, u.Before, seenGrabs(u.Seen, grabs), "")
-		r.ur.update(func() {
-			r.run.Searched = append(r.run.Searched, u.Title)
-		})
-		return false, r.save()
+	outcome, err := r.settle(u, status, grabs)
+	if outcome == "tagged" && status == "completed" {
+		r.ur.update(func() { r.run.FinishedLast = u.Title })
 	}
-	r.state.Searching = nil
-	tag, err := r.searchTag()
-	if err != nil {
-		return false, err
-	}
-	r.tagID = tag
-	why, _, err := r.failed(u.ID, u.Title, status)
-	if err != nil {
-		return false, err
-	}
-	r.ur.update(func() { r.run.Failed = append(r.run.Failed, why) })
-	r.result(u.ID, u.Title, u.Before, seenGrabs(u.Seen, grabs), "the search ended "+status)
-	return false, nil
+	return outcome == "stopped", err
 }
 
 // seenGrabs puts the releases an earlier run already reported for a search
@@ -1127,16 +1161,21 @@ func (r *upgradeRunner) snapshot(id, profile int) (UpgradeSnapshot, error) {
 	return snap, nil
 }
 
-// grabs reads what the Arr grabbed for an item since a time, leaving out
-// releases already reported (seen), each against the files it replaces.
+// upgradeNotSearch are the Arr's names for grabs that no search of ours made.
+var upgradeNotSearch = map[string]bool{"rss": true, "releasepush": true, "interactivesearch": true}
+
+// grabs reads what a search grabbed, leaving out releases already reported
+// (u.Seen), each against the files it replaces. Grabs from RSS, pushes and
+// picks by hand are left out, and what came after the search ended.
 // A Sonarr season pack is one grab record per episode: grouped by release.
-func (r *upgradeRunner) grabs(id int, name string, since time.Time, before UpgradeSnapshot, seen []string) ([]UpgradeGrab, error) {
-	hist, err := r.w.ListHistorySince(since, arr.HistoryGrabbed)
+func (r *upgradeRunner) grabs(u *UpgradeUnfinished) ([]UpgradeGrab, error) {
+	id, name, before := u.ID, u.Title, u.Before
+	hist, err := r.w.ListHistorySince(u.Since, arr.HistoryGrabbed)
 	if err != nil {
 		return nil, err
 	}
 	skip := map[string]bool{}
-	for _, s := range seen {
+	for _, s := range u.Seen {
 		skip[s] = true
 	}
 	byRelease := map[string][]arr.ArrHistoryRecord{}
@@ -1153,7 +1192,11 @@ func (r *upgradeRunner) grabs(id int, name string, since time.Time, before Upgra
 		if rel == "" {
 			rel = "?"
 		}
-		if !mine || skip[rel] {
+		if !mine || skip[rel] || upgradeNotSearch[strings.ToLower(h.Data["releaseSource"])] {
+			continue
+		}
+		// Only for a search left by an earlier run: hours may have passed.
+		if r.resumed && !r.lastEnded.IsZero() && h.Date.After(r.lastEnded.Add(5*time.Second)) {
 			continue
 		}
 		if _, ok := byRelease[rel]; !ok {
