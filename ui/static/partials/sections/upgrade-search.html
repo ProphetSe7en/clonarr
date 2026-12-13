@@ -15,6 +15,12 @@
         <template x-if="mediaInstanceId[activeAppType] && upgradeLoading && !upgradeSet">
           <div class="card up-card rn-muted">Loading…</div>
         </template>
+        <template x-if="mediaInstanceId[activeAppType] && upgradeFor === mediaInstanceId[activeAppType] && upgradeLoadError && !upgradeLoading && !upgradeSet">
+          <div class="card up-card">
+            <div class="rn-error" x-text="'Could not read the upgrade search settings: ' + upgradeLoadError"></div>
+            <button type="button" class="btn btn-sm" @click="loadUpgrade(upgradeFor)">Try again</button>
+          </div>
+        </template>
 
         <template x-if="mediaInstanceId[activeAppType] && upgradeSet && upgradeFor === mediaInstanceId[activeAppType]">
           <div>

@@ -194,7 +194,7 @@ func (s *Server) renameRecord(inst core.Instance) (func([]core.LibraryEvent) err
 	return func(events []core.LibraryEvent) error {
 		// Not for an instance deleted while the run was going.
 		if _, ok := s.Core.Config.GetInstance(id); !ok {
-			return nil
+			return errors.New("the instance was deleted meanwhile")
 		}
 		// Pointed at another Arr meanwhile: these names belong in the log
 		// that was set aside.

@@ -25,6 +25,7 @@ export default {
   state: {
     upgradeFor: '',
     upgradeLoading: false,
+    upgradeLoadError: '',
     upgradeSaving: false,
     upgradeSet: null,
     upgradeConfigured: false,
@@ -66,13 +67,18 @@ export default {
     // Loads the settings when the tab shows a different instance.
     upgradeEnsure(id) {
       if (!id || id === this.upgradeFor) return;
-      this.loadUpgrade(id);
+      // After Alpine's own round: what it sets during one is missed by the
+      // parts of the page already drawn in it (Loading, the error).
+      queueMicrotask(() => {
+        if (id !== this.upgradeFor && id === this.mediaInstanceId[this.activeAppType]) this.loadUpgrade(id);
+      });
     },
 
     async loadUpgrade(id) {
       this.upgradeFor = id;
       this.upgradeLoading = true;
       // Nothing of the last instance stays, so it cannot be saved here.
+      this.upgradeLoadError = '';
       this.upgradeSet = null;
       this.upgradeRun = null;
       this.upgradeState = null;
@@ -113,7 +119,7 @@ export default {
       } catch (e) {
         if (this._upgradeLoadReq === req) {
           this.upgradeSet = null;
-          this.showToast('Could not read the upgrade search settings: ' + e.message, 'error', 8000);
+          this.upgradeLoadError = e.message || 'no answer';
         }
       } finally {
         if (this._upgradeLoadReq === req) this.upgradeLoading = false;

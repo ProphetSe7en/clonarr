@@ -352,6 +352,9 @@ func UpgradeWantedFrom(appType string, records []arr.ArrWantedRecord) UpgradeWan
 
 // UpgradeInput is everything the plan needs, read from the Arr.
 type UpgradeInput struct {
+	// First is the item id to search before all others (0 for none): one
+	// whose search was begun by an earlier run.
+	First    int
 	AppType  string
 	Items    []UpgradeItem
 	Tags     []arr.ArrTag
@@ -612,6 +615,10 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 		untagged = pool
 	}
 
+	if in.First != 0 {
+		untagged = append([]UpgradeItem(nil), untagged...)
+		sort.SliceStable(untagged, func(i, j int) bool { return untagged[i].ID == in.First && untagged[j].ID != in.First })
+	}
 	held := upgradeHeld(in.AppType, in.Queue, in.Now)
 	for _, it := range untagged {
 		if plan.Searching == s.Count {

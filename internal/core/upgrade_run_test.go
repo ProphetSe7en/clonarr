@@ -44,6 +44,8 @@ type fakeUpgradeArr struct {
 	getErr   error
 	// historyErr, if set, is what a history read answers.
 	historyErr error
+	startErr   error         // StartSearch answers this
+	startTakes bool          // but takes the search all the same
 	filesErr   map[int]error // ListMovieFiles, per movie id
 	onGet      func()        // called by GetCommand
 }
@@ -97,8 +99,18 @@ func (f *fakeUpgradeArr) ListWanted(list string, mon bool) ([]arr.ArrWantedRecor
 	return f.wanted, nil
 }
 func (f *fakeUpgradeArr) ListQueue() ([]arr.ArrQueueRecord, error) { return f.queue, nil }
-func (f *fakeUpgradeArr) ListCommands() ([]arr.ArrCommand, error)  { return f.busy, nil }
-func (f *fakeUpgradeArr) ListHealth() ([]arr.ArrHealth, error)     { return f.health, nil }
+func (f *fakeUpgradeArr) ListCommands() ([]arr.ArrCommand, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := append([]arr.ArrCommand(nil), f.busy...)
+	for _, c := range f.cmds {
+		if c.Finished() {
+			out = append(out, *c)
+		}
+	}
+	return out, nil
+}
+func (f *fakeUpgradeArr) ListHealth() ([]arr.ArrHealth, error) { return f.health, nil }
 func (f *fakeUpgradeArr) ListMovieFiles(ids []int) ([]arr.ArrMovieFile, error) {
 	var out []arr.ArrMovieFile
 	for _, id := range ids {
@@ -165,6 +177,9 @@ func (f *fakeUpgradeArr) EditTag(appType string, ids []int, tagID int, add bool)
 func (f *fakeUpgradeArr) StartSearch(cmd arr.SearchCommand) (*arr.ArrCommand, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.startErr != nil && !f.startTakes {
+		return nil, f.startErr
+	}
 	f.searched = append(f.searched, cmd)
 	id := 0
 	switch v := cmd["movieIds"].(type) {
@@ -200,6 +215,9 @@ func (f *fakeUpgradeArr) StartSearch(cmd arr.SearchCommand) (*arr.ArrCommand, er
 			h.EpisodeID = id * 100
 		}
 		f.history = append(f.history, h)
+	}
+	if f.startErr != nil {
+		return nil, f.startErr
 	}
 	cp := *c
 	return &cp, nil
@@ -831,17 +849,17 @@ func TestUpgradeRunSendsTheSeasonsLeft(t *testing.T) {
 	}
 	f.finish(1, "completed")
 	r2 := h.run(f, set) // season 2 is sent and keeps running
-	if r2.StoppedAt != "Show" || len(f.searched) != 2 || len(f.tagged(UpgradeDefaultSearchTag)) != 0 {
+	if r2.StoppedAt != "Show" || len(f.searched) != 2 || f.searched[1]["seasonNumber"] != 2 || len(f.tagged(UpgradeDefaultSearchTag)) != 0 {
 		t.Fatalf("run 2: %+v / %v", r2, f.searched)
 	}
 	f.finish(1, "completed")
 	f.outcome[1] = ""
 	r3 := h.run(f, set)
-	if len(f.searched) < 3 || f.searched[2]["seasonNumber"] != 3 || r3.FinishedLast != "Show" {
+	if len(f.searched) != 3 || f.searched[2]["seasonNumber"] != 3 || strings.Join(r3.Searched, ",") != "Show" || !r3.TurnDone {
 		t.Fatalf("run 3: %+v / %v", r3, f.searched)
 	}
-	if st, _ := h.store.UpgradeStateFor("inst"); st.Searching != nil {
-		t.Errorf("still unfinished: %+v", st.Searching)
+	if st, _ := h.store.UpgradeStateFor("inst"); st.Searching != nil || st.Rest != nil {
+		t.Errorf("still unfinished: %+v", st)
 	}
 }
 
@@ -901,5 +919,91 @@ func TestUpgradeRunUnreadableItemIsGivenUp(t *testing.T) {
 	}
 	if !r.TurnDone || len(r.Failed) != 1 || !strings.Contains(r.Failed[0], "tagged anyway") {
 		t.Fatalf("want the turn to end: %+v", r)
+	}
+}
+
+// partRun leaves a three season series with season 1 searched.
+func partRun(t *testing.T) (*upgradeHarness, *fakeUpgradeArr, UpgradeSettings) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("sonarr", "Show", "Zulu")
+	f.wanted = []arr.ArrWantedRecord{{ID: 101, SeriesID: 1, SeasonNumber: 1}, {ID: 201, SeriesID: 1, SeasonNumber: 2}, {ID: 301, SeriesID: 1, SeasonNumber: 3}, {ID: 401, SeriesID: 2, SeasonNumber: 1}}
+	f.outcome[1] = "running"
+	set := UpgradeSettings{Count: 2, Mode: UpgradeModeCutoff}
+	h.run(f, set)
+	f.finish(1, "completed")
+	f.outcome[1] = ""
+	return h, f, set
+}
+
+// What is left of a search follows the same rules as any other: nothing is
+// sent while nothing could be grabbed, or once the item is not to be searched.
+func TestUpgradeRunRestFollowsTheRules(t *testing.T) {
+	h, f, set := partRun(t)
+	f.health = []arr.ArrHealth{{Source: "DownloadClientCheck", Type: "warning"}}
+	if r := h.run(f, set); r.Skipped == "" || len(f.searched) != 1 || len(f.tagged(UpgradeDefaultSearchTag)) != 0 {
+		t.Fatalf("no download client: %+v / %v", r, f.searched)
+	}
+	f.health = nil
+	f.wanted = f.wanted[3:] // the series has nothing left under the cutoff
+	if r := h.run(f, set); len(f.searched) != 2 || f.searched[1]["seriesId"] != 2 || strings.Join(r.Searched, ",") != "Zulu" {
+		t.Fatalf("not one to search: %+v / %v", r, f.searched)
+	}
+	if st, _ := h.store.UpgradeStateFor("inst"); st.Rest != nil {
+		t.Errorf("rest kept: %+v", st.Rest)
+	}
+}
+
+// A search the Arr keeps refusing is given up on like any other.
+func TestUpgradeRunRestThatIsRefused(t *testing.T) {
+	h, f, set := partRun(t)
+	f.startErr = arr.ErrRefused
+	var r *UpgradeRun
+	for i := 0; i < UpgradeGiveUpFails; i++ {
+		r = h.run(f, set)
+	}
+	if st, _ := h.store.UpgradeStateFor("inst"); st.Rest != nil || st.Searching != nil || !r.TurnDone || r.Remaining != 0 {
+		t.Fatalf("not given up: %+v, %+v", st, r)
+	}
+}
+
+// No clear answer, but the Arr took the search: it is followed, not sent again.
+func TestUpgradeRunUnclearAnswerToASearch(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha")
+	f.startErr, f.startTakes = fmt.Errorf("timeout"), true
+	f.grab[1] = "A.GOOD"
+	if r := h.run(f, UpgradeSettings{Count: 1}); strings.Join(r.Searched, ",") != "Alpha" || len(r.Grabs) != 1 || len(f.searched) != 1 {
+		t.Fatalf("%+v / %v", r, f.searched)
+	}
+}
+
+// A search the last run left that failed counts once, not twice in one run.
+func TestUpgradeRunCountsAFailureOnce(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha")
+	f.outcome[1] = "running"
+	h.run(f, UpgradeSettings{Count: 1})
+	f.finish(1, "failed")
+	f.outcome[1] = "failed"
+	h.run(f, UpgradeSettings{Count: 1})
+	if st, _ := h.store.UpgradeStateFor("inst"); st.Fails[1] != 1 || len(f.searched) != 1 {
+		t.Fatalf("fails %v, searched %v", st.Fails, f.searched)
+	}
+}
+
+// A search given up on still counts what it grabbed.
+func TestUpgradeRunGivenUpSearchKeepsItsGrabs(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	old := time.Now().Add(-8 * time.Hour).UTC()
+	ended := old.Add(time.Minute)
+	f.cmds[501] = &arr.ArrCommand{ID: 501, Name: "MoviesSearch", Status: "completed", Ended: &ended}
+	f.cmds[502] = &arr.ArrCommand{ID: 502, Name: "MoviesSearch", Status: "started"}
+	f.history = append(f.history, arr.ArrHistoryRecord{EventType: arr.HistoryGrabbed, Date: ended.Add(time.Hour), MovieID: 1, SourceTitle: "A.GOOD", DownloadID: "D"})
+	if err := h.store.SetUpgradeState("inst", UpgradeState{Searching: &UpgradeUnfinished{ID: 1, Title: "Alpha", Commands: []int{501, 502}, Since: old, Started: old}}); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.run(f, UpgradeSettings{Count: 1}); r.FinishedLast != "Alpha" || len(r.Grabs) != 1 {
+		t.Fatalf("%+v", r)
 	}
 }
