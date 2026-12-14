@@ -383,7 +383,7 @@ func listTargets(appType string, r RenameReader) ([]scanTarget, int, []string, e
 		}
 		types[st] = true
 		out = append(out, scanTarget{id: s.ID, title: s.Title, year: s.Year, seriesType: st, path: cleanDir(s.Path), root: cleanDir(s.RootFolderPath), tags: s.Tags,
-			ids: map[string]string{"tvdb": itoaNZ(s.TvdbID), "tmdb": itoaNZ(s.TmdbID), "imdb": s.ImdbID}})
+			ids: map[string]string{"tvdb": itoaNZ(s.TvdbID), "tmdb": itoaNZ(s.TmdbID), "imdb": s.ImdbID, "tvmaze": itoaNZ(s.TvMazeID)}})
 	}
 	list := make([]string, 0, len(types))
 	for t := range types {
@@ -467,6 +467,7 @@ func (sc *scanCtx) check(ctx context.Context, t scanTarget) *RenameItem {
 	item := &RenameItem{ID: t.id, Title: t.title, Year: t.year, SeriesType: t.seriesType, Path: t.path}
 	fail := func(what string, err error) *RenameItem {
 		item.Error = what + ": " + err.Error()
+		item.Holds = nil
 		return item
 	}
 
@@ -563,7 +564,7 @@ func (sc *scanCtx) check(ctx context.Context, t scanTarget) *RenameItem {
 			}
 		}
 
-		if sc.appType == "sonarr" && renamecheck.BecomesTBA(f.Old, f.New) {
+		if sc.appType == "sonarr" && renamecheck.BecomesTBA(f.Old, f.New, len(f.Episodes)) {
 			f.Holds = append(f.Holds, "the new name says TBA: Sonarr has no title for the episode")
 		}
 

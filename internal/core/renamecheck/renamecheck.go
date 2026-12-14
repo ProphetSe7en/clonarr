@@ -235,25 +235,98 @@ func CheckFolder(current, expected string, itemIDs map[string]string, opt Folder
 	return FolderResult{Problems: out, Irregular: irregular}
 }
 
+// How folders are named outside the Arr varies more than what the Arr would
+// write, so OtherItem reads ids and years in more forms than ParseFolder.
+var (
+	editionTag = regexp.MustCompile(`(?i)\{edition-[^}]*\}`)
+	anyID      = regexp.MustCompile(`(?i)[\[{(]\s*(tvdb|tmdb|tvmaze|imdb)(?:id)?\s*[-=: ]\s*(?:tt)?(\d+)\s*[\]})]`)
+	imdbID     = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])tt(\d{5,})`)
+	roundYear  = regexp.MustCompile(`\(((?:19|20)\d{2})\)`)
+	numberRun  = regexp.MustCompile(`[\p{L}\p{N}]+`)
+	yearOnly   = regexp.MustCompile(`^(?:19|20)\d{2}$`)
+)
+
+// yearsIn lists the years that stand alone in a name, in order.
+func yearsIn(name string) []int {
+	var out []int
+	for _, w := range numberRun.FindAllString(name, -1) {
+		if yearOnly.MatchString(w) {
+			n, _ := strconv.Atoi(w)
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func sameID(a, b string) bool {
+	trim := func(v string) string { return strings.TrimLeft(strings.TrimPrefix(strings.ToLower(v), "tt"), "0") }
+	return trim(a) == trim(b)
+}
+
 // OtherItem says why a folder may belong to another movie or series than the
 // one the Arr has in it: its name has an id or a year of another. The files
 // in it can then be another item's, and the Arr would name them after this
 // one. A year the Arr itself puts in the name (some titles have one) is not
 // another year.
 func OtherItem(current, expected string, itemIDs map[string]string, itemYear int) []string {
-	_, yr, ids := ParseFolder(current)
-	_, wantYear, _ := ParseFolder(expected)
+	name := editionTag.ReplaceAllString(current, " ")
+	ids := map[string]string{}
+	add := func(kind, v string) {
+		// Of several ids of one kind, one that is the item's is enough.
+		if old, ok := ids[kind]; !ok || !sameID(old, itemIDs[kind]) {
+			ids[kind] = v
+		}
+	}
+	for _, m := range anyID.FindAllStringSubmatch(name, -1) {
+		add(strings.ToLower(m[1]), m[2])
+	}
+	name = anyID.ReplaceAllString(name, " ")
+	for _, m := range imdbID.FindAllStringSubmatch(name, -1) {
+		add("imdb", "tt"+m[1])
+	}
 	var out []string
 	for _, k := range sortedKeys(ids) {
-		have, v := idValue(itemIDs[k]), ids[k]
-		if have != "" && have != "0" && v != "" && v != "0" && v != have {
+		have, v := itemIDs[k], ids[k]
+		if have != "" && have != "0" && !sameID(v, "0") && !sameID(v, have) {
 			out = append(out, fmt.Sprintf("the folder has %s id %s, not %s", k, v, have))
 		}
 	}
-	if yr != 0 && itemYear != 0 && yr != itemYear && yr != wantYear {
-		out = append(out, fmt.Sprintf("the folder has the year %d, not %d", yr, itemYear))
+
+	// A year in round brackets is the item's year. Without one, any year
+	// that stands alone may be it, or a part of the title.
+	years := []int{}
+	if ms := roundYear.FindAllStringSubmatch(name, -1); len(ms) > 0 {
+		y, _ := strconv.Atoi(ms[len(ms)-1][1])
+		years = append(years, y)
+	} else {
+		years = yearsIn(name)
+	}
+	if itemYear == 0 || len(years) == 0 {
+		return out
+	}
+	known := append(yearsIn(expected), itemYear)
+	other := 0
+	for _, y := range years {
+		if y == itemYear {
+			return out
+		}
+		if !containsYear(known, y) {
+			other = y
+		}
+	}
+	if other != 0 {
+		out = append(out, fmt.Sprintf("the folder has the year %d, not %d", other, itemYear))
 	}
 	return out
+}
+
+func containsYear(list []int, y int) bool {
+	for _, v := range list {
+		if v == y {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedKeys(m map[string]string) []string {
@@ -356,7 +429,7 @@ func isExtension(s string) bool { return extension.MatchString(s) }
 
 func hasTBA(s string) bool { return len(tbaAt(s)) > 0 }
 
-var tbaWord = regexp.MustCompile(`(?:^|[^\p{L}\p{N}])TBA`)
+var tbaWord = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])TBA`)
 
 // tbaWords counts "TBA" as a word of its own, whatever separates the words.
 func tbaWords(s string) int {
@@ -371,8 +444,13 @@ func tbaWords(s string) int {
 }
 
 // BecomesTBA reports whether the new file name says TBA where the old one
-// did not: the Arr has no title for the episode (any more).
-func BecomesTBA(old, new string) bool {
+// did not: the Arr has no title for the episode (any more). In a file of
+// several episodes one title can go while another comes, so there any TBA in
+// the new name counts.
+func BecomesTBA(old, new string, episodes int) bool {
+	if episodes > 1 {
+		return tbaWords(path.Base(Slashed(new))) > 0
+	}
 	return tbaWords(path.Base(Slashed(new))) > tbaWords(path.Base(Slashed(old)))
 }
 
@@ -514,7 +592,10 @@ type NameFacts struct {
 	Group      string
 	Languages  string
 	Episodes   string
-	Edition    string
+	// Absolute and AirDate are how anime and daily shows are numbered.
+	Absolute string
+	AirDate  string
+	Edition  string
 }
 
 // Facts keeps from a parser result only what the name itself has.
@@ -581,6 +662,12 @@ func Facts(name string, p *arr.ArrParseResult) *NameFacts {
 		}
 		f.Episodes = b.String()
 	}
+	if len(info.AbsoluteEpisodeNumbers) > 0 {
+		f.Absolute = strings.Trim(fmt.Sprint(info.AbsoluteEpisodeNumbers), "[]")
+	}
+	if len(info.AirDate) >= 10 {
+		f.AirDate = info.AirDate[:10]
+	}
 	return f
 }
 
@@ -600,11 +687,14 @@ func FileChanges(a, b *NameFacts) []string {
 		out = append(out, fmt.Sprintf("quality %s -> %s", a.Quality, b.Quality))
 	}
 	for _, f := range []struct{ label, x, y string }{
-		{"group", a.Group, b.Group}, {"episode", a.Episodes, b.Episodes}, {"edition", a.Edition, b.Edition},
+		{"group", a.Group, b.Group}, {"edition", a.Edition, b.Edition},
 	} {
 		if f.x != "" && f.y != "" && Fold(f.x) != Fold(f.y) {
 			out = append(out, fmt.Sprintf("%s %s -> %s", f.label, f.x, f.y))
 		}
+	}
+	if ch := EpisodeChange(a, b); ch != "" {
+		out = append(out, ch)
 	}
 	if a.Languages != "" && b.Languages != "" && a.Languages != b.Languages {
 		out = append(out, fmt.Sprintf("language %s -> %s", a.Languages, b.Languages))
@@ -612,13 +702,21 @@ func FileChanges(a, b *NameFacts) []string {
 	return out
 }
 
-// EpisodeChange is the part of FileChanges about which episode it is, or ""
-// when both names give the same one or one of them gives none.
+// EpisodeChange is the part of FileChanges about which episode it is: by
+// season and episode, absolute number or air date, whichever both names
+// have. Empty when they agree.
 func EpisodeChange(a, b *NameFacts) string {
-	if a == nil || b == nil || a.Episodes == "" || b.Episodes == "" || a.Episodes == b.Episodes {
+	if a == nil || b == nil {
 		return ""
 	}
-	return fmt.Sprintf("episode %s -> %s", a.Episodes, b.Episodes)
+	for _, f := range []struct{ label, x, y string }{
+		{"episode", a.Episodes, b.Episodes}, {"absolute episode", a.Absolute, b.Absolute}, {"air date", a.AirDate, b.AirDate},
+	} {
+		if f.x != "" && f.y != "" && f.x != f.y {
+			return fmt.Sprintf("%s %s -> %s", f.label, f.x, f.y)
+		}
+	}
+	return ""
 }
 
 // CustomFormatChange says how the custom formats and score the Arr gives a

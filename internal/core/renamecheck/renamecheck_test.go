@@ -112,11 +112,56 @@ func TestOtherItem(t *testing.T) {
 		{"no year, no id", "Show", "Show (2015) {tvdb-303312}", 2015, ""},
 		{"year in the title", "Show (2003)", "Show (2003) {tvdb-303312}", 2004, ""},
 		{"year unknown to the Arr", "Show (2003)", "Show", 0, ""},
+		{"release name as folder", "The.Show.2003.1080p.BluRay.x264-GRP", "The Show (1999)", 1999, "the folder has the year 2003, not 1999"},
+		{"square brackets", "The Show [2003]", "The Show (1999)", 1999, "the folder has the year 2003, not 1999"},
+		{"year in the title, no brackets", "Runner 2049", "Runner 2049 (2017)", 2017, ""},
+		{"title year and own year", "Runner 2049 2017", "Runner (2017)", 2017, ""},
+		{"resolution is not a year", "Show (1080) 1920x1080 2160p", "Show (2015)", 2015, ""},
+		{"edition", "Show {edition-Extended (2003)}", "Show (2015)", 2015, ""},
+		{"title year with the real one added", "Show (2003)", "Show (2003) (2004)", 2004, ""},
+		{"round brackets", "Show (tvdb-1)", "Show", 2015, "the folder has tvdb id 1, not 303312"},
+		{"colon", "Show {tvdb:1}", "Show", 2015, "the folder has tvdb id 1, not 303312"},
+		{"two ids, one right", "Show {tvdb-303312} {tvdb-1}", "Show", 2015, ""},
 	}
 	for _, c := range cases {
 		if got := strings.Join(OtherItem(c.cur, c.exp, ids, c.year), "|"); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+func TestOtherItemImdb(t *testing.T) {
+	ids := map[string]string{"imdb": "tt0133093"}
+	for name, want := range map[string]bool{
+		"Movie [tt0234215]": true, "Movie tt0234215": true, "Movie {imdb-tt0234215}": true, "Movie [imdbid-0234215]": true,
+		"Movie [tt0133093]": false, "Movie [imdbid-0133093]": false, "Movie {imdb-tt0133093}": false, "Movie {imdb-}": false, "Attt0234215": false,
+	} {
+		if got := OtherItem(name, "Movie", ids, 0); (len(got) > 0) != want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+func TestEpisodeChange(t *testing.T) {
+	for _, c := range []struct {
+		a, b *NameFacts
+		want string
+	}{
+		{&NameFacts{AirDate: "2023-01-05"}, &NameFacts{AirDate: "2023-01-06"}, "air date 2023-01-05 -> 2023-01-06"},
+		{&NameFacts{Absolute: "12"}, &NameFacts{Absolute: "13", Episodes: "S01E13"}, "absolute episode 12 -> 13"},
+		{&NameFacts{Episodes: "S01E01"}, &NameFacts{Episodes: "S02E01"}, "episode S01E01 -> S02E01"},
+		{&NameFacts{Absolute: "12"}, &NameFacts{Episodes: "S01E12"}, ""},
+		{nil, &NameFacts{Episodes: "S01E12"}, ""},
+	} {
+		if got := EpisodeChange(c.a, c.b); got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+	info := func(abs int, day string) *arr.ArrParseResult {
+		return &arr.ArrParseResult{ParsedEpisodeInfo: &arr.ArrParsedInfo{AbsoluteEpisodeNumbers: []int{abs}, AirDate: day}}
+	}
+	if f := Facts("x.mkv", info(12, "2023-01-05T00:00:00Z")); f.Absolute != "12" || f.AirDate != "2023-01-05" {
+		t.Errorf("facts: %+v", f)
 	}
 }
 
@@ -132,10 +177,19 @@ func TestBecomesTBA(t *testing.T) {
 		{"Show.S01E01.TBA.mkv", "Show.S01E01.Pilot.mkv", false},
 		{"Show - S01E01 - Game.mkv", "Show - S01E01 - FOOTBALL.mkv", false},
 		{"Show - S01E01 - Game.mkv", "Show - S01E01 - TBAé.mkv", false},
+		{"show.s01e01.pilot.mkv", "show.s01e01.tba.mkv", true},
 		{"TBA Show/Season 1/a.mkv", "TBA Show/Season 01/b.mkv", false},
 	} {
-		if got := BecomesTBA(c.old, c.new); got != c.want {
+		if got := BecomesTBA(c.old, c.new, 1); got != c.want {
 			t.Errorf("%q -> %q: got %v", c.old, c.new, got)
+		}
+	}
+}
+
+func TestBecomesTBASeveralEpisodes(t *testing.T) {
+	for new, want := range map[string]bool{"S01E01-E02 - TBA.mkv": true, "S01E01-E02 - Pilot + TBA.mkv": true, "S01E01-E02 - Pilot + Two.mkv": false} {
+		if got := BecomesTBA("S01E01-E02 - Two + TBA.mkv", new, 2); got != want {
+			t.Errorf("%s: got %v", new, got)
 		}
 	}
 }

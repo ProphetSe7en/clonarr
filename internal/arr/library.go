@@ -77,6 +77,7 @@ type ArrSeries struct {
 	SortTitle        string          `json:"sortTitle,omitempty"`
 	Year             int             `json:"year,omitempty"`
 	TvdbID           int             `json:"tvdbId,omitempty"`
+	TvMazeID         int             `json:"tvMazeId,omitempty"`
 	TmdbID           int             `json:"tmdbId,omitempty"`
 	ImdbID           string          `json:"imdbId,omitempty"`
 	Path             string          `json:"path,omitempty"`
@@ -454,6 +455,9 @@ type ArrParsedInfo struct {
 	Edition        string          `json:"edition,omitempty"`
 	SeasonNumber   int             `json:"seasonNumber,omitempty"`
 	EpisodeNumbers []int           `json:"episodeNumbers,omitempty"`
+	// How anime and daily shows are numbered.
+	AbsoluteEpisodeNumbers []int  `json:"absoluteEpisodeNumbers,omitempty"`
+	AirDate                string `json:"airDate,omitempty"`
 }
 
 // ArrParseResult is the answer from /parse: what the name says, and the
