@@ -149,10 +149,12 @@ export default {
 
     async openRenameCheck(appType) {
       const id = this.mediaInstanceId[appType];
-      if (id) await this.openRenameCheckFor(id);
+      if (id) await this.openRenameCheckFor(id, true);
     },
 
-    async openRenameCheckFor(id) {
+    // check: start a new check, as the Check files button says. The kept
+    // list may be old: files also change outside clonarr.
+    async openRenameCheckFor(id, check = false) {
       // The open check takes over following its own run.
       if (this.renameBg && this.renameBg.instanceId === id) this._renameBgStop();
       this.renameInstanceId = id;
@@ -167,7 +169,9 @@ export default {
       this.renamePicks = {};
       this.renamePicksFor = '';
       await Promise.all([this.renameFetch(), this.renameRunFetch()]);
-      if (id === this.renameInstanceId) await this._renameRecheck();
+      if (id !== this.renameInstanceId || !this.renameOpen) return;
+      if (check && !(this.renameScan && this.renameScan.running) && !this.renameCheckBlocked()) await this.startRenameCheck();
+      else await this._renameRecheck();
     },
 
     // A list from before a rename is no use: its names are gone and nothing

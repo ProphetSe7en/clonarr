@@ -70,7 +70,7 @@
 .rn-file-row .rn-name { flex: 1 1 auto; min-width: 0; }
 .rn-pickbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: 6px; font-size: 13px; color: var(--text-body); }
 .rn-pickbar-actions { margin-left: auto; display: inline-flex; gap: 6px; }
-.rn-stale { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; padding: 8px 10px; border-left: 3px solid var(--accent-orange); background: var(--bg-page); font-size: 13px; color: var(--text-body); }
+.rn-stale { position: sticky; top: -20px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; padding: 8px 10px; border-left: 3px solid var(--accent-orange); background: var(--bg-page); font-size: 13px; color: var(--text-body); }
 .rn-run { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--border-subtle); border-left: 3px solid var(--accent-green); border-radius: 6px; background: var(--bg-page); }
 .rn-run-failed { border-left-color: var(--accent-red); }
 .rn-run-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; margin-bottom: 6px; }
