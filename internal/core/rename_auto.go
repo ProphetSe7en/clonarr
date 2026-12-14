@@ -168,7 +168,8 @@ func (s *LibraryStore) SetRenameAuto(instanceID string, a RenameAuto) error {
 }
 
 // RenameAutoPicks takes what a finished check found and picks what an
-// automatic run may rename: per item the folder when nothing blocks it and
+// automatic run may rename: nothing of an item that is held as a whole, else
+// per item the folder when nothing blocks it and
 // nothing about it asks for a look, and the files without holds; at most max
 // items. later counts safe items left for the next run, look the items with
 // something held or blocked (whether or not other parts were picked). Items
@@ -178,6 +179,10 @@ func RenameAutoPicks(scan *RenameScan, max int, last []int) (picks []RenamePick,
 	sort.SliceStable(items, func(i, j int) bool { return !containsInt(last, items[i].ID) && containsInt(last, items[j].ID) })
 	for _, it := range items {
 		if it.Error != "" {
+			continue
+		}
+		if len(it.Holds) > 0 {
+			look++
 			continue
 		}
 		held := false

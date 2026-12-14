@@ -96,6 +96,50 @@ func TestCheckFolder(t *testing.T) {
 	}
 }
 
+func TestOtherItem(t *testing.T) {
+	ids := map[string]string{"tvdb": "303312", "imdb": ""}
+	cases := []struct {
+		name, cur, exp string
+		year           int
+		want           string
+	}{
+		{"other id and year", "Show (2023) {tvdb-442419}", "Show (2015) {tvdb-303312}", 2015, "the folder has tvdb id 442419, not 303312|the folder has the year 2023, not 2015"},
+		{"other id, scheme without ids", "Show {tvdb-442419}", "Show", 2015, "the folder has tvdb id 442419, not 303312"},
+		{"other year, scheme without year", "Show (2023)", "Show", 2015, "the folder has the year 2023, not 2015"},
+		{"same id written otherwise", "Show [tvdbid-0303312]", "Show (2015) {tvdb-303312}", 2015, ""},
+		{"an id the Arr does not have", "Show {imdb-tt1}", "Show (2015)", 2015, ""},
+		{"empty id", "Show {tvdb-}", "Show {tvdb-303312}", 2015, ""},
+		{"no year, no id", "Show", "Show (2015) {tvdb-303312}", 2015, ""},
+		{"year in the title", "Show (2003)", "Show (2003) {tvdb-303312}", 2004, ""},
+		{"year unknown to the Arr", "Show (2003)", "Show", 0, ""},
+	}
+	for _, c := range cases {
+		if got := strings.Join(OtherItem(c.cur, c.exp, ids, c.year), "|"); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestBecomesTBA(t *testing.T) {
+	for _, c := range []struct {
+		old, new string
+		want     bool
+	}{
+		{"Show.S01E01.Pilot.1080p.mkv", "Show.S01E01.TBA.1080p.mkv", true},
+		{"Show - S01E01 - Pilot.mkv", "Show - S01E01 - TBA.mkv", true},
+		{"Show - S01E01-E02 - Pilot + Two.mkv", "Show - S01E01-E02 - Pilot + TBA.mkv", true},
+		{"Show.S01E01.TBA.1080p.mkv", "Show.S01E01.TBA.720p.mkv", false},
+		{"Show.S01E01.TBA.mkv", "Show.S01E01.Pilot.mkv", false},
+		{"Show - S01E01 - Game.mkv", "Show - S01E01 - FOOTBALL.mkv", false},
+		{"Show - S01E01 - Game.mkv", "Show - S01E01 - TBAé.mkv", false},
+		{"TBA Show/Season 1/a.mkv", "TBA Show/Season 01/b.mkv", false},
+	} {
+		if got := BecomesTBA(c.old, c.new); got != c.want {
+			t.Errorf("%q -> %q: got %v", c.old, c.new, got)
+		}
+	}
+}
+
 func TestChangeKind(t *testing.T) {
 	cases := []struct{ old, new, kind string }{
 		{"Season 01/Show - S01E26 - Pinkys forste tokt.mkv", "Season 01/Show - S01E26 - Pinkys første tokt.mkv", ChangeOther},

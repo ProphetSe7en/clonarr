@@ -199,6 +199,9 @@
                     <template x-if="renameExpanded['i' + it.id]">
                     <div class="rn-item-body">
                       <template x-if="it.error"><div class="rn-error" x-text="it.error"></div></template>
+                      <template x-if="renameAllHeld(it)">
+                        <div class="rn-why rn-why-orange" x-text="'Look first: ' + it.holds.join('; ') + '. The files may be from another ' + (renameScan.appType === 'sonarr' ? 'series, or from other seasons of this one' : 'movie') + '. Check them before renaming.'"></div>
+                      </template>
 
                       <template x-if="it.folder && renameFilter !== 'files'">
                         <div class="rn-folder">

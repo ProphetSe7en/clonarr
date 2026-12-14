@@ -91,6 +91,9 @@ type RenameItem struct {
 	Path       string        `json:"path"`
 	Folder     *RenameFolder `json:"folder,omitempty"`
 	Files      []RenameFile  `json:"files,omitempty"`
+	// Holds are reasons to look before renaming anything of this item: the
+	// folder may be another item's.
+	Holds []string `json:"holds,omitempty"`
 	// Notes are things to know that do not hold the rename back.
 	Notes []string `json:"notes,omitempty"`
 	Error string   `json:"error,omitempty"`
@@ -498,6 +501,7 @@ func (sc *scanCtx) check(ctx context.Context, t scanTarget) *RenameItem {
 				}
 			}
 			item.Folder = f
+			item.Holds = renamecheck.OtherItem(current, expected, t.ids, t.year)
 		}
 	}
 
@@ -559,6 +563,10 @@ func (sc *scanCtx) check(ctx context.Context, t scanTarget) *RenameItem {
 			}
 		}
 
+		if sc.appType == "sonarr" && renamecheck.BecomesTBA(f.Old, f.New) {
+			f.Holds = append(f.Holds, "the new name says TBA: Sonarr has no title for the episode")
+		}
+
 		if sc.opt.CheckParse {
 			oldName, newName := path.Base(f.Old), path.Base(f.New)
 			a, errA := sc.r.Parse(oldName)
@@ -568,14 +576,18 @@ func (sc *scanCtx) check(ctx context.Context, t scanTarget) *RenameItem {
 				f.Holds = append(f.Holds, "could not check how "+arrName(sc.appType)+" reads the new name; check again")
 			} else {
 				var found []string
-				if ch := renamecheck.FileChanges(renamecheck.Facts(oldName, a), renamecheck.Facts(newName, b)); len(ch) > 0 {
-					found = append(found, ch...)
-				}
+				was, now := renamecheck.Facts(oldName, a), renamecheck.Facts(newName, b)
+				found = append(found, renamecheck.FileChanges(was, now)...)
 				if cf := renamecheck.CustomFormatChange(a, b); cf != "" {
 					found = append(found, "custom formats: "+cf)
 				}
 				if len(found) > 0 {
 					if scene[f.FileID] != "" {
+						// Which episode it is comes from the Arr's record, not
+						// from the release name: one of the two is wrong.
+						if ch := renamecheck.EpisodeChange(was, now); ch != "" {
+							f.Holds = append(f.Holds, "the new name is another episode: "+ch)
+						}
 						f.Notes = append(f.Notes, arrName(sc.appType)+" reads this file from its release name, so the rename changes nothing it sees now. Only if the file is ever imported again by its name alone: "+strings.Join(found, "; "))
 					} else {
 						f.Holds = append(f.Holds, "read by its name, the new name gives "+strings.Join(found, "; "))

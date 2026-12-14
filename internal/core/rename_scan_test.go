@@ -344,3 +344,50 @@ func TestRenameScanHoldsWhatItCouldNotCheck(t *testing.T) {
 		t.Errorf("an automatic run picks it: %+v, look %d", picks, look)
 	}
 }
+
+// What an automatic rename must leave to the user: a folder of another
+// series, a name that gives another episode also when the Arr has a release
+// name, and a title that becomes TBA.
+func TestRenameScanHoldsForTheUser(t *testing.T) {
+	ep := func(season, n int) *arr.ArrParseResult {
+		return &arr.ArrParseResult{ParsedEpisodeInfo: &arr.ArrParsedInfo{SeasonNumber: season, EpisodeNumbers: []int{n}}}
+	}
+	f := &fakeRenameReader{
+		series: []arr.ArrSeries{
+			{ID: 1, Title: "Show", Year: 2015, TvdbID: 303312, Path: "/tv/Show (2023) {tvdb-442419}", RootFolderPath: "/tv"},
+			{ID: 2, Title: "Other", Year: 2010, TvdbID: 5, Path: "/tv/Other (2010) {tvdb-5}", RootFolderPath: "/tv"},
+		},
+		folders: map[int]string{1: "Show (2015) {tvdb-303312}", 2: "Other (2010) {tvdb-5}"},
+		renames: map[int][]arr.ArrRenameItem{
+			1: {{SeriesID: 1, EpisodeFileID: 11, ExistingPath: "Season 01/Show.2023.S01E02.mkv", NewPath: "Season 01/Show.2015.S01E02.mkv"}},
+			2: {
+				{SeriesID: 2, EpisodeFileID: 21, ExistingPath: "Season 01/Other.S01E01.A.mkv", NewPath: "Season 01/Other.S01E03.A.mkv"},
+				{SeriesID: 2, EpisodeFileID: 22, ExistingPath: "Season 01/Other.S01E02.Real.Title.mkv", NewPath: "Season 01/Other.S01E02.TBA.mkv"},
+				{SeriesID: 2, EpisodeFileID: 23, ExistingPath: "Season 01/Other.S01E04.old.mkv", NewPath: "Season 01/Other.S01E04.New.mkv"},
+			},
+		},
+		epFiles: map[int][]arr.ArrEpisodeFile{2: {{ID: 21, SceneName: "Other.S01E01-GRP"}}},
+		parse: map[string]*arr.ArrParseResult{
+			"Other.S01E01.A.mkv": ep(1, 1), "Other.S01E03.A.mkv": ep(1, 3),
+		},
+	}
+	rs := NewRenameScanner()
+	if _, err := rs.Start(context.Background(), "s1", "sonarr", f, RenameScanOptions{CheckParse: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := waitScan(t, rs, "s1")
+	show, other := itemByID(s, 1), itemByID(s, 2)
+	if show == nil || len(show.Holds) != 2 || other == nil || len(other.Holds) != 0 || len(other.Files) != 3 {
+		t.Fatalf("items: %+v / %+v", show, other)
+	}
+	if h := strings.Join(other.Files[0].Holds, "|"); !strings.Contains(h, "S01E01 -> S01E03") {
+		t.Errorf("another episode: %q", h)
+	}
+	if h := strings.Join(other.Files[1].Holds, "|"); !strings.Contains(h, "TBA") {
+		t.Errorf("title becomes TBA: %q", h)
+	}
+	picks, _, look := RenameAutoPicks(s, 10, nil)
+	if len(picks) != 1 || picks[0].ID != 2 || len(picks[0].Files) != 1 || picks[0].Files[0].ID != 23 || look != 2 {
+		t.Errorf("automatic picks %+v, look %d", picks, look)
+	}
+}

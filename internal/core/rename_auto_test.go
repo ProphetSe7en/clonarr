@@ -34,6 +34,15 @@ func TestRenameAutoPicks(t *testing.T) {
 	}
 }
 
+// Nothing is renamed of an item whose folder may be another's.
+func TestRenameAutoPicksLeavesHeldItems(t *testing.T) {
+	scan := &RenameScan{Items: []RenameItem{{ID: 1, Title: "Show", Holds: []string{"other id"}, Folder: &RenameFolder{Current: "a", Expected: "b"},
+		Files: []RenameFile{{FileID: 10, Old: "a.mkv", New: "b.mkv"}}}}}
+	if picks, later, look := RenameAutoPicks(scan, 5, nil); len(picks) != 0 || later != 0 || look != 1 {
+		t.Errorf("picks %+v later %d look %d", picks, later, look)
+	}
+}
+
 func TestRenameAutoNextAfter(t *testing.T) {
 	loc := time.FixedZone("X", 3600)
 	now := time.Date(2026, 12, 11, 22, 0, 0, 0, loc) // a Friday

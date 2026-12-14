@@ -337,8 +337,10 @@ export default {
 
     renameItemBlocked(it) { return !!(it.folder && it.folder.blockers && it.folder.blockers.length); },
     renameItemHeld(it) {
-      return !!((it.folder && it.folder.irregular && it.folder.irregular.length) || (it.files || []).some(f => f.holds && f.holds.length));
+      return !!(this.renameAllHeld(it) || (it.folder && it.folder.irregular && it.folder.irregular.length) || (it.files || []).some(f => f.holds && f.holds.length));
     },
+    // Held as a whole: the folder may be another movie's or series'.
+    renameAllHeld(it) { return !!(it.holds && it.holds.length); },
     renameFileHeld(f) { return !!(f.holds && f.holds.length); },
 
     renameCounts() {
@@ -356,9 +358,9 @@ export default {
       return c;
     },
 
-    renameFileMatches(f) {
+    renameFileMatches(it, f) {
       if (this.renameKind && f.kind !== this.renameKind) return false;
-      if (this.renameFilter === 'held' && !this.renameFileHeld(f)) return false;
+      if (this.renameFilter === 'held' && !this.renameAllHeld(it) && !this.renameFileHeld(f)) return false;
       return true;
     },
 
@@ -385,7 +387,7 @@ export default {
     // The Folders filter shows the folder change only.
     renameGroups(it) {
       if (this.renameFilter === 'folders') return [];
-      const files = (it.files || []).filter(f => this.renameFileMatches(f));
+      const files = (it.files || []).filter(f => this.renameFileMatches(it, f));
       if (this.renameScan?.appType !== 'sonarr') return [{ key: 'all', label: '', files }];
       const by = new Map();
       for (const f of files) {
@@ -444,9 +446,10 @@ export default {
       const picks = {};
       for (const it of (s && s.items) || []) {
         if (it.error) continue;
-        const folderHeld = !!(it.folder && it.folder.irregular && it.folder.irregular.length);
+        const held = this.renameAllHeld(it);
+        const folderHeld = held || !!(it.folder && it.folder.irregular && it.folder.irregular.length);
         const p = { folder: this.renameFolderPickable(it) && !folderHeld, files: {} };
-        for (const f of it.files || []) p.files[f.fileId] = !this.renameFileHeld(f);
+        for (const f of it.files || []) p.files[f.fileId] = !held && !this.renameFileHeld(f);
         picks['i' + it.id] = p;
       }
       this.renamePicks = picks;
@@ -506,6 +509,7 @@ export default {
         held: picks.filter(p => {
           const it = items.get(p.id);
           if (!it) return false;
+          if (this.renameAllHeld(it)) return true;
           if (p.folderTo && it.folder.irregular && it.folder.irregular.length) return true;
           const held = new Set((it.files || []).filter(f => this.renameFileHeld(f)).map(f => f.fileId));
           return p.files.some(f => held.has(f.id));

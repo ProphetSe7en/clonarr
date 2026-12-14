@@ -235,6 +235,27 @@ func CheckFolder(current, expected string, itemIDs map[string]string, opt Folder
 	return FolderResult{Problems: out, Irregular: irregular}
 }
 
+// OtherItem says why a folder may belong to another movie or series than the
+// one the Arr has in it: its name has an id or a year of another. The files
+// in it can then be another item's, and the Arr would name them after this
+// one. A year the Arr itself puts in the name (some titles have one) is not
+// another year.
+func OtherItem(current, expected string, itemIDs map[string]string, itemYear int) []string {
+	_, yr, ids := ParseFolder(current)
+	_, wantYear, _ := ParseFolder(expected)
+	var out []string
+	for _, k := range sortedKeys(ids) {
+		have, v := idValue(itemIDs[k]), ids[k]
+		if have != "" && have != "0" && v != "" && v != "0" && v != have {
+			out = append(out, fmt.Sprintf("the folder has %s id %s, not %s", k, v, have))
+		}
+	}
+	if yr != 0 && itemYear != 0 && yr != itemYear && yr != wantYear {
+		out = append(out, fmt.Sprintf("the folder has the year %d, not %d", yr, itemYear))
+	}
+	return out
+}
+
 func sortedKeys(m map[string]string) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -334,6 +355,26 @@ var extension = regexp.MustCompile(`^\.\w+$`)
 func isExtension(s string) bool { return extension.MatchString(s) }
 
 func hasTBA(s string) bool { return len(tbaAt(s)) > 0 }
+
+var tbaWord = regexp.MustCompile(`(?:^|[^\p{L}\p{N}])TBA`)
+
+// tbaWords counts "TBA" as a word of its own, whatever separates the words.
+func tbaWords(s string) int {
+	n := 0
+	for _, m := range tbaWord.FindAllStringIndex(s, -1) {
+		rest := []rune(s[m[1]:])
+		if len(rest) == 0 || !unicode.IsLetter(rest[0]) && !unicode.IsNumber(rest[0]) {
+			n++
+		}
+	}
+	return n
+}
+
+// BecomesTBA reports whether the new file name says TBA where the old one
+// did not: the Arr has no title for the episode (any more).
+func BecomesTBA(old, new string) bool {
+	return tbaWords(path.Base(Slashed(new))) > tbaWords(path.Base(Slashed(old)))
+}
 
 // multiPart is a "(1)" or "Part 1" ending, which Sonarr leaves out when it
 // puts several episode titles in one file name.
@@ -569,6 +610,15 @@ func FileChanges(a, b *NameFacts) []string {
 		out = append(out, fmt.Sprintf("language %s -> %s", a.Languages, b.Languages))
 	}
 	return out
+}
+
+// EpisodeChange is the part of FileChanges about which episode it is, or ""
+// when both names give the same one or one of them gives none.
+func EpisodeChange(a, b *NameFacts) string {
+	if a == nil || b == nil || a.Episodes == "" || b.Episodes == "" || a.Episodes == b.Episodes {
+		return ""
+	}
+	return fmt.Sprintf("episode %s -> %s", a.Episodes, b.Episodes)
 }
 
 // CustomFormatChange says how the custom formats and score the Arr gives a
