@@ -35,7 +35,7 @@
 
           <div class="rn-actions">
             <template x-if="!renameScan?.running">
-              <button type="button" class="btn" :class="{ 'btn-primary': !renameScan }" :disabled="!!(renameStarting || instanceStatus[renameInstanceId] !== 'connected' || (renameRun && renameRun.running))"
+              <button type="button" class="btn" :class="{ 'btn-primary': !renameScan }" :disabled="!!(renameStarting || renameCheckBlocked())" :title="renameCheckBlocked()"
                 @click="startRenameCheck()" x-text="renameScan ? 'Check again' : 'Start check'"></button>
             </template>
             <template x-if="renameScan?.running">
@@ -105,7 +105,10 @@
           </template>
 
           <template x-if="renameScan?.stale && !renameScan.running">
-            <div class="rn-stale">Files were renamed after this check, so the list below may be out of date. Check again before renaming more.</div>
+            <div class="rn-stale">
+              <span x-text="'This list is from before the last rename, so nothing in it can be picked.' + (renameCheckBlocked() ? ' ' + renameCheckBlocked() + '.' : '')"></span>
+              <button type="button" class="btn btn-sm" :disabled="!!(renameStarting || renameCheckBlocked())" @click="startRenameCheck()">Check again</button>
+            </div>
           </template>
 
           <template x-if="renameScan?.error">

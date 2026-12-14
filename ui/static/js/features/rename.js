@@ -167,6 +167,23 @@ export default {
       this.renamePicks = {};
       this.renamePicksFor = '';
       await Promise.all([this.renameFetch(), this.renameRunFetch()]);
+      if (id === this.renameInstanceId) await this._renameRecheck();
+    },
+
+    // A list from before a rename is no use: its names are gone and nothing
+    // in it can be picked. So it is checked again without being asked.
+    async _renameRecheck() {
+      const s = this.renameScan;
+      if (!this.renameOpen || !s || !s.stale || s.running || this.renameCheckBlocked()) return;
+      await this.startRenameCheck();
+    },
+
+    // Why a check cannot be started, or '' when it can.
+    renameCheckBlocked() {
+      if (this.renameRun && this.renameRun.running) return 'A rename run is going';
+      const st = this.instanceStatus[this.renameInstanceId];
+      if (st === 'failed') return this.renameInstanceName() + ' is not connected';
+      return '';
     },
 
     // Closing the check while a run is going keeps the run going and
@@ -263,9 +280,10 @@ export default {
 
     async startRenameCheck() {
       if (this.renameStarting) return;
+      const id = this.renameInstanceId;
       this.renameStarting = true;
       try {
-        const resp = await fetch('/api/instances/' + encodeURIComponent(this.renameInstanceId) + '/rename/scan', {
+        const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/rename/scan', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(this.renameOpts),
@@ -275,11 +293,15 @@ export default {
           this.showToast(err.error || 'Could not start the check', 'error', 8000);
           return;
         }
-        this.renameScan = await resp.json();
-        this.renameExpanded = {};
+        const scan = await resp.json();
         // The check is the answer to the offer; the server cleared it too.
-        this.renameOffers = { ...this.renameOffers, [this.renameInstanceId]: null };
+        this.renameOffers = { ...this.renameOffers, [id]: null };
+        if (id !== this.renameInstanceId) return;
+        this.renameScan = scan;
+        this.renameExpanded = {};
         this._renameStartPoll();
+      } catch (e) {
+        this.showToast('Could not start the check: ' + e.message, 'error', 8000);
       } finally {
         this.renameStarting = false;
       }
@@ -514,7 +536,8 @@ export default {
           if (wasRunning) {
             const failed = run.stopped ? ' It stopped: ' + run.stopped : '';
             this.showToast('Rename run finished.' + failed, run.stopped ? 'error' : 'success', run.stopped ? 12000 : 5000);
-            this.renameFetch();
+            await this.renameFetch();
+            if (id === this.renameInstanceId) await this._renameRecheck();
           }
         }
       } catch (e) {

@@ -15,6 +15,14 @@ import (
 	"clonarr/internal/core"
 )
 
+// errNote is ": <error>" for the end of a log line, or nothing.
+func errNote(e string) string {
+	if e == "" {
+		return ""
+	}
+	return ": " + e
+}
+
 func (s *Server) handleRenameScanStart(w http.ResponseWriter, r *http.Request) {
 	inst, ok := s.Core.Config.GetInstance(r.PathValue("id"))
 	if !ok {
@@ -44,7 +52,12 @@ func (s *Server) handleRenameScanStart(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
-	scan, err := s.Core.RenameScans.Start(ctx, inst.ID, inst.Type, client, opt, cancel)
+	scan, err := s.Core.RenameScans.Start(ctx, inst.ID, inst.Type, client, opt, func() {
+		cancel()
+		if sc := s.Core.RenameScans.Get(inst.ID); sc != nil {
+			log.Printf("rename: check of %s ended: %d of %d checked, %d listed%s", inst.Name, sc.Done, sc.Total, len(sc.Items), errNote(sc.Error))
+		}
+	})
 	if err != nil {
 		cancel()
 		if errors.Is(err, core.ErrScanRunning) {
