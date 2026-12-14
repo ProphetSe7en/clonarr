@@ -269,9 +269,9 @@ export default {
         if (id !== this.renameInstanceId) return;
         this._renamePollMissed = 0;
         this.renameScan = scan.never ? null : scan;
-        // Each instance shows the options of its own last check; one that
-        // was never checked starts from the defaults.
-        this.renameOpts = scan.options ? { ...RENAME_DEFAULTS, ...scan.options } : { ...RENAME_DEFAULTS };
+        // Each instance keeps the options last used here, else those of its
+        // last check (which can be an automatic one), else the defaults.
+        this.renameOpts = { ...RENAME_DEFAULTS, ...((this._renameOwnOpts || {})[id] || scan.options) };
         if (scan.running) this._renameStartPoll(); else this._renameStopPoll();
         if (!scan.running && scan.finished && this.renamePicksFor !== scan.started) this.renameDefaultPicks();
       } catch (e) {
@@ -283,9 +283,10 @@ export default {
     },
 
     async startRenameCheck() {
-      if (this.renameStarting) return;
       const id = this.renameInstanceId;
-      this.renameStarting = true;
+      if (this.renameStarting === id) return;
+      this.renameStarting = id;
+      this._renameOwnOpts = { ...this._renameOwnOpts, [id]: { ...this.renameOpts } };
       try {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/rename/scan', {
           method: 'POST',
@@ -294,7 +295,10 @@ export default {
         });
         if (!resp.ok) {
           const err = await resp.json().catch(() => ({}));
-          this.showToast(err.error || 'Could not start the check', 'error', 8000);
+          if (id !== this.renameInstanceId) return;
+          // One is going already, started elsewhere: follow it.
+          if (resp.status === 409) await this.renameFetch();
+          if (!(this.renameScan && this.renameScan.running)) this.showToast(err.error || 'Could not start the check', 'error', 8000);
           return;
         }
         const scan = await resp.json();
@@ -307,7 +311,7 @@ export default {
       } catch (e) {
         this.showToast('Could not start the check: ' + e.message, 'error', 8000);
       } finally {
-        this.renameStarting = false;
+        if (this.renameStarting === id) this.renameStarting = false;
       }
     },
 
@@ -540,8 +544,12 @@ export default {
           if (wasRunning) {
             const failed = run.stopped ? ' It stopped: ' + run.stopped : '';
             this.showToast('Rename run finished.' + failed, run.stopped ? 'error' : 'success', run.stopped ? 12000 : 5000);
+            const opts = this.renameOpts; // may have been changed during the run
             await this.renameFetch();
-            if (id === this.renameInstanceId) await this._renameRecheck();
+            if (id === this.renameInstanceId) {
+              this.renameOpts = opts;
+              await this._renameRecheck();
+            }
           }
         }
       } catch (e) {
