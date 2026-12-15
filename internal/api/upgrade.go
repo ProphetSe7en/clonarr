@@ -335,9 +335,10 @@ func (s *Server) upgradeOtherBusy(instanceID string) error {
 // errUpgradeFollowing: a run cannot start in the moments a grab follow-up takes.
 var errUpgradeFollowing = errors.New("upgrade search is checking earlier grabs on this instance; try again in a moment")
 
-// upgradeRetry makes an automatic run due again at once, so a run that met a
-// grab follow-up starts a minute later instead of an interval later.
-func (s *Server) upgradeRetry(inst core.Instance) {
+// upgradeRetry makes an automatic run due again from at (at once when zero),
+// so a run that could not start for a moment starts a minute later instead of
+// an interval later, and keeps its place in the line of runs waiting.
+func (s *Server) upgradeRetry(inst core.Instance, at time.Time) {
 	upgradeSchedMu.Lock()
 	defer upgradeSchedMu.Unlock()
 	set, ok, err := s.Core.Library.UpgradeSettingsFor(inst.ID)
@@ -345,7 +346,11 @@ func (s *Server) upgradeRetry(inst core.Instance) {
 		return
 	}
 	now := time.Now().UTC()
-	if err := s.Core.Library.SetUpgradeSchedule(inst.ID, core.UpgradeSchedule{Next: &now}); err != nil {
+	if at.IsZero() || at.After(now) {
+		at = now
+	}
+	at = at.UTC()
+	if err := s.Core.Library.SetUpgradeSchedule(inst.ID, core.UpgradeSchedule{Next: &at}); err != nil {
 		log.Printf("upgrade: could not save the schedule for %s: %v", inst.Name, err)
 	}
 }
@@ -364,21 +369,7 @@ func (s *Server) RunUpgradeSchedule() {
 	if len(s.Core.UpgradeRuns.Running()) > 0 {
 		return
 	}
-	type candidate struct {
-		inst core.Instance
-		at   time.Time
-	}
-	var due []candidate
-	for _, inst := range s.Core.Config.Get().Instances {
-		if inst.Type != "radarr" && inst.Type != "sonarr" {
-			continue
-		}
-		if at, ok := s.upgradeDueAt(inst); ok {
-			due = append(due, candidate{inst, at})
-		}
-	}
-	sort.SliceStable(due, func(i, j int) bool { return due[i].at.Before(due[j].at) })
-	for _, c := range due {
+	for _, c := range s.upgradeDueOrder() {
 		if !s.upgradeDue(c.inst) {
 			continue
 		}
@@ -389,14 +380,36 @@ func (s *Server) RunUpgradeSchedule() {
 			return
 		case errors.As(err, &other):
 			// A search started by hand in the meantime: keep the turn.
-			s.upgradeRetry(c.inst)
+			s.upgradeRetry(c.inst, c.at)
 			return
 		case errors.Is(err, errUpgradeFollowing):
-			s.upgradeRetry(c.inst)
+			s.upgradeRetry(c.inst, c.at)
 		default:
 			log.Printf("upgrade: automatic run on %s did not start: %v", c.inst.Name, err)
 		}
 	}
+}
+
+// upgradeCandidate is an instance that may be due, and since when.
+type upgradeCandidate struct {
+	inst core.Instance
+	at   time.Time
+}
+
+// upgradeDueOrder lists the instances that may be due, the one due longest
+// first. Changes nothing.
+func (s *Server) upgradeDueOrder() []upgradeCandidate {
+	var due []upgradeCandidate
+	for _, inst := range s.Core.Config.Get().Instances {
+		if inst.Type != "radarr" && inst.Type != "sonarr" {
+			continue
+		}
+		if at, ok := s.upgradeDueAt(inst); ok {
+			due = append(due, upgradeCandidate{inst, at})
+		}
+	}
+	sort.SliceStable(due, func(i, j int) bool { return due[i].at.Before(due[j].at) })
+	return due
 }
 
 // upgradeDueAt says, without changing anything, whether an instance may be

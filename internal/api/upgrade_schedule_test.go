@@ -33,7 +33,7 @@ func TestUpgradeScheduleRetryAndClock(t *testing.T) {
 	if !s.upgradeDue(inst) || s.upgradeDue(inst) {
 		t.Fatal("want due once")
 	}
-	s.upgradeRetry(inst)
+	s.upgradeRetry(inst, time.Time{})
 	if !s.upgradeDue(inst) {
 		t.Error("not due again after the follow-up")
 	}
@@ -136,12 +136,15 @@ func TestUpgradeOneSearchAtATime(t *testing.T) {
 		t.Errorf("a manual start should be refused: %d %v", status, err)
 	}
 	// The one due longest goes first.
-	if a, ok := s.upgradeDueAt(sonarr); !ok || !a.Equal(older) {
-		t.Errorf("sonarr due at %v %v", a, ok)
+	if order := s.upgradeDueOrder(); len(order) != 2 || order[0].inst.ID != sonarr.ID || order[1].inst.ID != radarr.ID {
+		t.Errorf("order: %+v", order)
 	}
-	if a, ok := s.upgradeDueAt(radarr); !ok || !a.Before(time.Now()) || !a.After(older) {
-		t.Errorf("radarr due at %v %v", a, ok)
+	// A run put back keeps its place in the line.
+	s.upgradeRetry(radarr, older.Add(-time.Minute))
+	if order := s.upgradeDueOrder(); len(order) != 2 || order[0].inst.ID != radarr.ID {
+		t.Errorf("a run put back should keep the time it was due from: %+v", order)
 	}
+	s.upgradeRetry(radarr, newer)
 
 	close(release)
 	<-done

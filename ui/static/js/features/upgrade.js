@@ -212,9 +212,10 @@ export default {
 
     upgradeNextAutoText() {
       if (!this.upgradeNextAuto) return '';
-      const other = this.upgradeElsewhere();
-      if (other && Date.parse(this.upgradeNextAuto) <= Date.now()) {
-        return 'Next automatic run: due, waiting for the search on ' + other + ' to finish.';
+      if (Date.parse(this.upgradeNextAuto) <= Date.now()) {
+        const other = this.upgradeElsewhere();
+        return other ? 'Next automatic run: due, waiting for the search on ' + other + ' to finish.'
+          : 'Next automatic run: due, starts within a minute.';
       }
       return 'Next automatic run: ' + new Date(this.upgradeNextAuto).toLocaleString() + '.';
     },
@@ -299,6 +300,10 @@ export default {
           // tab): the list on the page is from before it.
           const was = this.upgradeActive.some(r => r.instanceId === this.upgradeFor);
           if (was && !now.some(r => r.instanceId === this.upgradeFor)) this._upgradePlanAt = 0;
+          // A run on another instance ended: this one's automatic run may
+          // have been waiting for it, so read its schedule again.
+          const elsewhere = l => l.some(r => r.instanceId !== this.upgradeFor);
+          if (this.upgradeFor && elsewhere(this.upgradeActive) && !elsewhere(now)) this.loadUpgradeState(this.upgradeFor);
           this.upgradeActive = now;
           // A run on the shown instance started elsewhere (another tab):
           // read it so the card shows it and follows it to the end.
