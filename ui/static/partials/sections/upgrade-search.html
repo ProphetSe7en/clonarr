@@ -95,7 +95,7 @@
                   <label class="up-check"><input type="checkbox" x-model="upgradeSet.auto"> <span>Every</span>
                     <input type="number" class="input up-num" min="1" :max="upgradeLimits.maxEveryHours || 168" x-model="upgradeSet.everyHours" :disabled="!upgradeSet.auto" aria-label="Hours between automatic runs">
                     <span>hours</span></label>
-                  <span class="up-help">Off: only Search now searches. The first automatic run is one interval after saving.</span>
+                  <span class="up-help">Off: only Search now searches. The first automatic run is one interval after saving. One search runs at a time on all instances: a run that is due while another instance searches waits and starts when that one is done.</span>
                 </div>
                 <label class="up-field">
                   <span class="up-label">Stop after this many searches grab</span>
@@ -178,7 +178,7 @@
                       <button type="button" class="btn btn-sm" :disabled="!!upgradePlanLoading || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
                               @click="loadUpgradePlan()" x-text="upgradePlan ? 'Refresh' : 'Show next run'"></button>
                       <button type="button" class="btn btn-sm btn-primary" x-show="upgradePlan && !upgradePlan.skipped && upgradePlan.searching > 0"
-                              :disabled="upgradeActiveHere() || !!upgradePlanLoading || upgradeDirty() || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
+                              :disabled="upgradeActiveHere() || !!upgradeElsewhere() || !!upgradePlanLoading || upgradeDirty() || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
                               @click="upgradeOpenConfirm()">Search now</button>
                     </div>
                   </template>
@@ -257,7 +257,8 @@
                   </template>
 
               <div class="up-help">The list only reads. Search now searches this batch through the instance and tags each one searched.</div>
-              <div class="up-auto-next" x-show="upgradeNextAuto" x-text="upgradeNextAuto ? 'Next automatic run: ' + new Date(upgradeNextAuto).toLocaleString() + '.' : ''"></div>
+              <div class="up-auto-next" x-show="!!upgradeElsewhere() && !upgradeRunningHere()" x-text="'Upgrade Search is running on ' + upgradeElsewhere() + '. One search runs at a time on all instances, so the indexers are not searched twice at once: this one can search when that one is done.'"></div>
+              <div class="up-auto-next" x-show="upgradeNextAuto" x-text="upgradeNextAutoText()"></div>
               <div class="up-state" x-show="upgradeState && (upgradeState.searching || (upgradeState.pending && upgradeState.pending.length))">
                 <span x-show="upgradeState && upgradeState.searching" x-text="upgradeState && upgradeState.searching ? 'The last run stopped while ' + upgradeState.searching.title + ' was still being searched; the next run finishes it first.' : ''"></span>
                 <span x-show="upgradeState && upgradeState.pending && upgradeState.pending.length" x-text="upgradeState && upgradeState.pending ? upgradeState.pending.length + ' earlier ' + (upgradeState.pending.length === 1 ? 'grab is' : 'grabs are') + ' followed until they import; the next run reports them.' : ''"></span>
@@ -371,6 +372,7 @@
                   <span x-text="upgradeSet && upgradeSet.order === 'score-lowest' ? 'Reading the list from the instance, with the score of every file. This takes a few seconds.' : 'Reading the list from the instance…'"></span>
                 </div>
                 <div class="rn-error" x-show="!upgradeConfirmLoading && upgradePlanError" x-text="upgradePlanError"></div>
+                <p class="up-help" x-show="!upgradeConfirmLoading && !!upgradeElsewhere()" x-text="'Upgrade Search is running on ' + upgradeElsewhere() + '. One search runs at a time on all instances: search here when that one is done.'"></p>
                 <p class="up-help" x-show="!upgradeConfirmLoading && !upgradePlanError && upgradePlan && (upgradePlan.skipped || !upgradePlan.searching)"
                    x-text="upgradePlan && upgradePlan.skipped ? 'Nothing is searched now: ' + upgradePlan.skipped + '.' : 'Nothing to search with these settings right now.'"></p>
                 <div x-show="upgradeCanSearch()">

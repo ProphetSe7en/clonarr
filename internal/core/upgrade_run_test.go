@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -583,6 +584,18 @@ func TestUpgradeRunStopDuringWait(t *testing.T) {
 		UpgradeRunDeps{Store: h.store}); err != ErrUpgradeBusy {
 		t.Errorf("a second run should be refused: %v", err)
 	}
+	// One search at a time on all instances.
+	var other *UpgradeOtherBusyError
+	if _, err := h.ur.StartRun(context.Background(), "other", "sonarr", f, UpgradeSettings{Count: 2}.Normalize(),
+		UpgradeRunDeps{Store: h.store}); !errors.As(err, &other) || other.InstanceID != "inst" {
+		t.Errorf("a run on another instance should be refused: %v", err)
+	}
+	if got := h.ur.RunningElsewhere("other"); got != "inst" {
+		t.Errorf("running elsewhere: %q", got)
+	}
+	if got := h.ur.RunningElsewhere("inst"); got != "" {
+		t.Errorf("its own run is not elsewhere: %q", got)
+	}
 	if got := h.ur.Running(); len(got) != 1 || got[0].InstanceID != "inst" || got[0].AppType != "radarr" || got[0].Total != 2 {
 		t.Errorf("running while searching: %+v", got)
 	}
@@ -590,6 +603,9 @@ func TestUpgradeRunStopDuringWait(t *testing.T) {
 	<-done
 	if got := h.ur.Running(); len(got) != 0 {
 		t.Errorf("nothing should be running once stopped: %+v", got)
+	}
+	if got := h.ur.RunningElsewhere("other"); got != "" {
+		t.Errorf("nothing runs elsewhere once stopped: %q", got)
 	}
 	r := h.ur.GetRun("inst")
 	if !r.Cancelled || r.StoppedAt != "Alpha" {

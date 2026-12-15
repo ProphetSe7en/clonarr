@@ -234,6 +234,9 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 	if run := s.Core.UpgradeRuns.GetRun(inst.ID); run != nil && run.Running {
 		return nil, http.StatusConflict, core.ErrUpgradeBusy
 	}
+	if other := s.Core.UpgradeRuns.RunningElsewhere(inst.ID); other != "" {
+		return nil, http.StatusConflict, s.upgradeOtherBusy(other)
+	}
 	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
 	// Searching changes the library: only on an instance that answers now.
 	if _, err := client.TestConnection(); err != nil {
@@ -292,6 +295,10 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 		if errors.Is(err, core.ErrUpgradeBusy) {
 			return nil, http.StatusConflict, err
 		}
+		var other *core.UpgradeOtherBusyError
+		if errors.As(err, &other) {
+			return nil, http.StatusConflict, s.upgradeOtherBusy(other.InstanceID)
+		}
 		return nil, http.StatusBadRequest, err
 	}
 	runID <- run.ID
@@ -307,6 +314,22 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 	}
 	log.Printf("upgrade: run %s %s on %s (%d per run)", run.ID, how, inst.Name, set.Count)
 	return run, http.StatusOK, nil
+}
+
+// errUpgradeOtherBusy: a run is going on another instance.
+type errUpgradeOtherBusy struct{ name string }
+
+func (e errUpgradeOtherBusy) Error() string {
+	return "upgrade search is running on " + e.name + ". One search runs at a time, so the indexers are not searched twice at once; start this one when that one is done"
+}
+
+// upgradeOtherBusy names the instance whose run is going.
+func (s *Server) upgradeOtherBusy(instanceID string) error {
+	name := "another instance"
+	if other, ok := s.Core.Config.GetInstance(instanceID); ok {
+		name = other.Name
+	}
+	return errUpgradeOtherBusy{name: name}
 }
 
 // errUpgradeFollowing: a run cannot start in the moments a grab follow-up takes.
@@ -331,22 +354,70 @@ func (s *Server) upgradeRetry(inst core.Instance) {
 // their read and write of an instance's settings and schedule.
 var upgradeSchedMu sync.Mutex
 
-// RunUpgradeSchedule starts the automatic runs that are due. Called every
-// minute. A run that cannot start (the instance does not answer, a run is
-// going) waits for the next interval, as a missed cron run would.
+// RunUpgradeSchedule starts an automatic run that is due. Called every
+// minute. One search runs at a time on all instances, so the indexers behind
+// them are not searched by two at once: while one runs, the others that are
+// due wait and keep their turn, and the one due longest goes first. A run
+// that cannot start for another reason (the instance does not answer) waits
+// for the next interval, as a missed cron run would.
 func (s *Server) RunUpgradeSchedule() {
+	if len(s.Core.UpgradeRuns.Running()) > 0 {
+		return
+	}
+	type candidate struct {
+		inst core.Instance
+		at   time.Time
+	}
+	var due []candidate
 	for _, inst := range s.Core.Config.Get().Instances {
 		if inst.Type != "radarr" && inst.Type != "sonarr" {
 			continue
 		}
-		if s.upgradeDue(inst) {
-			if _, _, err := s.startUpgradeRun(inst, true); errors.Is(err, errUpgradeFollowing) {
-				s.upgradeRetry(inst)
-			} else if err != nil {
-				log.Printf("upgrade: automatic run on %s did not start: %v", inst.Name, err)
-			}
+		if at, ok := s.upgradeDueAt(inst); ok {
+			due = append(due, candidate{inst, at})
 		}
 	}
+	sort.SliceStable(due, func(i, j int) bool { return due[i].at.Before(due[j].at) })
+	for _, c := range due {
+		if !s.upgradeDue(c.inst) {
+			continue
+		}
+		_, _, err := s.startUpgradeRun(c.inst, true)
+		var other errUpgradeOtherBusy
+		switch {
+		case err == nil:
+			return
+		case errors.As(err, &other):
+			// A search started by hand in the meantime: keep the turn.
+			s.upgradeRetry(c.inst)
+			return
+		case errors.Is(err, errUpgradeFollowing):
+			s.upgradeRetry(c.inst)
+		default:
+			log.Printf("upgrade: automatic run on %s did not start: %v", c.inst.Name, err)
+		}
+	}
+}
+
+// upgradeDueAt says, without changing anything, whether an instance may be
+// due and since when. A schedule upgradeDue has to put right counts too,
+// with a zero time; upgradeDue decides.
+func (s *Server) upgradeDueAt(inst core.Instance) (time.Time, bool) {
+	upgradeSchedMu.Lock()
+	defer upgradeSchedMu.Unlock()
+	set, configured, err := s.Core.Library.UpgradeSettingsFor(inst.ID)
+	if err != nil || !configured || !set.Auto {
+		return time.Time{}, false
+	}
+	sc, err := s.Core.Library.UpgradeScheduleFor(inst.ID)
+	if err != nil {
+		return time.Time{}, false
+	}
+	now := time.Now()
+	if sc.Next == nil || sc.Next.After(now.Add(time.Duration(set.EveryHours)*time.Hour+time.Minute)) {
+		return time.Time{}, true
+	}
+	return *sc.Next, !now.Before(*sc.Next)
 }
 
 // upgradeDue says whether an instance's automatic run is due, and if so

@@ -200,7 +200,23 @@ export default {
 
     upgradeCanSearch() {
       const p = this.upgradePlan;
-      return !this.upgradeConfirmLoading && !this.upgradePlanLoading && !this.upgradeActiveHere() && !this.upgradePlanError && !!p && !p.skipped && p.searching > 0;
+      return !this.upgradeConfirmLoading && !this.upgradePlanLoading && !this.upgradeActiveHere() && !this.upgradeElsewhere() && !this.upgradePlanError && !!p && !p.skipped && p.searching > 0;
+    },
+
+    // The name of another instance searching now, or ''. One search runs at
+    // a time on all instances, so the indexers are not searched twice at once.
+    upgradeElsewhere() {
+      const r = this.upgradeActive.find(x => x.instanceId !== this.upgradeFor);
+      return r ? this.upgradeActiveName(r) : '';
+    },
+
+    upgradeNextAutoText() {
+      if (!this.upgradeNextAuto) return '';
+      const other = this.upgradeElsewhere();
+      if (other && Date.parse(this.upgradeNextAuto) <= Date.now()) {
+        return 'Next automatic run: due, waiting for the search on ' + other + ' to finish.';
+      }
+      return 'Next automatic run: ' + new Date(this.upgradeNextAuto).toLocaleString() + '.';
     },
 
     async startUpgradeRun() {

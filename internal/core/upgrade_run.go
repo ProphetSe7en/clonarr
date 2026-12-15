@@ -290,6 +290,15 @@ func (r *UpgradeRun) copy() *UpgradeRun {
 // ErrUpgradeBusy is returned when a run is already going for the instance.
 var ErrUpgradeBusy = errors.New("an upgrade search is already running for this instance")
 
+// UpgradeOtherBusyError is returned when a run is going on another
+// instance. One search runs at a time on all instances, so the indexers
+// behind them are not searched by two at once.
+type UpgradeOtherBusyError struct{ InstanceID string }
+
+func (e *UpgradeOtherBusyError) Error() string {
+	return "an upgrade search is running on another instance"
+}
+
 // UpgradeRunner holds the latest run per instance.
 type UpgradeRunner struct {
 	mu     sync.Mutex
@@ -354,6 +363,29 @@ func (ur *UpgradeRunner) Running() []UpgradeRunning {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].InstanceID < out[j].InstanceID })
 	return out
+}
+
+// RunningElsewhere returns the id of another instance with a run going, or
+// "" when there is none.
+func (ur *UpgradeRunner) RunningElsewhere(instanceID string) string {
+	ur.mu.Lock()
+	defer ur.mu.Unlock()
+	return ur.runningElsewhere(instanceID)
+}
+
+// runningElsewhere is RunningElsewhere; ur.mu must be held.
+func (ur *UpgradeRunner) runningElsewhere(instanceID string) string {
+	ids := make([]string, 0, len(ur.runs))
+	for id, st := range ur.runs {
+		if id != instanceID && st.run.Running {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	sort.Strings(ids)
+	return ids[0]
 }
 
 // Forget drops an instance's run (instance deleted).
@@ -433,6 +465,10 @@ func (ur *UpgradeRunner) StartRun(shutdown context.Context, instanceID, appType 
 	if st := ur.runs[instanceID]; st != nil && st.run.Running {
 		ur.mu.Unlock()
 		return nil, ErrUpgradeBusy
+	}
+	if other := ur.runningElsewhere(instanceID); other != "" {
+		ur.mu.Unlock()
+		return nil, &UpgradeOtherBusyError{InstanceID: other}
 	}
 	stopCtx, cancel := context.WithCancel(shutdown)
 	run := &UpgradeRun{
