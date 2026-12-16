@@ -5,6 +5,7 @@
            x-effect="if (currentSection === 'media-management' && getMediaTab(activeAppType) === 'upgrade') upgradeEnsure(mediaInstanceId[activeAppType])">
         <div style="font-size:18px;font-weight:600;margin-bottom:4px">Upgrade Search</div>
         <div class="up-intro">Searches your library for better releases a few at a time, until everything has been searched, then starts over. Each searched <span x-text="upgradeNoun(false)"></span> gets a tag in <span x-text="activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span>, so the rotation survives a restart. Based on riyu963's upgrade search script.</div>
+        <div class="up-warn"><strong>Go easy on your indexers.</strong> Each search goes to every indexer the instance uses, and many indexers limit how many searches an account may make per day. Keep Searches per run small and the hours between automatic runs long, at least until you know what your indexers allow. Only one search runs at a time across all instances.</div>
 
         {{template "layout/media-management-header" .}}
 

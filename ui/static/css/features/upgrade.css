@@ -1,6 +1,8 @@
 /* Upgrade Search (Media Management > Upgrade Search). Reuses the rename
    check's list, progress and message classes (rename.css). */
 .up-intro { font-size: 13px; color: var(--text-muted); margin-bottom: 16px; line-height: 1.5; max-width: 900px; }
+.up-warn { font-size: 12.5px; line-height: 1.5; max-width: 900px; color: var(--accent-orange-bright); background: var(--accent-orange-bg); border: 1px solid var(--accent-orange-strong); border-radius: 8px; padding: 7px 12px; margin: -6px 0 16px; }
+.up-warn strong { font-weight: 600; }
 .up-card { padding: 16px; margin-bottom: 14px; }
 .up-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .up-card-title { font-size: 14px; font-weight: 600; color: var(--text-primary); margin-bottom: 10px; }
