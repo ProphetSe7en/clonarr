@@ -82,7 +82,7 @@ Changing the naming scheme affects how Radarr and Sonarr name files from then on
 
 At the top of the Naming page, **Do my files need renaming?** has a **Check files** button. Clonarr asks Radarr or Sonarr which files and folders would get a new name under your current scheme and lists them, old name next to new. The check renames nothing.
 
-Tick what you want and click **Rename picked**. The rename goes through Radarr or Sonarr and runs in the background. Clonarr logs every old name first, including subtitles and other extra files renamed along with a movie or episode, because Radarr and Sonarr cannot give an old name back.
+Tick what you want and click **Rename picked**. The rename goes through Radarr or Sonarr and runs in the background. Clonarr logs every old name, including subtitles and other extra files renamed along with a movie or episode when it can see them, because Radarr and Sonarr cannot give an old name back.
 
 Some changes are marked **Look first**, for example an item whose folder has another ID or year than in Radarr or Sonarr, a file whose new name points to another episode, or an episode title that would become "TBA". They are not ticked unless you tick them yourself.
 
@@ -97,11 +97,11 @@ Under **Automatic rename** on the same page, rename can run daily, weekly or mon
 3. **Search now** runs it. Each search is waited for before the next starts. **History** shows what was searched, what was grabbed, the score before and after, and whether it imported.
 4. To run it on a schedule, tick **Run automatically** and pick the hours between runs.
 
-Every search goes to all the indexers of the instance, and many indexers limit searches per day. Start small: a few per run and several hours between runs. If you use Upgrade Search on more than one instance, only one searches at a time; the others wait their turn.
+Every search goes to all the indexers of the instance, and many indexers limit searches per day. Start small: a few per run and several hours between runs. If you use Upgrade Search on more than one instance, only one searches at a time: an automatic run that is due waits its turn, and **Search now** on another instance has to wait until the running search is done.
 
 ## Overview
 
-**Overview**, first under Library in the menu, shows what your library holds per instance in cards: totals, what is missing, resolution, source, HDR and Dolby Vision, audio, how many files are below the minimum score, and the latest rename and Upgrade Search runs. **Customize** picks which cards you see.
+**Overview**, first under Library in the menu, shows what your library holds per instance in cards: totals, what is missing, resolution, source, HDR and Dolby Vision, audio, how many files are below the minimum score, recent Upgrade Search runs, and when automatic rename runs next. **Customize** picks which cards you see.
 
 ## Before you clean up
 

@@ -9,7 +9,7 @@ Clonarr now works on your library, not only on Radarr and Sonarr settings. It ca
 The Naming page has a new **Do my files need renaming?** check. It asks Radarr or Sonarr which files and folders would get a new name under your current naming scheme, and lists them with the old and new name side by side. Nothing is renamed by the check.
 
 - **Pick what to rename.** Tick the movies, series or single files you want, and Clonarr renames them through Radarr or Sonarr. The rename runs in the background with a small progress box, so you can keep working.
-- **Every old name is kept.** Clonarr logs the old name of each file and folder before it asks Radarr or Sonarr to rename it, including subtitles and other extra files that are renamed along with a movie or episode. Radarr and Sonarr cannot give an old name back, so this log is the only record of it.
+- **Every old name is kept.** Clonarr logs the old name of each file and folder you picked before it asks Radarr or Sonarr to rename it, and afterwards the old names of subtitles and other extra files renamed along with them, when it can see them. Radarr and Sonarr cannot give an old name back, so this log is the only record of it.
 - **Rename automatically.** Rename can run daily, weekly or monthly at a time you choose, with a limit on how many items one run renames.
 - **Some renames wait for you.** Changes that need a look first are marked in the check and never renamed by an automatic run, for example an item whose folder has another ID or year than in Radarr or Sonarr, a file whose new name points to another episode, or an episode title that would become "TBA". You can still pick them and rename them yourself.
 - **After a naming change,** Clonarr offers to check your files, so you can see what the new scheme renames before anything happens.
@@ -19,7 +19,7 @@ The Naming page has a new **Do my files need renaming?** check. It asks Radarr o
 A new **Upgrade Search** tab under Media Management searches your library for better releases a few at a time, until everything has been searched, then starts over. Each movie or series it searches gets a tag in Radarr or Sonarr, so it carries on where it left off after a restart.
 
 - **Choose what to search:** everything, only what is below the cutoff, or only what is missing; monitored or not; by tag; and leave out anything released in the last few days. Search in name order, by date added, or lowest custom format score first.
-- **Sonarr:** search whole seasons, or only the seasons with episodes listed under Wanted, as Sonarr's own Wanted search does. Seasons still airing can be left out.
+- **Sonarr:** with Below cutoff or Missing, only the seasons with listed episodes are searched, either with one season search each, or like Sonarr's own Wanted search, with an episode search for a season that has just one listed episode. Seasons still airing can be left out.
 - **See the next run before it happens.** The Next run card lists what the next run will search, and why anything is held back, for example a download already in the queue.
 - **Search now, or on a schedule** every few hours. Each search is waited for before the next one starts, with a pause in between, and a run can stop after a number of grabs.
 - **History** shows each search, what was grabbed, the score before and after, and whether it imported.
@@ -30,7 +30,7 @@ Every search goes to all the indexers of the instance, and many indexers limit h
 
 ### New: Overview
 
-A new **Overview** page, first under Library in the menu, shows your library in cards: how many movies, series and episodes you have, what is missing or waiting, resolution, source, HDR and Dolby Vision, Atmos and lossless audio, how many files are below the profile's minimum score, and what the last rename and upgrade search runs did. A card can also split its numbers by tags you choose.
+A new **Overview** page, first under Library in the menu, shows your library in cards: how many movies, series and episodes you have, what is missing or waiting, resolution, source, HDR and Dolby Vision, Atmos and lossless audio, how many files are below the profile's minimum score, what Upgrade Search has done lately, and whether automatic rename is on and when it runs next. A card can also split its numbers by tags you choose.
 
 ### New: Notifications for rename and Upgrade Search
 

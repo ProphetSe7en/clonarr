@@ -18,7 +18,7 @@ The menu has three parts: **Library** (your library and what you sync to it), **
 
 ### Overview
 
-- **Overview:** what your library holds per instance, in cards: totals, what is missing, resolution, source, HDR and Dolby Vision, audio, files below the minimum score, and the latest rename and Upgrade Search runs. Pick which cards you see.
+- **Overview:** what your library holds per instance, in cards: totals, what is missing, resolution, source, HDR and Dolby Vision, audio, files below the minimum score, recent Upgrade Search runs, and when automatic rename runs next. Pick which cards you see.
 
 ### Profiles
 
@@ -41,7 +41,7 @@ The menu has three parts: **Library** (your library and what you sync to it), **
 - **Quality Definitions:** the guide's file sizes per quality, or your own values, with optional auto-sync.
 - **Quality sizes on Sonarr v5:** Sonarr v5 keeps sizes on each quality profile, so the profile editor gets a **Quality size** tab: follow the size set the guide names for the profile, pick a set, or use your own values.
 - **Naming:** the guide's folder and file naming schemes, including Plex, Emby and Jellyfin variants. Each naming format can be kept in sync automatically.
-- **Rename:** check which files and folders would get a new name under your naming scheme, pick what to rename, and rename it through Radarr or Sonarr. Every old name is logged first. Rename can also run daily, weekly or monthly; changes that need a look first are left for you.
+- **Rename:** check which files and folders would get a new name under your naming scheme, pick what to rename, and rename it through Radarr or Sonarr. Every old name is logged. Rename can also run daily, weekly or monthly; changes that need a look first are left for you.
 - **Upgrade Search:** search your library for better releases a few at a time, until everything has been searched, then start over. Filter by cutoff, missing, tags and more, see the next run before it happens, run it now or every few hours, and follow each grab until it imports. Only one instance searches at a time, so your indexers are not searched twice at once.
 
 ### Keeping things up to date
