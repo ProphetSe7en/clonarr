@@ -2155,7 +2155,6 @@ export default {
       delete this._profileScoreCache[cacheKey];
       const profileData = this.sandboxScoringProfile(appType, await this.fetchProfileScores(sb.profileKey, appType));
       sb.results = sb.results.map(res => this.applyScoring(res, profileData));
-      this._sbTouch(appType); // invalidate the virtualized-results memo so new scores render now
       // Re-score compare profile too
       if (sb.compareKey) this.rescoreCompare(appType);
     },
@@ -2261,11 +2260,9 @@ export default {
       const sb = this.sandbox[appType];
       if (!sb.editOriginal || !sb.results?.length) return;
       const modified = this.sandboxScoringProfile(appType, sb.editOriginal);
+      // A new array, so the memoized sort (keyed on the array) picks up the
+      // new scores without a re-sort.
       sb.results = sb.results.map(res => this.applyScoring(res, modified));
-      // Invalidate the virtualized-results memo so the new scores show without
-      // needing a sort/filter change to bump the cache key. Without this, adding
-      // an additional CF (or editing a score) only takes effect after a re-sort.
-      this._sbTouch(appType);
     },
 
     _sandboxCFCache: {},
@@ -2451,6 +2448,7 @@ export default {
           // matchedCFs. We deliberately ignore "skipped" entries (race
           // where another tab added the same CF) - the re-parse picks
           // up whatever is there.
+          let result;
           try {
             const body = {};
             if (trashIds.length > 0) body.trashIds = trashIds;
@@ -2464,7 +2462,14 @@ export default {
               this.showToast('Failed to add CFs to ' + instName + '.', 'error', 5000);
               return;
             }
-            const result = await r.json();
+            result = await r.json();
+          } catch (e) {
+            this.showToast('Network error adding CFs.', 'error', 5000);
+            return;
+          }
+          // Only the request above is a network step; anything that goes wrong
+          // below is reported as what it is, not as a network error.
+          try {
             const addedN = (result.added || []).length;
             const skippedN = (result.skipped || []).length;
             const failedN = (result.failed || []).length;
@@ -2478,7 +2483,8 @@ export default {
             await this._reparseSandboxResults(appType);
             this.applySandboxEdit(appType);
           } catch (e) {
-            this.showToast('Network error adding CFs.', 'error', 5000);
+            console.error('sandbox add CFs:', e);
+            this.showToast('The custom formats were added to ' + instName + ', but the sandbox could not update its scores: ' + (e?.message || e), 'error', 8000);
           }
         },
         onSecondary: () => {
