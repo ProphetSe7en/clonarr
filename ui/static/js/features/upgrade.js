@@ -219,6 +219,24 @@ export default {
       return '';
     },
 
+    // What the automatic-run fields add up to, in one line.
+    upgradeScheduleText() {
+      const f = this.upgradeSet;
+      if (!f || !f.auto) return 'Off: only Search now searches.';
+      const h = parseInt(f.everyHours, 10) || 0;
+      if (h < 1) return '';
+      const hours = h === 1 ? 'hour' : h + ' hours';
+      if (!f.startAt) return 'Runs every ' + hours + ', the first ' + (h === 1 ? 'an hour' : hours) + ' after saving.';
+      const [hh, mm] = f.startAt.split(':').map(x => parseInt(x, 10));
+      if (isNaN(hh) || isNaN(mm)) return '';
+      const pad = (n) => String(n).padStart(2, '0');
+      const times = [];
+      for (let k = 0; k < 24 / h; k++) times.push(pad((hh + k * h) % 24) + ':' + pad(mm));
+      if (times.length === 1) return 'Runs every day at ' + times[0] + ' (clonarr\'s time).';
+      if (times.length > 6) return 'Runs every ' + hours + ' from ' + times[0] + ', round the clock (clonarr\'s time).';
+      return 'Runs at ' + times.slice(0, -1).join(', ') + ' and ' + times[times.length - 1] + ' (clonarr\'s time).';
+    },
+
     upgradeNextAutoText() {
       if (!this.upgradeNextAuto) return '';
       if (Date.parse(this.upgradeNextAuto) <= Date.now()) {

@@ -100,7 +100,7 @@
                     <input type="time" class="input up-time" x-model="upgradeSet.startAt" :disabled="!upgradeSet.auto" aria-label="Start time of the automatic runs">
                     <button type="button" class="btn btn-sm" x-show="!!upgradeSet.startAt" :disabled="!upgradeSet.auto" @click="upgradeSet.startAt = ''">Clear</button></label>
                   <span class="rn-error" x-show="upgradeStartAtProblem()" x-text="upgradeStartAtProblem()"></span>
-                  <span class="up-help">Off: only Search now searches. A start time keeps the runs on fixed times of day: 12:00 every 4 hours runs at 12, 16, 20, 00, 04 and 08. Without one, the first run is one interval after saving. Times are in clonarr's time zone; a run missed while clonarr was down runs once when it is back. Only one instance searches at a time; a due run waits its turn.</span>
+                  <span class="up-help" x-show="!upgradeStartAtProblem()" x-text="upgradeScheduleText()"></span>
                 </div>
                 <label class="up-field">
                   <span class="up-label">Stop after this many searches grab</span>
