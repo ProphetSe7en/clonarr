@@ -156,3 +156,48 @@ func TestUpgradeOneSearchAtATime(t *testing.T) {
 		}
 	}
 }
+
+// With a start time, a due run moves the schedule to the next fixed time of
+// day, also after a run missed while clonarr was down, and a schedule saved
+// under the old settings is moved onto the fixed times.
+func TestUpgradeScheduleStartAt(t *testing.T) {
+	app := setupTestApp(t)
+	app.Library = core.NewLibraryStore(t.TempDir())
+	app.UpgradeRuns = core.NewUpgradeRunner()
+	s, lib := &Server{Core: app}, app.Library
+	inst, err := app.Config.AddInstance(core.Instance{Name: "Radarr", Type: "radarr", URL: "http://10.0.0.5:7878", APIKey: "the-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := core.UpgradeSettings{Count: 1, Auto: true, EveryHours: 4, StartAt: "00:00"}.Normalize()
+	if err := lib.SetUpgradeSettings(inst.ID, set); err != nil {
+		t.Fatal(err)
+	}
+	onSlot := func(at time.Time) bool {
+		l := at.In(time.Local)
+		return l.Minute() == 0 && l.Second() == 0 && l.Hour()%4 == 0
+	}
+	// Missed a whole day: one run now, then the next fixed time.
+	missed := time.Now().Add(-26 * time.Hour).UTC()
+	_ = lib.SetUpgradeSchedule(inst.ID, core.UpgradeSchedule{Next: &missed})
+	if !s.upgradeDue(inst) {
+		t.Fatal("a missed run is not due")
+	}
+	sc, _ := lib.UpgradeScheduleFor(inst.ID)
+	if sc.Next == nil || !sc.Next.After(time.Now()) || time.Until(*sc.Next) > 4*time.Hour || !onSlot(*sc.Next) {
+		t.Fatalf("next after a missed run: %v", sc.Next)
+	}
+	// A time from before the start time was set (one interval from some
+	// moment, not on the fixed times) is moved onto them when it is further
+	// off than the next fixed time.
+	off := time.Now().Add(4*time.Hour - time.Second).UTC()
+	if want := core.UpgradeNextFrom(set, time.Now(), time.Local); off.After(want.Add(time.Minute)) {
+		_ = lib.SetUpgradeSchedule(inst.ID, core.UpgradeSchedule{Next: &off})
+		if s.upgradeDue(inst) {
+			t.Error("due at once")
+		}
+		if sc, _ := lib.UpgradeScheduleFor(inst.ID); sc.Next == nil || !onSlot(*sc.Next) {
+			t.Errorf("not moved onto the fixed times: %v", sc.Next)
+		}
+	}
+}

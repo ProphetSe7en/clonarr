@@ -133,7 +133,7 @@ export default {
       return JSON.stringify([String(this.upgradeCountInput || '').trim(), f.mode, f.order, f.monitored, n(f.ageDays),
         n(f.maxGrabs), n(f.delaySeconds), (f.searchTag || '').trim().toLowerCase(), (f.ignoreTag || '').trim().toLowerCase(),
         [...(f.tags || [])].sort(), [...(f.excludeTags || [])].sort(), [...(f.qualityProfiles || [])].sort((a, b) => a - b),
-        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours)]);
+        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours), f.startAt || '']);
     },
 
     upgradeDirty() {
@@ -208,6 +208,15 @@ export default {
     upgradeElsewhere() {
       const r = this.upgradeActive.find(x => x.instanceId !== this.upgradeFor);
       return r ? this.upgradeActiveName(r) : '';
+    },
+
+    // Why the start time cannot be saved as it stands, or ''.
+    upgradeStartAtProblem() {
+      const f = this.upgradeSet;
+      if (!f || !f.auto || !f.startAt) return '';
+      const h = parseInt(f.everyHours, 10);
+      if (!(h >= 1) || 24 % h !== 0) return 'A start time needs an interval that fits a day: 1, 2, 3, 4, 6, 8, 12 or 24 hours.';
+      return '';
     },
 
     upgradeNextAutoText() {
@@ -400,6 +409,7 @@ export default {
         maxGrabs: parseInt(this.upgradeSet.maxGrabs, 10) || 0,
         delaySeconds: parseInt(this.upgradeSet.delaySeconds, 10) || 0,
         everyHours: parseInt(this.upgradeSet.everyHours, 10) || 0,
+        startAt: (this.upgradeSet.startAt || '').trim(),
       };
       delete body.nextAuto;
       this.upgradeSaving = true;
@@ -708,7 +718,7 @@ export default {
       if ((f.excludeTags || []).length) parts.push('not: ' + f.excludeTags.join(', '));
       if ((f.qualityProfiles || []).length) parts.push(f.qualityProfiles.length + (f.qualityProfiles.length === 1 ? ' profile' : ' profiles'));
       if (parseInt(f.maxGrabs, 10) > 0) parts.push('stop after ' + f.maxGrabs + ' grabs');
-      parts.push(f.auto ? 'automatic every ' + f.everyHours + (parseInt(f.everyHours, 10) === 1 ? ' hour' : ' hours') : 'manual only');
+      parts.push(f.auto ? 'automatic every ' + f.everyHours + (parseInt(f.everyHours, 10) === 1 ? ' hour' : ' hours') + (f.startAt ? ' from ' + f.startAt : '') : 'manual only');
       return parts.join(' · ');
     },
 

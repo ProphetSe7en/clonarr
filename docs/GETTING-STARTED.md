@@ -95,7 +95,7 @@ Under **Automatic rename** on the same page, rename can run daily, weekly or mon
 1. Open **Settings** on the page and choose how many to search per run, what to search (everything, below cutoff or missing), and any filters such as tags or monitored. Save.
 2. **Show next run** lists what the next run would search, and why anything is held back.
 3. **Search now** runs it. Each search is waited for before the next starts. **History** shows what was searched, what was grabbed, the score before and after, and whether it imported.
-4. To run it on a schedule, tick **Run automatically** and pick the hours between runs.
+4. To run it on a schedule, tick **Run automatically** and pick the hours between runs. Add a **Starting at** time to keep the runs on fixed times of day, for example 12:00 every 4 hours runs at 12, 16, 20, 00, 04 and 08.
 
 Every search goes to all the indexers of the instance, and many indexers limit searches per day. Start small: a few per run and several hours between runs. If you use Upgrade Search on more than one instance, only one searches at a time: an automatic run that is due waits its turn, and **Search now** on another instance has to wait until the running search is done.
 

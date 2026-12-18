@@ -106,6 +106,11 @@ type UpgradeSettings struct {
 	// Auto runs the search on its own every EveryHours hours.
 	Auto       bool `json:"auto,omitempty"`
 	EveryHours int  `json:"everyHours,omitempty"`
+	// StartAt (HH:MM, local time) puts the automatic runs on fixed times of
+	// day: StartAt, then every EveryHours hours round the clock. Empty: the
+	// first run is one interval after saving. Needs an interval that fits a
+	// day (1, 2, 3, 4, 6, 8, 12 or 24 hours).
+	StartAt string `json:"startAt,omitempty"`
 }
 
 // Automatic runs: every 1 to 168 hours, 6 by default.
@@ -152,7 +157,46 @@ func (s UpgradeSettings) Normalize() UpgradeSettings {
 	if s.EveryHours == 0 {
 		s.EveryHours = UpgradeDefaultEveryHours
 	}
+	s.StartAt = strings.TrimSpace(s.StartAt)
 	return s
+}
+
+// startClock parses StartAt; ok false when it is empty or not HH:MM.
+func (s UpgradeSettings) startClock() (h, m int, ok bool) {
+	if s.StartAt == "" {
+		return 0, 0, false
+	}
+	t, err := time.Parse("15:04", s.StartAt)
+	if err != nil {
+		return 0, 0, false
+	}
+	return t.Hour(), t.Minute(), true
+}
+
+// UpgradeNextFrom is when the next automatic run comes after now: the next
+// fixed time of day when StartAt is set, otherwise one interval from now.
+func UpgradeNextFrom(s UpgradeSettings, now time.Time, loc *time.Location) time.Time {
+	every := s.EveryHours
+	if every < 1 {
+		every = UpgradeDefaultEveryHours
+	}
+	h, m, ok := s.startClock()
+	if !ok || 24%every != 0 {
+		return now.Add(time.Duration(every) * time.Hour).UTC()
+	}
+	t := now.In(loc)
+	var best time.Time
+	// The slots of yesterday, today and tomorrow, by the clock on the wall,
+	// so a daylight saving change does not move them.
+	for day := -1; day <= 1; day++ {
+		for k := 0; k < 24/every; k++ {
+			c := time.Date(t.Year(), t.Month(), t.Day()+day, h+k*every, m, 0, 0, loc)
+			if c.After(t) && (best.IsZero() || c.Before(best)) {
+				best = c
+			}
+		}
+	}
+	return best.UTC()
 }
 
 func normalizeTagLabels(in []string) []string {
@@ -224,6 +268,14 @@ func (s UpgradeSettings) Validate() error {
 	}
 	if s.Auto && (s.EveryHours < 1 || s.EveryHours > UpgradeMaxEveryHours) {
 		return fmt.Errorf("automatic runs must be every 1 to %d hours", UpgradeMaxEveryHours)
+	}
+	if s.StartAt != "" {
+		if _, _, ok := s.startClock(); !ok {
+			return fmt.Errorf("the start time must be HH:MM, e.g. 12:00")
+		}
+		if s.Auto && 24%s.EveryHours != 0 {
+			return fmt.Errorf("a start time needs an interval that fits a day: 1, 2, 3, 4, 6, 8, 12 or 24 hours")
+		}
 	}
 	if s.DelaySeconds < UpgradeMinDelay {
 		return fmt.Errorf("the pause between searches must be at least %d seconds", UpgradeMinDelay)

@@ -21,7 +21,7 @@ A new **Upgrade Search** tab under Media Management searches your library for be
 - **Choose what to search:** everything, only what is below the cutoff, or only what is missing; monitored or not; by tag; and leave out anything released in the last few days. Search in name order, by date added, or lowest custom format score first.
 - **Sonarr:** with Below cutoff or Missing, only the seasons with listed episodes are searched, either with one season search each, or like Sonarr's own Wanted search, with an episode search for a season that has just one listed episode. Seasons still airing can be left out.
 - **See the next run before it happens.** The Next run card lists what the next run will search, and why anything is held back, for example a download already in the queue.
-- **Search now, or on a schedule** every few hours. Each search is waited for before the next one starts, with a pause in between, and a run can stop after a number of grabs.
+- **Search now, or on a schedule** every few hours, optionally from a start time so the runs keep to fixed times of day. Each search is waited for before the next one starts, with a pause in between, and a run can stop after a number of grabs.
 - **History** shows each search, what was grabbed, the score before and after, and whether it imported.
 - **One search at a time.** When you use Upgrade Search on several instances, only one of them searches at a time, Radarr and Sonarr included, so your indexers are not searched twice at once.
 - An instance that cannot search or grab right now, for example with no indexer that has automatic search on, or no download client, is skipped, and the page says why.

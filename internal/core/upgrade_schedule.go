@@ -54,7 +54,7 @@ func UpgradeNextAuto(set UpgradeSettings, sc UpgradeSchedule, now time.Time) *ti
 	if sc.Next != nil {
 		return sc.Next
 	}
-	t := now.Add(time.Duration(set.EveryHours) * time.Hour).UTC()
+	t := UpgradeNextFrom(set, now, time.Local)
 	return &t
 }
 

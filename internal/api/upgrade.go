@@ -133,8 +133,8 @@ func (s *Server) handleUpgradeSettingsPut(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "Instance not found")
 		return
 	}
-	// Turned on, or a new interval: the first automatic run is one
-	// interval from now. Turned off: nothing due.
+	// Turned on, or a new interval or start time: the first automatic run is
+	// the next start time, or one interval from now. Turned off: nothing due.
 	var sc core.UpgradeSchedule
 	if old, err := s.Core.Library.UpgradeScheduleFor(inst.ID); err == nil {
 		sc = old
@@ -142,8 +142,8 @@ func (s *Server) handleUpgradeSettingsPut(w http.ResponseWriter, r *http.Request
 	switch {
 	case !set.Auto:
 		sc.Next = nil
-	case !prevOK || !prev.Auto || prev.EveryHours != set.EveryHours || sc.Next == nil:
-		t := time.Now().Add(time.Duration(set.EveryHours) * time.Hour).UTC()
+	case !prevOK || !prev.Auto || prev.EveryHours != set.EveryHours || prev.StartAt != set.StartAt || sc.Next == nil:
+		t := core.UpgradeNextFrom(set, time.Now(), time.Local)
 		sc.Next = &t
 	}
 	if err := s.Core.Library.SetUpgradeSchedule(inst.ID, sc); err != nil {
@@ -427,7 +427,7 @@ func (s *Server) upgradeDueAt(inst core.Instance) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	now := time.Now()
-	if sc.Next == nil || sc.Next.After(now.Add(time.Duration(set.EveryHours)*time.Hour+time.Minute)) {
+	if sc.Next == nil || sc.Next.After(core.UpgradeNextFrom(set, now, time.Local).Add(time.Minute)) {
 		return time.Time{}, true
 	}
 	return *sc.Next, !now.Before(*sc.Next)
@@ -450,17 +450,17 @@ func (s *Server) upgradeDue(inst core.Instance) bool {
 			return false
 		}
 		if sc.Next == nil {
-			// Turned on before schedules were saved: one interval from now.
-			t := now.Add(time.Duration(set.EveryHours) * time.Hour).UTC()
+			// Turned on before schedules were saved: the next start time, or
+			// one interval from now.
+			t := core.UpgradeNextFrom(set, now, time.Local)
 			sc.Next = &t
 			_ = s.Core.Library.SetUpgradeSchedule(inst.ID, sc)
 			return false
 		}
-		every := time.Duration(set.EveryHours) * time.Hour
-		if sc.Next.After(now.Add(every + time.Minute)) {
-			// Further off than one interval: saved while the clock was wrong.
-			t := now.Add(every).UTC()
-			sc.Next = &t
+		if first := core.UpgradeNextFrom(set, now, time.Local); sc.Next.After(first.Add(time.Minute)) {
+			// Further off than the next run can be: saved while the clock was
+			// wrong, or under settings since changed.
+			sc.Next = &first
 			_ = s.Core.Library.SetUpgradeSchedule(inst.ID, sc)
 			return false
 		}
@@ -468,10 +468,10 @@ func (s *Server) upgradeDue(inst core.Instance) bool {
 			return false
 		}
 		// Slots missed while clonarr was down are not caught up one by one:
-		// the next is one interval from now.
+		// the next is the next start time, or one interval from now.
 		next := sc.Next.Add(time.Duration(set.EveryHours) * time.Hour)
-		if !next.After(now) {
-			next = now.Add(time.Duration(set.EveryHours) * time.Hour)
+		if set.StartAt != "" || !next.After(now) {
+			next = core.UpgradeNextFrom(set, now, time.Local)
 		}
 		next = next.UTC()
 		sc.Next = &next

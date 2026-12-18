@@ -128,4 +128,6 @@
 .up-link { padding: 0; border: 0; background: none; color: var(--accent-blue); cursor: pointer; font: inherit; text-decoration: underline; }
 .up-check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .up-check .up-num { width: 70px; }
+.up-time { width: 110px; padding: 4px 8px; font-size: 13px; }
+.up-start-at { margin-top: 6px; }
 .up-auto-next { font-size: 13px; color: var(--text-body); margin-top: 4px; }
