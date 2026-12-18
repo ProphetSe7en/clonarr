@@ -6,13 +6,19 @@ Sync, build and manage quality profiles and custom formats for Radarr and Sonarr
 
 Start from a TRaSH-Guides profile or build your own, change what you want, preview exactly what will be written, and sync it to as many Radarr and Sonarr instances as you run. Clonarr keeps the profiles up to date when the guide changes, and can tell you, or fix it, when someone edits a profile directly in Radarr or Sonarr.
 
+Clonarr also works on the library itself: it can rename your files to match your naming scheme, search your library for better releases a few at a time, and show what your library holds on an Overview page.
+
 ![Clonarr preview](docs/images/clonarr-preview.gif)
 
 New to Clonarr? The [Getting Started guide](docs/GETTING-STARTED.md) walks you from a fresh install to a synced profile.
 
 ## Features
 
-The menu has three parts: **Library** (what you sync), **Tools** and **Clonarr** (the app itself). It sits in a sidebar by default, or in a bar along the top if you prefer (Settings > Display).
+The menu has three parts: **Library** (your library and what you sync to it), **Tools** and **Clonarr** (the app itself). It sits in a sidebar by default, or in a bar along the top if you prefer (Settings > Display).
+
+### Overview
+
+- **Overview:** what your library holds per instance, in cards: totals, what is missing, resolution, source, HDR and Dolby Vision, audio, files below the minimum score, and the latest rename and Upgrade Search runs. Pick which cards you see.
 
 ### Profiles
 
@@ -35,11 +41,13 @@ The menu has three parts: **Library** (what you sync), **Tools** and **Clonarr**
 - **Quality Definitions:** the guide's file sizes per quality, or your own values, with optional auto-sync.
 - **Quality sizes on Sonarr v5:** Sonarr v5 keeps sizes on each quality profile, so the profile editor gets a **Quality size** tab: follow the size set the guide names for the profile, pick a set, or use your own values.
 - **Naming:** the guide's folder and file naming schemes, including Plex, Emby and Jellyfin variants. Each naming format can be kept in sync automatically.
+- **Rename:** check which files and folders would get a new name under your naming scheme, pick what to rename, and rename it through Radarr or Sonarr. Every old name is logged first. Rename can also run daily, weekly or monthly; changes that need a look first are left for you.
+- **Upgrade Search:** search your library for better releases a few at a time, until everything has been searched, then start over. Filter by cutoff, missing, tags and more, see the next run before it happens, run it now or every few hours, and follow each grab until it imports. Only one instance searches at a time, so your indexers are not searched twice at once.
 
 ### Keeping things up to date
 
 - **Auto-sync** (Settings > Auto-sync): Clonarr checks for guide updates on a schedule (every 24 hours by default). You choose what happens when something changed: **Apply automatically**, **Just notify me** so you can review it first, or **Wait before applying** for a delay you set. Checking for edits made directly in Radarr or Sonarr is opt-in on the same page. Auto-sync can be paused per instance.
-- **Notifications:** Discord, Gotify, Pushover, ntfy and Apprise. For each one you pick which events it gets: sync success and failure, cleanup, guide updates, the weekly changelog, changes made directly in Radarr or Sonarr, and naming updates.
+- **Notifications:** Discord, Gotify, Pushover, ntfy and Apprise. For each one you pick which events it gets: sync success and failure, cleanup, guide updates, the weekly changelog, changes made directly in Radarr or Sonarr, naming updates, Upgrade Search runs and automatic rename runs.
 
 ### Tools
 
@@ -145,6 +153,7 @@ Always run a **Dry-run** first when you try something new, and keep backups of y
 - **[TRaSH-Guides](https://trash-guides.info/):** all custom formats, quality profiles, scores and naming schemes. Clonarr is a front end for their work.
 - **[Recyclarr](https://github.com/recyclarr/recyclarr):** Clonarr imports Recyclarr YAML configs, including include files.
 - **[Notifiarr](https://notifiarr.com/):** inspiration for the sync rules and the profile sync workflow.
+- **[riyu963's scripts](https://github.com/riyu963/Scripts):** the rename and upgrade search logic is based on them, used with permission.
 - **[Radarr](https://radarr.video/) and [Sonarr](https://sonarr.tv/):** the API Clonarr syncs through, and the release parser the Scoring Sandbox uses.
 
 ## Development

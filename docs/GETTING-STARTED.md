@@ -54,7 +54,7 @@ You can also have Clonarr check whether someone changed a profile directly in Ra
 
 Auto-sync is switched on or off per profile on **Manage Profiles**, and can be paused for a whole instance. Profiles with auto-sync off still get the "updates available" flag.
 
-To be told when something happens, add Discord, Gotify, Pushover, ntfy or Apprise under **Settings > Notifications**, and choose which events each one gets.
+To be told when something happens, add Discord, Gotify, Pushover, ntfy or Apprise under **Settings > Notifications**, and choose which events each one gets, including Upgrade Search and automatic rename runs.
 
 ## 7. Copy a profile to another instance
 
@@ -76,7 +76,32 @@ Any single quality can be set to Custom with your own three numbers, while the r
 
 **Media Management > Movie Naming** (or **Episode Naming** on Sonarr) shows the guide's recommended folder and file names, including Plex, Emby and Jellyfin variants, next to what your instance uses now. Pick a scheme and sync it. Each naming format can also be kept in sync automatically, so you hear about or get guide changes to it.
 
-Changing the naming scheme affects how Radarr and Sonarr name files from then on. Existing files are only renamed if you rename them in Radarr or Sonarr.
+Changing the naming scheme affects how Radarr and Sonarr name files from then on. Files you already have keep their names until they are renamed, see the next section.
+
+## Rename your files
+
+At the top of the Naming page, **Do my files need renaming?** has a **Check files** button. Clonarr asks Radarr or Sonarr which files and folders would get a new name under your current scheme and lists them, old name next to new. The check renames nothing.
+
+Tick what you want and click **Rename picked**. The rename goes through Radarr or Sonarr and runs in the background. Clonarr logs every old name first, including subtitles and other extra files renamed along with a movie or episode, because Radarr and Sonarr cannot give an old name back.
+
+Some changes are marked **Look first**, for example an item whose folder has another ID or year than in Radarr or Sonarr, a file whose new name points to another episode, or an episode title that would become "TBA". They are not ticked unless you tick them yourself.
+
+Under **Automatic rename** on the same page, rename can run daily, weekly or monthly at a time you choose, with a limit per run. An automatic run never renames what is marked Look first. After a naming change, Clonarr offers to check your files, so you see what the new scheme renames before anything happens.
+
+## Upgrade Search
+
+**Media Management > Upgrade Search** searches your library for better releases a few at a time, until everything has been searched, then starts over. Each movie or series it searches gets a tag in Radarr or Sonarr, so it carries on where it left off.
+
+1. Open **Settings** on the page and choose how many to search per run, what to search (everything, below cutoff or missing), and any filters such as tags or monitored. Save.
+2. **Show next run** lists what the next run would search, and why anything is held back.
+3. **Search now** runs it. Each search is waited for before the next starts. **History** shows what was searched, what was grabbed, the score before and after, and whether it imported.
+4. To run it on a schedule, tick **Run automatically** and pick the hours between runs.
+
+Every search goes to all the indexers of the instance, and many indexers limit searches per day. Start small: a few per run and several hours between runs. If you use Upgrade Search on more than one instance, only one searches at a time; the others wait their turn.
+
+## Overview
+
+**Overview**, first under Library in the menu, shows what your library holds per instance in cards: totals, what is missing, resolution, source, HDR and Dolby Vision, audio, how many files are below the minimum score, and the latest rename and Upgrade Search runs. **Customize** picks which cards you see.
 
 ## Before you clean up
 

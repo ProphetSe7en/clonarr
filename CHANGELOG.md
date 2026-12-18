@@ -1,5 +1,54 @@
 # Changelog
 
+## v3.7.0
+
+Clonarr now works on your library, not only on Radarr and Sonarr settings. It can rename your files to match your naming scheme, search your library for better releases a few at a time, and show what your library holds on a new Overview page. The rename and upgrade search logic is based on riyu963's scripts, used with permission. Thanks @riyu963.
+
+### New: Rename your files
+
+The Naming page has a new **Do my files need renaming?** check. It asks Radarr or Sonarr which files and folders would get a new name under your current naming scheme, and lists them with the old and new name side by side. Nothing is renamed by the check.
+
+- **Pick what to rename.** Tick the movies, series or single files you want, and Clonarr renames them through Radarr or Sonarr. The rename runs in the background with a small progress box, so you can keep working.
+- **Every old name is kept.** Clonarr logs the old name of each file and folder before it asks Radarr or Sonarr to rename it, including subtitles and other extra files that are renamed along with a movie or episode. Radarr and Sonarr cannot give an old name back, so this log is the only record of it.
+- **Rename automatically.** Rename can run daily, weekly or monthly at a time you choose, with a limit on how many items one run renames.
+- **Some renames wait for you.** Changes that need a look first are marked in the check and never renamed by an automatic run, for example an item whose folder has another ID or year than in Radarr or Sonarr, a file whose new name points to another episode, or an episode title that would become "TBA". You can still pick them and rename them yourself.
+- **After a naming change,** Clonarr offers to check your files, so you can see what the new scheme renames before anything happens.
+
+### New: Upgrade Search
+
+A new **Upgrade Search** tab under Media Management searches your library for better releases a few at a time, until everything has been searched, then starts over. Each movie or series it searches gets a tag in Radarr or Sonarr, so it carries on where it left off after a restart.
+
+- **Choose what to search:** everything, only what is below the cutoff, or only what is missing; monitored or not; by tag; and leave out anything released in the last few days. Search in name order, by date added, or lowest custom format score first.
+- **Sonarr:** search whole seasons, or only the seasons with episodes listed under Wanted, as Sonarr's own Wanted search does. Seasons still airing can be left out.
+- **See the next run before it happens.** The Next run card lists what the next run will search, and why anything is held back, for example a download already in the queue.
+- **Search now, or on a schedule** every few hours. Each search is waited for before the next one starts, with a pause in between, and a run can stop after a number of grabs.
+- **History** shows each search, what was grabbed, the score before and after, and whether it imported.
+- **One search at a time.** When you use Upgrade Search on several instances, only one of them searches at a time, Radarr and Sonarr included, so your indexers are not searched twice at once.
+- An instance that cannot search or grab right now, for example with no indexer that has automatic search on, or no download client, is skipped, and the page says why.
+
+Every search goes to all the indexers of the instance, and many indexers limit how many searches you may make per day. Start with a small number per run and a long interval.
+
+### New: Overview
+
+A new **Overview** page, first under Library in the menu, shows your library in cards: how many movies, series and episodes you have, what is missing or waiting, resolution, source, HDR and Dolby Vision, Atmos and lossless audio, how many files are below the profile's minimum score, and what the last rename and upgrade search runs did. A card can also split its numbers by tags you choose.
+
+### New: Notifications for rename and Upgrade Search
+
+Four new choices for each notification agent: **Upgrade Search run** and **Automatic rename run**, each with **Also when nothing was grabbed** or **Also when nothing was renamed**. All are off until you tick them.
+
+**Note:** if you go back to v3.6.0 and then up again, these four choices need to be ticked again.
+
+### Improved
+
+- **Phones and tablets.** Clonarr has a layout for phones, and works on tablets and small laptop screens, including 1366x768 (#78).
+- **Support links.** The sidebar and the About page link to GitHub Sponsors and Ko-fi, if you want to support Clonarr.
+
+### Fixed
+
+- **CF Group Builder: the ticked boxes match the group you have open.** Opening another group kept the boxes ticked from the one before.
+- **Scoring Sandbox: adding custom formats to Radarr or Sonarr no longer reports a network error.** The formats were added, but a leftover step failed right after and showed "Network error adding CFs." The same step kept the import window open after importing a score config, and skipped scoring the compare profile again after you changed profile or instance.
+- **The image is on Alpine 3.25,** with the latest Go security updates.
+
 ## v3.6.0
 
 Quality sizes on Sonarr v5 can now follow the guide: a profile uses the size set TRaSH-Guides names for it, so anime profiles get anime sizes without you picking them. Clone copies a profile to another instance, even when a profile with that name already exists there, and URL Base can be set from Settings.
