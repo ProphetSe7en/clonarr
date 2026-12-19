@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"clonarr/internal/arr"
 )
@@ -83,6 +84,9 @@ type UpgradeSettings struct {
 	QualityProfiles []int `json:"qualityProfiles,omitempty"`
 	// IgnoreTag: items with this Arr tag are never searched.
 	IgnoreTag string `json:"ignoreTag,omitempty"`
+	// TitleFilter: only items whose title contains it, capitals aside.
+	// Empty: all.
+	TitleFilter string `json:"titleFilter,omitempty"`
 	// SearchTag marks an item searched in the current turn.
 	SearchTag string `json:"searchTag,omitempty"`
 	// AgeDays: only items released at least this many days ago. 0: off.
@@ -140,6 +144,7 @@ func (s UpgradeSettings) Normalize() UpgradeSettings {
 		s.SearchTag = UpgradeDefaultSearchTag
 	}
 	s.IgnoreTag = strings.ToLower(strings.TrimSpace(s.IgnoreTag))
+	s.TitleFilter = strings.TrimSpace(s.TitleFilter)
 	s.Tags = normalizeTagLabels(s.Tags)
 	s.ExcludeTags = normalizeTagLabels(s.ExcludeTags)
 	if s.DelaySeconds == 0 {
@@ -262,6 +267,9 @@ func (s UpgradeSettings) Validate() error {
 				return fmt.Errorf("the tag %q cannot be both searched and left out", t)
 			}
 		}
+	}
+	if utf8.RuneCountInString(s.TitleFilter) > TitleFilterMax {
+		return fmt.Errorf("the title filter can be at most %d characters", TitleFilterMax)
 	}
 	if s.AgeDays < 0 || s.MaxGrabs < 0 {
 		return fmt.Errorf("age and max grabs cannot be negative")
@@ -455,6 +463,7 @@ func upgradeHealthBlock(health []arr.ArrHealth) string {
 // UpgradeLeftOut counts the items each filter left out, in the order the
 // filters run: an item is counted once, by the first filter it fails.
 type UpgradeLeftOut struct {
+	Title       int `json:"title"`
 	Monitored   int `json:"monitored"`
 	NotWanted   int `json:"notWanted"`
 	NotOut      int `json:"notOut"`
@@ -611,6 +620,8 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 			tags[t] = true
 		}
 		switch {
+		case s.TitleFilter != "" && !TitleMatches(it.Title, s.TitleFilter):
+			plan.LeftOut.Title++
 		case s.Monitored != UpgradeMonitoredAny && it.Monitored != (s.Monitored == UpgradeMonitoredYes):
 			plan.LeftOut.Monitored++
 		case in.Wanted != nil && !hasKey(in.Wanted, it.ID):

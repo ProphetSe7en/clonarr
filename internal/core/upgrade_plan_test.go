@@ -528,3 +528,29 @@ func TestPlanUpgradeBegunSeriesGoesOnBySeason(t *testing.T) {
 		t.Errorf("searches = %s", got)
 	}
 }
+
+// The title filter keeps only titles containing it, capitals aside, and
+// counts the rest as left out.
+func TestPlanUpgradeTitleFilter(t *testing.T) {
+	s := planSettings(5)
+	s.TitleFilter = "  alien "
+	s = s.Normalize()
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	p := mustPlan(t, s, planInput(item(1, "Alien"), item(2, "Aliens"), item(3, "Heat"), item(4, "Predator vs ALIEN")))
+	if got := batchTitles(p); got != "Alien,Aliens,Predator vs ALIEN" {
+		t.Fatalf("batch %q", got)
+	}
+	if p.LeftOut.Title != 1 || p.Pool != 3 {
+		t.Fatalf("left out %d, pool %d", p.LeftOut.Title, p.Pool)
+	}
+	s.TitleFilter = strings.Repeat("é", TitleFilterMax)
+	if err := s.Validate(); err != nil {
+		t.Fatalf("%d characters should do: %v", TitleFilterMax, err)
+	}
+	s.TitleFilter += "x"
+	if s.Validate() == nil {
+		t.Fatal("too long a filter was let through")
+	}
+}

@@ -3,6 +3,7 @@
 // preview asks the Arr, nothing is searched or tagged.
 
 const UPGRADE_LEFT_OUT = [
+  ['title', 'not matching the title filter'],
   ['monitored', 'not matching the monitored setting'],
   ['notWanted', 'not on the Wanted list'],
   ['notOut', 'not released yet'],
@@ -232,15 +233,17 @@ export default {
     // When it runs: [line, second line].
     upgradeRowWhen(e) {
       if (e.loading || !e.configured) return ['', ''];
-      if (!e.auto) return ['Search now only', ''];
+      const tf = e.titleFilter ? 'titles containing "' + e.titleFilter + '"' : '';
+      if (!e.auto) return ['Search now only', tf];
       const h = e.everyHours === 1 ? 'hour' : e.everyHours + ' hours';
       const line = 'Every ' + h + (e.startAt ? ' from ' + e.startAt : '');
-      if (!e.nextAuto) return [line, ''];
+      const sub = (s) => [s, tf].filter(Boolean).join(' · ');
+      if (!e.nextAuto) return [line, sub('')];
       if (Date.parse(e.nextAuto) <= Date.now() && !e.running) {
         const other = this.upgradeActive.find(x => x.instanceId !== e.instanceId);
-        return [line, other ? 'due, waits for ' + this.upgradeActiveName(other) : 'due, starts within a minute'];
+        return [line, sub(other ? 'due, waits for ' + this.upgradeActiveName(other) : 'due, starts within a minute')];
       }
-      return [line, 'next ' + this._upgradeTime(e.nextAuto)];
+      return [line, sub('next ' + this._upgradeTime(e.nextAuto))];
     },
 
     // How far the turn is, from the run going or the last one: null when unknown.
@@ -411,7 +414,7 @@ export default {
           mode: from.mode, order: from.order, monitored: from.monitored, ageDays: from.ageDays || 0,
           maxGrabs: from.maxGrabs || 0, delaySeconds: from.delaySeconds, searchBy: from.searchBy, airing: from.airing,
           auto: !!from.auto, everyHours: from.everyHours, startAt: from.startAt || '',
-          searchTag: from.searchTag, ignoreTag: from.ignoreTag || '',
+          searchTag: from.searchTag, ignoreTag: from.ignoreTag || '', titleFilter: from.titleFilter || '',
           tags: keepTags(from.tags), excludeTags: keepTags(from.excludeTags), qualityProfiles: profiles,
         };
         if (data.configured) this.upgradeCountInput = String(from.count);
@@ -484,7 +487,7 @@ export default {
       return JSON.stringify([String(this.upgradeCountInput || '').trim(), f.mode, f.order, f.monitored, n(f.ageDays),
         n(f.maxGrabs), n(f.delaySeconds), (f.searchTag || '').trim().toLowerCase(), (f.ignoreTag || '').trim().toLowerCase(),
         [...(f.tags || [])].sort(), [...(f.excludeTags || [])].sort(), [...(f.qualityProfiles || [])].sort((a, b) => a - b),
-        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours), f.startAt || '']);
+        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours), f.startAt || '', (f.titleFilter || '').trim()]);
     },
 
     upgradeDirty() {
@@ -805,6 +808,7 @@ export default {
         delaySeconds: parseInt(this.upgradeSet.delaySeconds, 10) || 0,
         everyHours: parseInt(this.upgradeSet.everyHours, 10) || 0,
         startAt: (this.upgradeSet.startAt || '').trim(),
+        titleFilter: (this.upgradeSet.titleFilter || '').trim(),
       };
       delete body.nextAuto;
       this.upgradeSaving = true;
@@ -1109,6 +1113,7 @@ export default {
       const mode = { all: sonarr ? 'all series' : 'all movies', cutoff: 'below cutoff', missing: 'missing' }[f.mode] || f.mode;
       const order = { title: 'by name', 'added-oldest': 'oldest added first', 'added-newest': 'newest added first', 'score-lowest': 'lowest score first' }[f.order] || f.order;
       const parts = [this.upgradeCountInput + ' per run', mode, order];
+      if ((f.titleFilter || '').trim()) parts.push('titles containing "' + f.titleFilter.trim() + '"');
       if (sonarr && f.mode !== 'all') parts.push(f.searchBy === 'episodes' ? "like Sonarr's Wanted search" : 'whole seasons');
       if (sonarr && f.mode !== 'missing') parts.push(f.airing === 'search' ? 'airing seasons searched' : 'airing seasons left out');
       if ((f.tags || []).length) parts.push('tags: ' + f.tags.join(', '));
@@ -1117,6 +1122,16 @@ export default {
       if (parseInt(f.maxGrabs, 10) > 0) parts.push('stop after ' + f.maxGrabs + ' grabs');
       parts.push(f.auto ? 'automatic every ' + f.everyHours + (parseInt(f.everyHours, 10) === 1 ? ' hour' : ' hours') + (f.startAt ? ' from ' + f.startAt : '') : 'manual only');
       return parts.join(' · ');
+    },
+
+    // Find for the title filter of the open instance.
+    upgradeFindTitle() {
+      const inst = this.instances.find(i => i.id === this.upgradeFor);
+      if (!inst || !this.upgradeSet) return;
+      const id = inst.id;
+      this.openTitleFind(inst, this.upgradeSet.titleFilter || '', text => {
+        if (this.upgradeFor === id && this.upgradeSet) this.upgradeSet = { ...this.upgradeSet, titleFilter: text };
+      });
     },
 
     upgradeAiringNote(b) {

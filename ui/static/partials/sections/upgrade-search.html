@@ -102,6 +102,14 @@
                     </select>
                     <span class="up-help">A season with an episode still to air. New episodes come in as they air, and a season pack rarely exists before the season has ended.</span>
                   </label>
+                  <div class="up-field">
+                    <span class="up-label">Only titles containing</span>
+                    <span class="rnp-tf">
+                      <input type="text" class="input up-text" maxlength="200" x-model="upgradeSet.titleFilter" placeholder="all titles" aria-label="Title filter">
+                      <button type="button" class="btn btn-sm" @click="upgradeFindTitle()" x-tt="'See which titles the filter matches, and pick one'">Find</button>
+                    </span>
+                    <span class="up-help">Capitals aside. Handy to try one title first; leave it empty for the whole library.</span>
+                  </div>
                   <label class="up-field">
                     <span class="up-label">Monitored</span>
                     <select class="input up-select" x-model="upgradeSet.monitored">
