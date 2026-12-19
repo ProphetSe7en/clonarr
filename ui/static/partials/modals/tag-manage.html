@@ -7,7 +7,7 @@
       <input type="text" class="input tf-input" x-model="tagManage.text" @input="tagManage.shown = 100"
              :placeholder="'Search ' + tagManageNoun() + ' in ' + tagManage.instName" aria-label="Search titles">
       <div class="up-loading" x-show="tagManage.loading"><span class="up-spinner" aria-hidden="true"></span><span x-text="'Reading the ' + tagManageNoun() + ' in ' + tagManage.instName + '…'"></span></div>
-      <div class="rn-error" x-show="tagManage.error" x-text="'Could not read the ' + tagManageNoun() + ' in ' + tagManage.instName + ': ' + tagManage.error"></div>
+      <div class="rn-error" x-show="tagManage.error" x-text="tagManage.error"></div>
       <template x-if="tagManage.items">
         <div>
           <div class="tm-bar">

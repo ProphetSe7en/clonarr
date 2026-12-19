@@ -107,4 +107,11 @@ func TestTaggedManage(t *testing.T) {
 	if code, _ := put(`{"tag":"keep-off","remove":[{"id":3,"title":"Aliens"}]}`); code != 200 || len(edits) != 2 || !strings.Contains(edits[1], `"remove"`) {
 		t.Fatalf("remove: %d %v", code, edits)
 	}
+	// The Upgrade Search tag is not for managing by hand.
+	if code, _ := get(core.UpgradeDefaultSearchTag); code != http.StatusBadRequest {
+		t.Fatalf("search tag list: %d", code)
+	}
+	if code, _ := put(`{"tag":"` + core.UpgradeDefaultSearchTag + `","add":[{"id":2,"title":"Heat"}]}`); code != http.StatusBadRequest || len(edits) != 2 {
+		t.Fatalf("search tag save: %d %v", code, edits)
+	}
 }

@@ -27,7 +27,7 @@ export default {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/tagged?tag=' + encodeURIComponent(label));
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || resp.statusText);
-        if (this.tagManage.instId !== id || this.tagManage.tag !== label) return;
+        if (!this.tagManage.open || this.tagManage.instId !== id || this.tagManage.tag !== label) return;
         this._tagManageSet(data);
       } catch (e) {
         if (this.tagManage.instId !== id || this.tagManage.tag !== label) return;
@@ -99,11 +99,16 @@ export default {
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || resp.statusText);
         if (this.tagManage.instId !== t.instId) return;
+        if (data.warning) {
+          this.showToast('Saved in ' + t.instName + ', but ' + data.warning.charAt(0).toLowerCase() + data.warning.slice(1) + '.', 'error', 10000);
+          this.tagManageClose();
+          return;
+        }
         this.showToast('Saved in ' + t.instName + ': ' + [d.add.length ? d.add.length + ' tagged' : '', d.remove.length ? d.remove.length + ' untagged' : ''].filter(Boolean).join(', ') + '.', 'success', 4000);
         this.tagManageClose();
       } catch (e) {
         this.tagManage = { ...this.tagManage, saving: false };
-        this.showToast('Could not save: ' + e.message, 'error', 8000);
+        this.showToast('Could not save: ' + e.message, 'error', 10000);
       }
     },
 
