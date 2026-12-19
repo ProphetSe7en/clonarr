@@ -18,6 +18,10 @@ const UPGRADE_LEFT_OUT = [
 // How long a shown plan is reused by the Search now confirm.
 const UPGRADE_PLAN_FRESH = 2 * 60 * 1000;
 
+// The summary read in flight per app, outside Alpine's reactive state (a
+// promise kept there would be wrapped in a proxy).
+const upgradeSummaryReads = {};
+
 // History rows shown before "Show all".
 const UPGRADE_HISTORY_FIRST = 20;
 
@@ -64,7 +68,6 @@ export default {
     _upgradeSaved: '',
     // Every instance of an app, as /api/upgrade/summary lists them.
     upgradeSummary: { radarr: null, sonarr: null },
-    _upgradeSummaryBusy: false,
     // The instance card open on the page, per app ('' = all folded).
     upgradeOpenCard: { radarr: '', sonarr: '' },
     // Search all: the confirm, and the list it would start.
@@ -79,16 +82,6 @@ export default {
     upgradeCopyNote: '',
   },
   methods: {
-    // Loads the settings when the tab shows a different instance.
-    upgradeEnsure(id) {
-      if (!id || id === this.upgradeFor) return;
-      // After Alpine's own round: what it sets during one is missed by the
-      // parts of the page already drawn in it (Loading, the error).
-      queueMicrotask(() => {
-        if (id !== this.upgradeFor && id === this.mediaInstanceId[this.activeAppType]) this.loadUpgrade(id);
-      });
-    },
-
     // --- Every instance on one page ---
 
     // The page shows: read the summary and open the card that was open last,
@@ -157,12 +150,15 @@ export default {
 
     async loadUpgradeSummary(app) {
       app = app || this.activeAppType;
-      if (this._upgradeSummaryBusy) return;
-      this._upgradeSummaryBusy = true;
-      try {
-        const resp = await fetch('/api/upgrade/summary?type=' + encodeURIComponent(app));
-        if (resp.ok) this.upgradeSummary = { ...this.upgradeSummary, [app]: (await resp.json()) || [] };
-      } catch (e) { /* next poll */ } finally { this._upgradeSummaryBusy = false; }
+      const busy = upgradeSummaryReads;
+      if (busy[app]) return busy[app];
+      busy[app] = (async () => {
+        try {
+          const resp = await fetch('/api/upgrade/summary?type=' + encodeURIComponent(app));
+          if (resp.ok) this.upgradeSummary = { ...this.upgradeSummary, [app]: (await resp.json()) || [] };
+        } catch (e) { /* next poll */ } finally { busy[app] = null; }
+      })();
+      return busy[app];
     },
 
     upgradeOnPage() {
@@ -346,6 +342,8 @@ export default {
       const list = this.instancesOfType(this.activeAppType);
       this.upgradeNextAll = { open: true, loading: true, items: list.map(inst => ({ id: inst.id, name: inst.name, state: 'waiting', plan: null, error: '' })) };
       const live = () => this._upgradeNextAllReq === req && this.upgradeNextAll.open;
+      // Which instances are set up comes from the summary: read it first.
+      if (list.some(i => this.upgradeSum(i.id).loading)) await this.loadUpgradeSummary(this.activeAppType);
       for (let k = 0; k < list.length; k++) {
         if (!live()) return;
         // Through the page's own copy, so the dialog follows each change.
@@ -743,8 +741,15 @@ export default {
     openUpgradeActive() {
       const r = this.upgradeActive[0];
       if (!r) return;
+      // Already on the page: open that card here, asking first about
+      // unsaved changes on the open one.
+      const inst = (this.instances || []).find(i => i.id === r.instanceId);
+      if (inst && this.upgradeOnPage() && this.activeAppType === r.appType) {
+        if (this.upgradeOpenCard[r.appType] !== inst.id) this._upgradeOpenCard(inst);
+        return;
+      }
       this.selectMediaInstance(r.appType, r.instanceId);
-      this.upgradeOpenCard = { ...this.upgradeOpenCard, [r.appType]: r.instanceId };
+      this._upgradeRemember(r.appType, r.instanceId);
       this.navigateHash(this.navHref('media-management', { appType: r.appType, mediaTab: 'upgrade' }));
     },
 

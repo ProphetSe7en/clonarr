@@ -966,7 +966,7 @@ export default {
     },
     ovGoUpgrade() {
       const id = this.ovInstanceId() || ((this.ovScopeInstances()[0] || {}).id);
-      if (id) this.selectMediaInstance(this.activeAppType, id);
+      if (id) { this.selectMediaInstance(this.activeAppType, id); this._upgradeRemember(this.activeAppType, id); }
       location.hash = this.navHref('media-management', { mediaTab: 'upgrade' });
     },
 
