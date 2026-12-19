@@ -267,10 +267,11 @@ func (s *Server) renameAllStep(ctx context.Context, kind, app string, t renameAl
 		opt := core.RenameScanOptions{CheckParse: true}
 		if a, err := s.Core.Library.RenameAutoFor(inst.ID); err == nil {
 			opt.IgnoreTag = a.IgnoreTag
-			// The title filter is part of the schedule: shown and used only
-			// while automatic rename is on.
+			// The title filter and the ignore choices are part of the
+			// schedule: shown and used only while automatic rename is on.
 			if a.Interval() > 0 {
 				opt.TitleFilter = a.TitleFilter
+				opt.IgnoreCase, opt.IgnorePunctuation = a.IgnoreCase, a.IgnorePunctuation
 			}
 		}
 		if ctx.Err() != nil {

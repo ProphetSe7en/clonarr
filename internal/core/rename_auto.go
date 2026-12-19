@@ -58,6 +58,10 @@ type RenameAuto struct {
 	What string `json:"what,omitempty"`
 	// TitleFilter: only items whose title contains it are checked.
 	TitleFilter string `json:"titleFilter,omitempty"`
+	// IgnoreCase and IgnorePunctuation leave a folder alone when its name
+	// only differs in capitals or special characters, as in Check files.
+	IgnoreCase        bool `json:"ignoreCase,omitempty"`
+	IgnorePunctuation bool `json:"ignorePunctuation,omitempty"`
 	// At is the time of day, "HH:MM" in clonarr's time zone (TZ).
 	At string `json:"at,omitempty"`
 	// Weekday (weekly): 0 Sunday to 6 Saturday.
