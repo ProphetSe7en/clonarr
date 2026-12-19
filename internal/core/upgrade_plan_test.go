@@ -635,9 +635,21 @@ func TestPlanUpgradeSeasonThreshold(t *testing.T) {
 		got["Sparse"] != "[season 1: 1 of 4 episodes monitored (25%)] true" || got["Zed"] != "season 1 search[] false" {
 		t.Fatalf("batch: %v", got)
 	}
-	if p.Searching != 2 || calls != 3 {
-		t.Fatalf("searching %d, episode reads %d", p.Searching, calls)
+	if p.Searching != 2 || p.Tagging != 1 || calls != 3 || p.LeftAfter != 0 {
+		t.Fatalf("searching %d, tagging %d, episode reads %d, left after %d", p.Searching, p.Tagging, calls, p.LeftAfter)
 	}
+	// A series whose episodes cannot be read waits, as a held one does.
+	in.Episodes = func(id int) ([]arr.ArrEpisode, error) {
+		if id == 1 {
+			return nil, errors.New("404")
+		}
+		return eps[id], nil
+	}
+	p = mustPlan(t, s, in)
+	if p.Batch[0].Held == "" || p.Searching != 1 || p.Tagging != 1 {
+		t.Fatalf("read error: %+v, searching %d", p.Batch, p.Searching)
+	}
+	in.Episodes = func(id int) ([]arr.ArrEpisode, error) { calls++; return eps[id], nil }
 	// Off, or another mode: no episode reads, the series search as before.
 	calls = 0
 	if p := mustPlan(t, planSettings(2), in); calls != 0 || p.Batch[0].Searches[0] != "series search" {

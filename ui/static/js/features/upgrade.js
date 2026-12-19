@@ -555,7 +555,7 @@ export default {
 
     upgradeCanSearch() {
       const p = this.upgradePlan;
-      return !this.upgradeConfirmLoading && !this.upgradePlanLoading && !this.upgradeActiveHere() && !this.upgradeSum(this.upgradeFor).queued && !this.upgradePlanError && !!p && !p.skipped && p.searching > 0;
+      return !this.upgradeConfirmLoading && !this.upgradePlanLoading && !this.upgradeActiveHere() && !this.upgradeSum(this.upgradeFor).queued && !this.upgradePlanError && !!p && !p.skipped && (p.searching > 0 || p.tagging > 0);
     },
 
     // The name of another instance searching now, or ''. One search runs at

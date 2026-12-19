@@ -727,6 +727,9 @@ func (r *upgradeRunner) do() error {
 			continue
 		}
 		if b.NoSeason {
+			if r.ctx.Err() != nil {
+				break
+			}
 			tag, err := r.searchTag()
 			if err == nil {
 				err = r.w.EditTag(r.appType, []int{b.ID}, tag, true)

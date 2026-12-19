@@ -259,7 +259,7 @@
                     <div class="up-head-actions">
                       <button type="button" class="btn btn-sm" :disabled="!!upgradePlanLoading || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
                               @click="loadUpgradePlan()" x-text="upgradePlan ? 'Refresh' : 'Show next run'"></button>
-                      <button type="button" class="btn btn-sm btn-primary" x-show="upgradePlan && !upgradePlan.skipped && upgradePlan.searching > 0"
+                      <button type="button" class="btn btn-sm btn-primary" x-show="upgradePlan && !upgradePlan.skipped && (upgradePlan.searching > 0 || upgradePlan.tagging > 0)"
                               :disabled="upgradeActiveHere() || !!upgradeSum(upgradeFor).queued || !!upgradePlanLoading || upgradeDirty() || instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
                               @click="upgradeOpenConfirm()">Search now</button>
                     </div>
@@ -367,7 +367,7 @@
                   <div class="up-summary">
                     <span x-show="upgradePlan.pool === 0" x-text="'No ' + upgradeNoun(true) + ' match the settings.'"></span>
                     <span x-show="upgradePlan.startsOver">Everything has been searched: the next run starts a new turn from the top.</span>
-                    <span x-show="upgradePlan.pool > 0" x-text="'This run: ' + upgradePlan.searching + ' to search. After it, ' + upgradePlan.leftAfter.toLocaleString() + ' left' + (upgradePlan.leftAfter ? ', ' + upgradePlan.runsLeft + ' more ' + (upgradePlan.runsLeft === 1 ? 'run' : 'runs') + ' at this size' : '; the turn is done') + '.'"></span>
+                    <span x-show="upgradePlan.pool > 0" x-text="'This run: ' + upgradePlan.searching + ' to search' + (upgradePlan.tagging ? ', ' + upgradePlan.tagging + ' to tag without a search' : '') + '. After it, ' + upgradePlan.leftAfter.toLocaleString() + ' left' + (upgradePlan.leftAfter ? ', ' + upgradePlan.runsLeft + ' more ' + (upgradePlan.runsLeft === 1 ? 'run' : 'runs') + ' at this size' : '; the turn is done') + '.'"></span>
                     <span x-show="upgradePlan.notAllowed > 0" x-text="(upgradePlan.notAllowed || 0).toLocaleString() + ' ' + upgradeNoun(upgradePlan.notAllowed !== 1) + ' with a file the profile does not allow ' + (upgradePlan.notAllowed === 1 ? 'goes' : 'go') + ' first.'"></span>
                     <span x-show="upgradePlan.makesSearchTag" x-text="'The tag ' + upgradeSet.searchTag + ' does not exist yet; the first real run makes it.'"></span>
                   </div>
@@ -459,10 +459,10 @@
                 </div>
                 <div class="rn-error" x-show="!upgradeConfirmLoading && upgradePlanError" x-text="upgradePlanError"></div>
                 <p class="up-help" x-show="!upgradeConfirmLoading && !!upgradeElsewhere()" x-text="'Upgrade Search is running on ' + upgradeElsewhere() + '. One search runs at a time on all instances: this one waits in line and starts when that one is done.'"></p>
-                <p class="up-help" x-show="!upgradeConfirmLoading && !upgradePlanError && upgradePlan && (upgradePlan.skipped || !upgradePlan.searching)"
+                <p class="up-help" x-show="!upgradeConfirmLoading && !upgradePlanError && upgradePlan && (upgradePlan.skipped || !(upgradePlan.searching || upgradePlan.tagging))"
                    x-text="upgradePlan && upgradePlan.skipped ? 'Nothing is searched now: ' + upgradePlan.skipped + '.' : 'Nothing to search with these settings right now.'"></p>
                 <div x-show="upgradeCanSearch()">
-                  <p class="up-help" x-text="'Searches ' + (upgradePlan ? upgradePlan.searching : 0) + ' ' + upgradeNoun(true) + ' on ' + ((instances || []).find(i => i.id === upgradeFor) || {}).name + ', one at a time, and tags each one searched with ' + (upgradeSet ? upgradeSet.searchTag : '') + '. Whatever the instance finds better than what you have, it downloads.'"></p>
+                  <p class="up-help" x-text="'Searches ' + (upgradePlan ? upgradePlan.searching : 0) + ' ' + upgradeNoun(true) + (upgradePlan && upgradePlan.tagging ? ' and tags ' + upgradePlan.tagging + ' without a search' : '') + ' on ' + ((instances || []).find(i => i.id === upgradeFor) || {}).name + ', one at a time, and tags each one searched with ' + (upgradeSet ? upgradeSet.searchTag : '') + '. Whatever the instance finds better than what you have, it downloads.'"></p>
                   <ul class="up-confirm-list">
                     <template x-for="b in (upgradePlan ? upgradePlan.batch.filter(x => !x.held) : [])" :key="b.id">
                       <li><span x-text="upgradeItemName(b)"></span> <span class="rn-muted" x-text="(b.noSeason ? 'no season passes the threshold, tagged without a search' : b.searches.join(', ')) + upgradeAiringNote(b)"></span></li>
@@ -523,8 +523,8 @@
                 <template x-if="it.state === 'done' && it.plan">
                   <div>
                     <div class="rn-muted" x-show="it.plan.skipped" x-text="'Would be skipped: ' + it.plan.skipped + '.'"></div>
-                    <div class="rn-muted" x-show="!it.plan.skipped && !it.plan.searching" x-text="'Nothing to search with these settings.'"></div>
-                    <ul class="up-confirm-list" x-show="!it.plan.skipped && it.plan.searching">
+                    <div class="rn-muted" x-show="!it.plan.skipped && !(it.plan.searching || it.plan.tagging)" x-text="'Nothing to search with these settings.'"></div>
+                    <ul class="up-confirm-list" x-show="!it.plan.skipped && (it.plan.searching || it.plan.tagging)">
                       <template x-for="b in it.plan.batch.filter(x => !x.held)" :key="b.id">
                         <li><span x-text="upgradeItemName(b)"></span> <span class="rn-muted" x-text="(b.noSeason ? 'no season passes the threshold, tagged without a search' : b.searches.join(', ')) + upgradeAiringNote(b)"></span></li>
                       </template>

@@ -42,7 +42,7 @@ func UpgradePlanFor(c UpgradeReader, appType string, s UpgradeSettings, now time
 // upgradePlanWithin is UpgradePlanFor with budget as the most time reading
 // episode files may take: short for the page, longer for a run.
 func upgradePlanWithin(c UpgradeReader, appType string, s UpgradeSettings, now time.Time, st UpgradeState, budget time.Duration) (*UpgradePlan, error) {
-	in := UpgradeInput{AppType: appType, Now: now, Begun: st.begun()}
+	in := UpgradeInput{AppType: appType, Now: now, Begun: st.begun(), ReadBudget: budget}
 	if u := st.Searching; u != nil && len(u.Left) == 0 {
 		in.Finishing = u.ID
 	}

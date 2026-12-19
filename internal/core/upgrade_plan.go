@@ -453,8 +453,10 @@ type UpgradeInput struct {
 	// pass every filter.
 	Files func(ids []int) ([]UpgradePlanFile, error)
 	// Episodes reads one series' episodes, for SeasonThreshold. Called only
-	// for the series the run would search.
-	Episodes func(seriesID int) ([]arr.ArrEpisode, error)
+	// for the series the run would search, until ReadBudget has passed
+	// (0: no time limit); the rest wait for the next run.
+	Episodes   func(seriesID int) ([]arr.ArrEpisode, error)
+	ReadBudget time.Duration
 	// Health is the Arr's health check messages; nil when not read.
 	Health []arr.ArrHealth
 }
@@ -550,6 +552,9 @@ type UpgradePlan struct {
 	// StartsOver is true when every item in the pool is already searched:
 	// the run takes the search tag off them all and starts a new turn.
 	StartsOver bool `json:"startsOver"`
+	// Tagging is how many series in the batch the season threshold left no
+	// season of: the run tags them without a search.
+	Tagging int `json:"tagging,omitempty"`
 	// NotAllowed is how many of those not yet searched this turn have a file
 	// their profile does not allow, when NotAllowedFirst is on.
 	NotAllowed int `json:"notAllowed,omitempty"`
@@ -750,6 +755,7 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 	held := upgradeHeld(in.AppType, in.Queue, in.Now)
 	threshold := in.AppType == "sonarr" && s.Mode == UpgradeModeAll && s.SeasonThreshold > 0 && in.Episodes != nil
 	reads := 0
+	readUntil := time.Now().Add(in.ReadBudget)
 	for _, it := range untagged {
 		if plan.Searching == s.Count {
 			break
@@ -768,18 +774,25 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 			if threshold {
 				// Series a run cannot use are tagged without a search;
 				// past this many reads the rest wait for the next run.
-				if reads >= s.Count*2+10 {
+				if reads >= s.Count*2+10 || (in.ReadBudget > 0 && reads > 0 && time.Now().After(readUntil)) {
 					break
 				}
 				reads++
 				eps, err := in.Episodes(it.ID)
 				if err != nil {
-					return nil, err
+					// Left for a later run, as a held item is; it takes no slot.
+					pi.Held = "could not read its episodes (" + err.Error() + ")"
+					pi.Searches = []string{}
+					pi.Units = nil
+					plan.Batch = append(plan.Batch, pi)
+					continue
 				}
 				pi.Units, pi.Below = upgradeThresholdUnits(pi.Units, it, eps, s.SeasonThreshold, in.Now)
 				if len(pi.Units) == 0 {
 					pi.NoSeason = true
 					pi.Searches = []string{}
+					pi.AiringSkipped = skipped[it.ID]
+					plan.Tagging++
 					plan.Batch = append(plan.Batch, pi)
 					continue
 				}
@@ -795,7 +808,7 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 		}
 		plan.Batch = append(plan.Batch, pi)
 	}
-	plan.LeftAfter = len(untagged) - plan.Searching
+	plan.LeftAfter = len(untagged) - plan.Searching - plan.Tagging
 	if plan.LeftAfter < 0 {
 		plan.LeftAfter = 0
 	}
