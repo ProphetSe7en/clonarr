@@ -11,6 +11,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"clonarr/internal/core"
 )
@@ -39,7 +41,8 @@ func (s *Server) handleRenameScanStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Tag name is too long")
 		return
 	}
-	if len(opt.TitleFilter) > core.TitleFilterMax {
+	opt.TitleFilter = strings.TrimSpace(opt.TitleFilter)
+	if utf8.RuneCountInString(opt.TitleFilter) > core.TitleFilterMax {
 		writeError(w, http.StatusBadRequest, "The title filter is too long")
 		return
 	}

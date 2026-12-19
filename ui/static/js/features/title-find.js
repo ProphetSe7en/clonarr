@@ -45,7 +45,8 @@ export default {
 
     titleFindApply() {
       const fn = this._titleFindApply;
-      const text = this.titleFind.text.trim();
+      // A title picked from the list can be longer than the field allows.
+      const text = [...this.titleFind.text.trim()].slice(0, 200).join('').trim();
       this.titleFindClose();
       if (fn) fn(text);
     },

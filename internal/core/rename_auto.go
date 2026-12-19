@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"clonarr/internal/core/renamecheck"
 )
@@ -169,7 +170,7 @@ func (a RenameAuto) Validate() error {
 	default:
 		return fmt.Errorf("unknown choice of what to rename %q", a.What)
 	}
-	if len(a.TitleFilter) > TitleFilterMax {
+	if utf8.RuneCountInString(a.TitleFilter) > TitleFilterMax {
 		return fmt.Errorf("the title filter can be at most %d characters", TitleFilterMax)
 	}
 	return nil
