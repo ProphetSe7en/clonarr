@@ -1,6 +1,8 @@
 package core
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"time"
 )
@@ -64,7 +66,9 @@ func (s *LibraryStore) UpgradeLastFor(instanceID string) (*UpgradeLast, error) {
 	return &l, nil
 }
 
-// SetUpgradeLast saves an instance's last run.
+// SetUpgradeLast saves an instance's last run. Only into a library folder
+// that is still there: an instance deleted while its run ended does not
+// get its folder back for this one file.
 func (s *LibraryStore) SetUpgradeLast(instanceID string, l UpgradeLast) error {
 	dir, err := s.instanceDir(instanceID)
 	if err != nil {
@@ -72,5 +76,8 @@ func (s *LibraryStore) SetUpgradeLast(instanceID string, l UpgradeLast) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	return libraryWriteJSON(filepath.Join(dir, upgradeLastFile), l)
 }

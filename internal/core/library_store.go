@@ -295,7 +295,7 @@ func (s *LibraryStore) checkIdentity(instanceID string, id LibraryIdentity, answ
 		if err := os.Rename(filepath.Join(dir, "events.json"), filepath.Join(dir, aside)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false, err
 		}
-		for _, name := range []string{"files.json", upgradeStateFile, upgradeScheduleFile, renameOfferFile, renameAutoFile} {
+		for _, name := range []string{"files.json", upgradeStateFile, upgradeScheduleFile, upgradeLastFile, renameOfferFile, renameAutoFile} {
 			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return false, err
 			}

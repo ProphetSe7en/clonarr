@@ -312,6 +312,9 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 		s.Core.UpgradeRuns.Forget(inst.ID)
 		return nil, http.StatusNotFound, errors.New("the instance was changed or deleted meanwhile")
 	}
+	// Started, by hand or by the schedule: a search of it waiting in line
+	// is this one.
+	s.upgradeQ.remove(inst.ID)
 	how := "started"
 	if auto {
 		how = "started by the schedule"

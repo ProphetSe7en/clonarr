@@ -65,13 +65,11 @@ func (q *upgradeQueue) remove(id string) bool {
 	return true
 }
 
-func (q *upgradeQueue) first() (string, bool) {
+// list is the line as it stands, first in line first.
+func (q *upgradeQueue) list() []string {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if len(q.ids) == 0 {
-		return "", false
-	}
-	return q.ids[0], true
+	return slices.Clone(q.ids)
 }
 
 func (q *upgradeQueue) fail(id, why string) {
@@ -83,21 +81,17 @@ func (q *upgradeQueue) fail(id, why string) {
 	q.errs[id] = why
 }
 
-// upgradeKick starts the first queued search when nothing is searching. A
-// search that cannot start for a moment (another one began, a grab
-// follow-up holds the instance) stays first in line for the next kick; one
-// that cannot start at all leaves the line with the reason kept. Reports
-// whether it started one.
+// upgradeKick starts the first queued search that can start, when nothing
+// is searching. One held for a moment by a grab follow-up keeps its place
+// and the next in line gets the turn; one that cannot start at all leaves
+// the line with the reason kept. A started search leaves the line in
+// startUpgradeRun. Reports whether it started one.
 func (s *Server) upgradeKick() bool {
 	q := &s.upgradeQ
 	q.kick.Lock()
 	defer q.kick.Unlock()
-	for {
+	for _, id := range q.list() {
 		if len(s.Core.UpgradeRuns.Running()) > 0 {
-			return false
-		}
-		id, ok := q.first()
-		if !ok {
 			return false
 		}
 		inst, ok := s.Core.Config.GetInstance(id)
@@ -109,16 +103,18 @@ func (s *Server) upgradeKick() bool {
 		var other errUpgradeOtherBusy
 		switch {
 		case err == nil:
-			q.remove(id)
 			return true
-		case errors.As(err, &other), errors.Is(err, errUpgradeFollowing), errors.Is(err, core.ErrUpgradeBusy):
+		case errors.As(err, &other):
 			return false
+		case errors.Is(err, errUpgradeFollowing), errors.Is(err, core.ErrUpgradeBusy):
+			continue
 		default:
 			q.remove(id)
 			q.fail(id, err.Error())
 			log.Printf("upgrade: queued search on %s did not start: %v", inst.Name, err)
 		}
 	}
+	return false
 }
 
 // upgradeQueueProblem says why an instance cannot be queued, or "".
