@@ -10,6 +10,12 @@ export default {
   state: {
     renameSummary: { radarr: null, sonarr: null },
     renameOpenCard: { radarr: '', sonarr: '' },
+    // The latest Check all or Rename all per app, as the server has it.
+    renameAllJob: { radarr: null, sonarr: null },
+    renameAllConfirm: false,
+    // Instance id -> ticked in the Rename all confirm.
+    renameAllTick: {},
+    renameAllBusy: false,
   },
   methods: {
     renameOnPage() {
@@ -25,6 +31,7 @@ export default {
     _renamePageEnter(app) {
       if (!this.renameOnPage() || this.activeAppType !== app) return;
       this.loadRenameSummary(app);
+      this.loadRenameAll(app);
       const list = this.instancesOfType(app);
       let open = this.renameOpenCard[app];
       if (!open) {
@@ -88,6 +95,7 @@ export default {
     // setting again if reading it failed.
     renamePagePoll() {
       this.loadRenameSummary();
+      this.loadRenameAll();
       const id = this.renameOpenCard[this.activeAppType];
       if (id && this.renameAutoFor !== id) this._renameShow(this.activeAppType, id);
     },
@@ -107,6 +115,134 @@ export default {
       if (auto) t += ' · ' + auto + ' renaming automatically';
       if (busy) t += ' · ' + busy + ' checking or renaming now';
       return t;
+    },
+
+    // --- Check all and Rename all ---
+
+    async loadRenameAll(app) {
+      app = app || this.activeAppType;
+      try {
+        const resp = await fetch('/api/rename/all?type=' + encodeURIComponent(app));
+        if (!resp.ok) return;
+        const job = await resp.json();
+        const prev = this.renameAllJob[app];
+        this.renameAllJob = { ...this.renameAllJob, [app]: job };
+        // Seen ending here: say how it went.
+        if (prev && prev.running && job && !job.running && prev.started === job.started) this._renameAllEnded(job);
+      } catch (e) { /* next poll */ }
+    },
+
+    _renameAllEnded(job) {
+      const name = id => (this.instances.find(i => i.id === id) || {}).name || id;
+      const what = job.kind === 'check' ? 'Check all' : 'Rename all';
+      let msg = what + (job.stopped ? ' stopped' : ' is done') + ': ' + job.done.length + ' of ' + job.ids.length + ' instances.';
+      if (job.skipped.length) msg += ' Left out: ' + job.skipped.map(x => name(x.instanceId) + ' (' + x.why + ')').join(', ') + '.';
+      this.showToast(msg, job.skipped.length || job.stopped ? 'error' : 'success', 9000);
+      this.loadRenameSummary(job.appType);
+    },
+
+    renameAllGoing() {
+      const job = this.renameAllJob[this.activeAppType];
+      return !!(job && job.running);
+    },
+
+    // The bar's line while Check all or Rename all goes.
+    renameAllText() {
+      const job = this.renameAllJob[this.activeAppType];
+      if (!job || !job.running) return '';
+      const inst = this.instances.find(i => i.id === job.current);
+      const n = job.done.length + job.skipped.length + (job.current ? 1 : 0);
+      return (job.kind === 'check' ? 'Checking ' : 'Renaming ') + (inst ? inst.name : '…') + ' (' + n + ' of ' + job.ids.length + ')';
+    },
+
+    renameCheckAll() {
+      const app = this.activeAppType;
+      const n = this.instancesOfType(app).length;
+      const arr = app === 'sonarr' ? 'Sonarr' : 'Radarr';
+      this.confirmModal = {
+        show: true, title: 'Check all ' + n + ' instances?',
+        message: 'Checks the files of each ' + arr + ' instance, one after the other. Nothing is renamed. '
+          + 'Each check takes the place of the last one on that instance, also one open in Check files.',
+        confirmLabel: 'Check all', cancelLabel: 'Cancel',
+        onConfirm: () => this._renameAllPost('check', { type: app }),
+        onCancel: () => {},
+      };
+    },
+
+    async _renameAllPost(kind, body) {
+      const app = body.type;
+      this.renameAllBusy = true;
+      try {
+        const resp = await fetch('/api/rename/all/' + kind, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        const out = await resp.json().catch(() => ({}));
+        if (!resp.ok) { this.showToast(out.error || 'Could not start it', 'error', 8000); return false; }
+        this.renameAllJob = { ...this.renameAllJob, [app]: out };
+        this.loadRenameSummary(app);
+        return true;
+      } catch (e) {
+        this.showToast('Could not start it: ' + e.message, 'error', 8000);
+        return false;
+      } finally { this.renameAllBusy = false; }
+    },
+
+    async renameStopAll() {
+      try {
+        await fetch('/api/rename/all/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: this.activeAppType }) });
+      } catch (e) { /* the poll shows it */ }
+      this.loadRenameAll();
+    },
+
+    // What Rename all would do per instance, from each one's latest check:
+    // go [{inst, n, look, at}] and skip [{inst, why}].
+    renameAllPlan() {
+      const go = [], skip = [];
+      for (const inst of this.instancesOfType(this.activeAppType)) {
+        const e = this.renameSum(inst.id), c = e.check;
+        let why = '';
+        if (e.loading) why = 'reading…';
+        else if (!c || (!c.running && !c.finished)) why = 'not checked yet';
+        else if (c.running) why = 'checking now';
+        else if (e.run && e.run.running) why = 'renaming now';
+        else if (e.autoGoing) why = 'its automatic rename is going on';
+        else if (c.error || c.cancelled) why = 'its last check did not finish';
+        else if (c.stale) why = 'renamed since its last check; check again';
+        else if (!c.rename) why = c.look ? 'only items to look at first' : 'nothing to rename';
+        else if (this.instanceStatus[inst.id] === 'failed') why = 'not reachable';
+        if (why) skip.push({ inst, why });
+        else go.push({ inst, n: c.rename, part: Math.max(0, c.rename - c.safe), look: c.look, at: c.finished });
+      }
+      return { go, skip };
+    },
+
+    // One instance's line in the Rename all confirm. An item with something
+    // to look at first can still have safe files: those are renamed, the
+    // rest of it stays.
+    renameAllLine(x) {
+      let t = x.n + ' to rename';
+      if (x.part) t += ' (' + x.part + ' only in part)';
+      if (x.look) t += ', ' + x.look + ' to look at first';
+      return t + ' · checked ' + this._renameTime(x.at);
+    },
+
+    renameAllTicked() {
+      return this.renameAllPlan().go.filter(x => this.renameAllTick[x.inst.id]);
+    },
+
+    async renameOpenAll() {
+      await this.loadRenameSummary();
+      const tick = {};
+      for (const x of this.renameAllPlan().go) tick[x.inst.id] = true;
+      this.renameAllTick = tick;
+      this.renameAllConfirm = true;
+    },
+
+    async renameStartAll() {
+      const go = this.renameAllTicked();
+      if (!go.length || this.renameAllBusy) return;
+      const ok = await this._renameAllPost('rename', { type: this.activeAppType, ids: go.map(x => x.inst.id) });
+      if (ok) this.renameAllConfirm = false;
     },
 
     _renameTime(t) {

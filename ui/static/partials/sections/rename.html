@@ -9,6 +9,15 @@
         <div class="upi-bar">
           <span class="media-mgmt-app-tag" x-text="activeAppType === 'sonarr' ? 'SONARR' : 'RADARR'"></span>
           <span class="rn-muted" x-text="renameBarText()"></span>
+          <span class="upi-space"></span>
+          <template x-if="renameAllGoing()">
+            <span class="rnp-all-going"><span class="up-spinner" aria-hidden="true"></span><span x-text="renameAllText()"></span></span>
+          </template>
+          <button type="button" class="btn btn-sm" x-show="renameAllGoing()" @click="renameStopAll()">Stop</button>
+          <button type="button" class="btn btn-sm" x-show="!renameAllGoing() && instancesOfType(activeAppType).length > 1"
+                  :disabled="!!renameAllBusy" @click="renameCheckAll()">Check all</button>
+          <button type="button" class="btn btn-sm" x-show="!renameAllGoing() && instancesOfType(activeAppType).length > 1"
+                  :disabled="!!renameAllBusy" @click="renameOpenAll()">Rename all</button>
         </div>
         <div class="card up-card rn-muted" x-show="!instancesOfType(activeAppType).length"
              x-text="'No ' + (activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr') + ' instances yet. Add one under Settings.'"></div>
@@ -93,5 +102,36 @@
           </template>
         </div>
         </template>
+        <!-- Rename all: what each instance's latest check found safe. -->
+        <div class="modal-overlay" x-show="renameAllConfirm" x-cloak @keydown.escape.window="renameAllConfirm = false">
+          <div class="modal up-confirm" role="dialog" aria-modal="true" aria-labelledby="rn-all-title" x-trap.noscroll.inert="renameAllConfirm">
+            <h2 id="rn-all-title" class="modal-title">Rename all?</h2>
+            <template x-if="renameAllConfirm">
+              <div>
+                <p class="up-help" x-show="renameAllPlan().go.length"
+                   x-text="'Renames what the latest check of each instance found safe, one instance after the other, through ' + (activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr') + '. What has something to look at first stays as it is; open Check files on that instance for those. Each file is checked again just before it is renamed.'"></p>
+                <ul class="up-confirm-list rnp-all-list">
+                  <template x-for="x in renameAllPlan().go" :key="x.inst.id">
+                    <li>
+                      <label class="rnp-all-tick">
+                        <input type="checkbox" :checked="!!renameAllTick[x.inst.id]" @change="renameAllTick = { ...renameAllTick, [x.inst.id]: $event.target.checked }">
+                        <span x-text="x.inst.name"></span>
+                      </label>
+                      <span class="rn-muted" x-text="renameAllLine(x)"></span>
+                    </li>
+                  </template>
+                </ul>
+                <p class="up-help" x-show="!renameAllPlan().go.length">Nothing to rename. Run Check all first to see what each instance has.</p>
+                <p class="up-help" x-show="renameAllPlan().skip.length"
+                   x-text="'Left out: ' + renameAllPlan().skip.map(x => x.inst.name + ' (' + x.why + ')').join(', ') + '.'"></p>
+              </div>
+            </template>
+            <div class="modal-actions">
+              <button type="button" class="btn btn-sm" @click="renameAllConfirm = false">Cancel</button>
+              <button type="button" class="btn btn-sm btn-primary" :disabled="!!renameAllBusy || !renameAllTicked().length" @click="renameStartAll()"
+                      x-text="'Rename ' + renameAllTicked().reduce((a, x) => a + x.n, 0)"></button>
+            </div>
+          </div>
+        </div>
       </div>
 {{end}}

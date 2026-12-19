@@ -11,18 +11,21 @@ import (
 )
 
 type renameCheckSum struct {
-	Running   bool       `json:"running"`
-	Started   time.Time  `json:"started"`
-	Finished  *time.Time `json:"finished,omitempty"`
-	Done      int        `json:"done"`
-	Total     int        `json:"total"`
-	Found     int        `json:"found"`
-	Safe      int        `json:"safe"`
-	Look      int        `json:"look"`
-	Errors    int        `json:"errors"`
-	Stale     bool       `json:"stale,omitempty"`
-	Cancelled bool       `json:"cancelled,omitempty"`
-	Error     string     `json:"error,omitempty"`
+	Running  bool       `json:"running"`
+	Started  time.Time  `json:"started"`
+	Finished *time.Time `json:"finished,omitempty"`
+	Done     int        `json:"done"`
+	Total    int        `json:"total"`
+	Found    int        `json:"found"`
+	Safe     int        `json:"safe"`
+	Look     int        `json:"look"`
+	// Rename is how many items Rename all would rename (in whole or in
+	// part): the safe parts, as an automatic run picks them.
+	Rename    int    `json:"rename"`
+	Errors    int    `json:"errors"`
+	Stale     bool   `json:"stale,omitempty"`
+	Cancelled bool   `json:"cancelled,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 type renameRunSum struct {
@@ -96,6 +99,7 @@ func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
 						c.Safe++
 					}
 				}
+				c.Rename = len(renameAllPicks(sc))
 			}
 			e.Check = c
 		}

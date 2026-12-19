@@ -185,3 +185,6 @@
 .rnp-offer { color: var(--accent-orange-bright); }
 .upi-body > .rnp-entry { margin: 14px 0 0; }
 .rnp-form { margin: 10px 0 0; }
+.rnp-all-going { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 13px; }
+.rnp-all-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.rnp-all-tick { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
