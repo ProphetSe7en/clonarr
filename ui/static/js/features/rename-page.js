@@ -339,7 +339,7 @@ export default {
         return ['Renamed ' + this._renameTime(run.finished), parts.join(', ') + (run.stopped ? '. Stopped: ' + run.stopped : ''),
           run.failed || run.stopped ? 'err' : ''];
       }
-      const when = 'Last check ' + this._renameTime(chk.finished);
+      const when = 'Last check ' + this._renameTime(chk.finished) + (chk.titleFilter ? ', titles containing "' + chk.titleFilter + '"' : '');
       if (chk.error) return [when + ': failed', chk.error, 'err'];
       if (chk.cancelled) return [when + ': stopped', '', ''];
       if (chk.stale) return [when, 'Files were renamed since; check again to see what is left', ''];
@@ -351,7 +351,8 @@ export default {
     renameRowWhen(e) {
       if (e.loading) return ['', ''];
       if (!e.every) return ['Only when you start it', ''];
-      return [this.renameAutoWhen(e) + ', at most ' + (e.max || 50) + this.renameWhatNote(e.what), e.next ? 'next ' + this._renameTime(e.next) : ''];
+      const sub = [e.next ? 'next ' + this._renameTime(e.next) : '', e.titleFilter ? 'titles containing "' + e.titleFilter + '"' : ''].filter(Boolean).join(' · ');
+      return [this.renameAutoWhen(e) + ', at most ' + (e.max || 50) + this.renameWhatNote(e.what), sub];
     },
 
     // { text, pct } while a check or rename goes, else null.
@@ -367,6 +368,13 @@ export default {
       if ((e.run && e.run.running) || (e.check && e.check.running)) return ['Open', () => this.openRenameCheckFor(inst.id)];
       if (this.instanceStatus[inst.id] === 'failed') return null;
       return ['Check files', () => this.openRenameCheckFor(inst.id, true)];
+    },
+
+    // Find for the automatic rename title filter of the open card.
+    renameFindTitle(inst) {
+      this.openTitleFind(inst, this.renameAutoForm.titleFilter, text => {
+        if (this.renameAutoFor === inst.id) this.renameAutoForm = { ...this.renameAutoForm, titleFilter: text };
+      });
     },
 
     async renamePageSave(id) {

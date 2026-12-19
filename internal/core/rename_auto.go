@@ -55,6 +55,8 @@ type RenameAuto struct {
 	IgnoreTag string `json:"ignoreTag,omitempty"`
 	// What is what the run renames: RenameWhatAll, Files, Folders or TBA.
 	What string `json:"what,omitempty"`
+	// TitleFilter: only items whose title contains it are checked.
+	TitleFilter string `json:"titleFilter,omitempty"`
 	// At is the time of day, "HH:MM" in clonarr's time zone (TZ).
 	At string `json:"at,omitempty"`
 	// Weekday (weekly): 0 Sunday to 6 Saturday.
@@ -87,6 +89,7 @@ func (a RenameAuto) Normalize() RenameAuto {
 		a.Max = RenameAutoDefaultMax
 	}
 	a.IgnoreTag = strings.ToLower(strings.TrimSpace(a.IgnoreTag))
+	a.TitleFilter = strings.TrimSpace(a.TitleFilter)
 	a.At = strings.TrimSpace(a.At)
 	if a.At == "" {
 		a.At = RenameAutoDefaultAt
@@ -165,6 +168,9 @@ func (a RenameAuto) Validate() error {
 	case RenameWhatAll, RenameWhatFiles, RenameWhatFolders, RenameWhatTBA:
 	default:
 		return fmt.Errorf("unknown choice of what to rename %q", a.What)
+	}
+	if len(a.TitleFilter) > TitleFilterMax {
+		return fmt.Errorf("the title filter can be at most %d characters", TitleFilterMax)
 	}
 	return nil
 }

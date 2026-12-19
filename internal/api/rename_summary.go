@@ -30,6 +30,8 @@ type renameCheckSum struct {
 	Stale     bool                   `json:"stale,omitempty"`
 	Cancelled bool                   `json:"cancelled,omitempty"`
 	Error     string                 `json:"error,omitempty"`
+	// TitleFilter the check ran with, if any.
+	TitleFilter string `json:"titleFilter,omitempty"`
 }
 
 type renameCount struct {
@@ -51,16 +53,17 @@ type renameRunSum struct {
 }
 
 type renameSummary struct {
-	InstanceID string     `json:"instanceId"`
-	Name       string     `json:"name"`
-	Every      string     `json:"every,omitempty"`
-	At         string     `json:"at,omitempty"`
-	Weekday    int        `json:"weekday"`
-	Day        int        `json:"day,omitempty"`
-	Max        int        `json:"max,omitempty"`
-	IgnoreTag  string     `json:"ignoreTag,omitempty"`
-	What       string     `json:"what,omitempty"`
-	Next       *time.Time `json:"next,omitempty"`
+	InstanceID  string     `json:"instanceId"`
+	Name        string     `json:"name"`
+	Every       string     `json:"every,omitempty"`
+	At          string     `json:"at,omitempty"`
+	Weekday     int        `json:"weekday"`
+	Day         int        `json:"day,omitempty"`
+	Max         int        `json:"max,omitempty"`
+	IgnoreTag   string     `json:"ignoreTag,omitempty"`
+	What        string     `json:"what,omitempty"`
+	TitleFilter string     `json:"titleFilter,omitempty"`
+	Next        *time.Time `json:"next,omitempty"`
 	// AutoGoing: an automatic run is checking or renaming now.
 	AutoGoing bool              `json:"autoGoing,omitempty"`
 	Offer     *core.RenameOffer `json:"offer,omitempty"`
@@ -85,7 +88,7 @@ func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
 		if a, err := s.Core.Library.RenameAutoFor(inst.ID); err != nil {
 			e.Error = "could not read the setting"
 		} else {
-			e.Every, e.At, e.Weekday, e.Day, e.Max, e.IgnoreTag, e.What, e.Next = a.Every, a.At, a.Weekday, a.Day, a.Max, a.IgnoreTag, a.What, a.Next
+			e.Every, e.At, e.Weekday, e.Day, e.Max, e.IgnoreTag, e.What, e.TitleFilter, e.Next = a.Every, a.At, a.Weekday, a.Day, a.Max, a.IgnoreTag, a.What, a.TitleFilter, a.Next
 		}
 		_, e.AutoGoing = renameAutoBusy.Load(inst.ID)
 		if o, err := s.Core.Library.RenameOfferFor(inst.ID); err == nil {
@@ -93,7 +96,7 @@ func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
 		}
 		if sc := s.Core.RenameScans.Get(inst.ID); sc != nil {
 			c := &renameCheckSum{Running: sc.Running, Started: sc.Started, Finished: sc.Finished, Done: sc.Done, Total: sc.Total,
-				Stale: sc.Stale, Cancelled: sc.Cancelled, Error: sc.Error}
+				Stale: sc.Stale, Cancelled: sc.Cancelled, Error: sc.Error, TitleFilter: sc.Options.TitleFilter}
 			if !sc.Running {
 				// Each item counts once: held back if any of it is held,
 				// as the check window counts it, else safe to rename.

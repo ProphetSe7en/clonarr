@@ -190,3 +190,10 @@
 .rnp-all-tick { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .rnp-all-what { margin: 0 0 10px; }
 .rnp-all-what select { width: auto; min-width: 200px; }
+.tf-modal { width: min(560px, calc(100vw - 32px)); }
+.tf-input { width: 100%; margin: 4px 0 8px; }
+.tf-count { margin: 0 0 6px; font-size: 13px; }
+.tf-list { list-style: none; margin: 0 0 8px; padding: 0; max-height: 46vh; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: 6px; }
+.tf-item { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 6px 10px; color: inherit; cursor: pointer; font: inherit; font-size: 14px; }
+.tf-item:hover, .tf-item:focus-visible { background: var(--bg-muted); }
+.rnp-tf { display: inline-flex; gap: 6px; align-items: center; }

@@ -39,6 +39,10 @@ func (s *Server) handleRenameScanStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Tag name is too long")
 		return
 	}
+	if len(opt.TitleFilter) > core.TitleFilterMax {
+		writeError(w, http.StatusBadRequest, "The title filter is too long")
+		return
+	}
 
 	// The scan outlives the request; stop it when clonarr shuts down.
 	ctx, cancel := context.WithCancel(context.Background())

@@ -1,0 +1,32 @@
+{{define "modals/title-find"}}
+  <!-- Find for a title filter: which titles the text matches. -->
+  <div class="modal-overlay" x-show="titleFind.open" x-cloak @keydown.escape.window="if (titleFind.open) { $event.stopImmediatePropagation(); titleFindClose(); }">
+    <div class="modal up-confirm tf-modal" role="dialog" aria-modal="true" aria-labelledby="tf-title" x-trap.noscroll.inert="titleFind.open">
+      <h2 id="tf-title" class="modal-title">Title filter</h2>
+      <p class="up-help">Type part of a title. A run only takes the <span x-text="titleFindNoun()"></span> whose title contains it, capitals aside. Click a title to use it. Blank takes them all.</p>
+      <input type="text" class="input tf-input" maxlength="200" x-model="titleFind.text" @keydown.enter.prevent="titleFindApply()"
+             :placeholder="'Search ' + titleFindNoun() + ' in ' + titleFind.instName" aria-label="Title filter text">
+      <div class="up-loading" x-show="titleFind.loading"><span class="up-spinner" aria-hidden="true"></span><span x-text="'Reading the ' + titleFindNoun() + ' in ' + titleFind.instName + '…'"></span></div>
+      <div class="rn-error" x-show="titleFind.error" x-text="'Could not read the ' + titleFindNoun() + ' in ' + titleFind.instName + ': ' + titleFind.error"></div>
+      <template x-if="titleFind.items">
+        <div>
+          <div class="rn-muted tf-count" x-text="titleFindCount()"></div>
+          <div class="rn-muted" x-show="!titleFind.items.length" x-text="titleFind.instName + ' has no ' + titleFindNoun() + ' yet.'"></div>
+          <div class="rn-muted" x-show="titleFind.items.length && !titleFindMatches().length"
+               x-text="'No title in ' + titleFind.instName + ' contains &quot;' + titleFind.text.trim() + '&quot;. A run would find nothing to do.'"></div>
+          <ul class="tf-list" aria-label="Matching titles">
+            <template x-for="it in titleFindMatches().slice(0, titleFind.shown)" :key="it.id">
+              <li><button type="button" class="tf-item" @click="titleFind.text = it.title"><span x-text="it.title"></span> <span class="rn-muted" x-show="it.year" x-text="'(' + it.year + ')'"></span></button></li>
+            </template>
+          </ul>
+          <button type="button" class="btn btn-sm" x-show="titleFindMatches().length > titleFind.shown"
+                  @click="titleFind.shown += 100" x-text="'Show ' + Math.min(100, titleFindMatches().length - titleFind.shown) + ' more'"></button>
+        </div>
+      </template>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-sm" @click="titleFindClose()">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" @click="titleFindApply()">Apply</button>
+      </div>
+    </div>
+  </div>
+{{end}}

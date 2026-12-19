@@ -24,6 +24,7 @@ import profileQualitySizes from './features/profile-quality-sizes.js';
 import profiles from './features/profiles.js';
 import rename from './features/rename.js';
 import renamePage from './features/rename-page.js';
+import titleFind from './features/title-find.js';
 import upgrade from './features/upgrade.js';
 import overview from './features/overview.js';
 import qualitySizes from './features/quality-sizes.js';
@@ -48,6 +49,7 @@ const featureModules = [
   maintenance,
   rename,
   renamePage,
+  titleFind,
   upgrade,
   overview,
   backupRestore,

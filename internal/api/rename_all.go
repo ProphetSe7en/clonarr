@@ -266,7 +266,7 @@ func (s *Server) renameAllStep(ctx context.Context, kind, app string, t renameAl
 	if kind == "check" {
 		opt := core.RenameScanOptions{CheckParse: true}
 		if a, err := s.Core.Library.RenameAutoFor(inst.ID); err == nil {
-			opt.IgnoreTag = a.IgnoreTag
+			opt.IgnoreTag, opt.TitleFilter = a.IgnoreTag, a.TitleFilter
 		}
 		if ctx.Err() != nil {
 			return ""

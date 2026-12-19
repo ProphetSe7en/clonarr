@@ -219,7 +219,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	log.Printf("rename: automatic run on %s: checking the files", inst.Name)
 	scanCtx, scanCancel := context.WithCancel(ctx)
 	scan, err := s.Core.RenameScans.Start(scanCtx, inst.ID, inst.Type, client,
-		core.RenameScanOptions{CheckParse: true, IgnoreTag: a.IgnoreTag}, scanCancel)
+		core.RenameScanOptions{CheckParse: true, IgnoreTag: a.IgnoreTag, TitleFilter: a.TitleFilter}, scanCancel)
 	if err != nil {
 		scanCancel()
 		if errors.Is(err, core.ErrScanRunning) || errors.Is(err, core.ErrRenameBusy) {
@@ -273,7 +273,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	}
 	// The check can take a while: the setting may have been turned off, or the
 	// instance edited, since it started.
-	if cur, err := s.Core.Library.RenameAutoFor(inst.ID); err != nil || cur.Interval() == 0 || cur.IgnoreTag != a.IgnoreTag || cur.What != a.What || !s.stillArr(inst) {
+	if cur, err := s.Core.Library.RenameAutoFor(inst.ID); err != nil || cur.Interval() == 0 || cur.IgnoreTag != a.IgnoreTag || cur.What != a.What || cur.TitleFilter != a.TitleFilter || !s.stillArr(inst) {
 		log.Printf("rename: automatic run on %s left out: the setting changed during the check", inst.Name)
 		return
 	}
