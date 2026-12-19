@@ -270,7 +270,7 @@ export default {
       const tick = {}, seen = {};
       for (const inst of this.instancesOfType(this.activeAppType)) {
         const c = this.renameSum(inst.id).check;
-        if (c) seen[inst.id] = c.started;
+        if (c && c.finished && !c.running) seen[inst.id] = c.started;
       }
       for (const x of this.renameAllPlan().go) tick[x.inst.id] = true;
       this.renameAllTick = tick;
