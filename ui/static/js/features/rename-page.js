@@ -211,7 +211,7 @@ export default {
         else if (!c.rename) why = c.look ? 'only items to look at first' : 'nothing to rename';
         else if (this.instanceStatus[inst.id] === 'failed') why = 'not reachable';
         if (why) skip.push({ inst, why });
-        else go.push({ inst, n: c.rename, part: Math.max(0, c.rename - c.safe), look: c.look, at: c.finished });
+        else go.push({ inst, n: c.rename, check: c, at: c.finished, started: c.started });
       }
       return { go, skip };
     },
@@ -220,10 +220,19 @@ export default {
     // to look at first can still have safe files: those are renamed, the
     // rest of it stays.
     renameAllLine(x) {
-      let t = x.n + ' to rename';
-      if (x.part) t += ' (' + x.part + ' only in part)';
-      if (x.look) t += ', ' + x.look + ' to look at first';
-      return t + ' · checked ' + this._renameTime(x.at);
+      return this.renameCountText(x.check) + ' · checked ' + this._renameTime(x.at);
+    },
+
+    // What a finished check found, counted as Rename all and an automatic
+    // run would rename it: an item with something to look at first can
+    // still have safe files, renamed while the rest of it stays.
+    renameCountText(c) {
+      const parts = [];
+      const part = Math.max(0, (c.rename || 0) - (c.safe || 0));
+      if (c.rename) parts.push(c.rename + ' to rename' + (part ? ' (' + part + ' only in part)' : ''));
+      if (c.look) parts.push(c.look + ' to look at first');
+      if (c.errors) parts.push(c.errors + ' could not be read');
+      return parts.join(', ');
     },
 
     renameAllTicked() {
@@ -241,7 +250,10 @@ export default {
     async renameStartAll() {
       const go = this.renameAllTicked();
       if (!go.length || this.renameAllBusy) return;
-      const ok = await this._renameAllPost('rename', { type: this.activeAppType, ids: go.map(x => x.inst.id) });
+      // The checks shown here: one started since is left alone.
+      const checks = {};
+      for (const x of go) checks[x.inst.id] = x.started;
+      const ok = await this._renameAllPost('rename', { type: this.activeAppType, ids: go.map(x => x.inst.id), checks });
       if (ok) this.renameAllConfirm = false;
     },
 
@@ -299,11 +311,7 @@ export default {
       if (chk.cancelled) return [when + ': stopped', '', ''];
       if (chk.stale) return [when, 'Files were renamed since; check again to see what is left', ''];
       if (!chk.found) return [when, 'Every file is named as set' + (chk.errors ? '; ' + chk.errors + ' could not be read' : ''), chk.errors ? 'err' : ''];
-      const parts = [];
-      if (chk.safe) parts.push(chk.safe + ' to rename');
-      if (chk.look) parts.push(chk.look + ' to look at first');
-      if (chk.errors) parts.push(chk.errors + ' could not be read');
-      return [when, parts.join(', '), ''];
+      return [when, this.renameCountText(chk), ''];
     },
 
     // [main, sub]: the schedule.

@@ -36,7 +36,9 @@ func TestRenameAllJob(t *testing.T) {
 	var mu sync.Mutex
 	var order []string
 	gate := make(chan struct{})
-	renameAll.step = func(ctx context.Context, kind string, inst core.Instance) string {
+	renameAll.mu.Lock()
+	renameAll.step = func(ctx context.Context, kind, app string, tg renameAllTarget) string {
+		inst := tg.inst
 		mu.Lock()
 		order = append(order, kind+":"+inst.Name)
 		mu.Unlock()
@@ -51,9 +53,14 @@ func TestRenameAllJob(t *testing.T) {
 		}
 		return ""
 	}
+	renameAll.mu.Unlock()
 	t.Cleanup(func() {
+		renameAll.mu.Lock()
+		defer renameAll.mu.Unlock()
 		renameAll.step = nil
 		renameAll.jobs = map[string]*renameAllJob{}
+		renameAll.cancels = map[string]context.CancelFunc{}
+		renameAll.runs = map[string][2]string{}
 	})
 
 	post := func(path, body string) (int, renameAllJob) {
@@ -92,7 +99,7 @@ func TestRenameAllJob(t *testing.T) {
 	}
 	// C waits on the gate: a second job of the app is refused meanwhile.
 	wait(func(j *renameAllJob) bool { return j.Current == ids[2] })
-	if code, _ := post("/api/rename/all/rename", `{"type":"radarr","ids":["`+ids[0]+`"]}`); code != http.StatusConflict {
+	if code, _ := post("/api/rename/all/rename", `{"type":"radarr","ids":["`+ids[0]+`"],"checks":{"`+ids[0]+`":"2026-12-19T10:00:00Z"}}`); code != http.StatusConflict {
 		t.Fatalf("second job: %d, want 409", code)
 	}
 	close(gate)
@@ -106,12 +113,16 @@ func TestRenameAllJob(t *testing.T) {
 	}
 
 	// Rename all takes only the ids asked for, of this app.
-	if code, _ := post("/api/rename/all/rename", `{"type":"radarr","ids":["nope"]}`); code != http.StatusBadRequest {
+	if code, _ := post("/api/rename/all/rename", `{"type":"radarr","ids":["nope"],"checks":{"nope":"2026-12-19T10:00:00Z"}}`); code != http.StatusBadRequest {
 		t.Fatalf("unknown id: %d", code)
 	}
 	order = nil
 	gate = make(chan struct{})
-	code, job = post("/api/rename/all/rename", `{"type":"radarr","ids":["`+ids[2]+`","`+ids[0]+`"]}`)
+	// Which check each rename is from is needed.
+	if code, _ := post("/api/rename/all/rename", `{"type":"radarr","ids":["`+ids[0]+`"]}`); code != http.StatusBadRequest {
+		t.Fatalf("no check given: %d", code)
+	}
+	code, job = post("/api/rename/all/rename", `{"type":"radarr","ids":["`+ids[2]+`","`+ids[0]+`"],"checks":{"`+ids[0]+`":"2026-12-19T10:00:00Z","`+ids[2]+`":"2026-12-19T10:01:00Z"}}`)
 	if code != http.StatusOK || job.Kind != "rename" || len(job.IDs) != 2 {
 		t.Fatalf("rename all: %d %+v", code, job)
 	}
@@ -149,5 +160,17 @@ func TestRenameAllPicks(t *testing.T) {
 	picks := renameAllPicks(scan)
 	if len(picks) != 2 || picks[0].ID != 1 || picks[0].FolderFrom != "" || len(picks[0].Files) != 1 || picks[1].ID != 2 {
 		t.Fatalf("picks: %+v", picks)
+	}
+}
+
+// More safe items than one run takes go in further runs.
+func TestRenameAllParts(t *testing.T) {
+	picks := make([]core.RenamePick, 2*core.RenameRunMaxItems+50)
+	parts := renameAllParts(picks)
+	if len(parts) != 3 || len(parts[0]) != core.RenameRunMaxItems || len(parts[1]) != core.RenameRunMaxItems || len(parts[2]) != 50 {
+		t.Fatalf("parts: %d", len(parts))
+	}
+	if len(renameAllParts(picks[:core.RenameRunMaxItems])) != 1 || renameAllParts(nil) != nil {
+		t.Fatal("edges")
 	}
 }
