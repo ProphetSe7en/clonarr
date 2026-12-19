@@ -1,0 +1,38 @@
+{{define "modals/tag-manage"}}
+  <!-- Manage an ignore tag: tick the titles that should carry it. -->
+  <div class="modal-overlay" x-show="tagManage.open" x-cloak @keydown.escape.window="if (tagManage.open) { $event.stopImmediatePropagation(); tagManageClose(); }">
+    <div class="modal up-confirm tf-modal" role="dialog" aria-modal="true" aria-labelledby="tm-title" x-trap.noscroll.inert="tagManage.open">
+      <h2 id="tm-title" class="modal-title" x-text="'Items tagged ' + tagManage.tag"></h2>
+      <p class="up-help" x-text="'Tick the ' + tagManageNoun() + ' in ' + tagManage.instName + ' that should carry the tag ' + tagManage.tag + ', untick those that should not. Saving changes the tag in ' + tagManage.instName + ' itself; nothing else on them changes.' + (tagManage.items && !tagManage.exists ? ' ' + tagManage.instName + ' has no tag ' + tagManage.tag + ' yet: saving makes it.' : '')"></p>
+      <input type="text" class="input tf-input" x-model="tagManage.text" @input="tagManage.shown = 100"
+             :placeholder="'Search ' + tagManageNoun() + ' in ' + tagManage.instName" aria-label="Search titles">
+      <div class="up-loading" x-show="tagManage.loading"><span class="up-spinner" aria-hidden="true"></span><span x-text="'Reading the ' + tagManageNoun() + ' in ' + tagManage.instName + '…'"></span></div>
+      <div class="rn-error" x-show="tagManage.error" x-text="'Could not read the ' + tagManageNoun() + ' in ' + tagManage.instName + ': ' + tagManage.error"></div>
+      <template x-if="tagManage.items">
+        <div>
+          <div class="tm-bar">
+            <span class="rn-muted tf-count" x-text="tagManageCount()"></span>
+            <label class="up-check"><input type="checkbox" x-model="tagManage.only" @change="tagManage.shown = 100"> <span>Only tagged</span></label>
+            <span class="upi-space"></span>
+            <button type="button" class="btn btn-sm" @click="tagManageAll(true)" :disabled="!tagManageList().length" x-text="'Tick ' + (tagManage.text.trim() ? 'these' : 'all')"></button>
+            <button type="button" class="btn btn-sm" @click="tagManageAll(false)" :disabled="!tagManageList().length" x-text="'Untick ' + (tagManage.text.trim() ? 'these' : 'all')"></button>
+          </div>
+          <div class="rn-muted" x-show="!tagManageList().length" x-text="tagManage.only ? 'Nothing ticked yet.' : 'No title matches.'"></div>
+          <ul class="tf-list" aria-label="Titles">
+            <template x-for="it in tagManageList().slice(0, tagManage.shown)" :key="it.id">
+              <li><label class="tm-item"><input type="checkbox" :checked="!!tagManage.on[it.id]" @change="tagManageToggle(it.id)">
+                <span x-text="it.title"></span> <span class="rn-muted" x-show="it.year" x-text="'(' + it.year + ')'"></span></label></li>
+            </template>
+          </ul>
+          <button type="button" class="btn btn-sm" x-show="tagManageList().length > tagManage.shown"
+                  @click="tagManage.shown += 100" x-text="'Show ' + Math.min(100, tagManageList().length - tagManage.shown) + ' more'"></button>
+        </div>
+      </template>
+      <div class="modal-actions">
+        <span class="rn-muted" x-show="tagManage.items" x-text="tagManageChanges()"></span>
+        <button type="button" class="btn btn-sm" @click="tagManageClose()">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" @click="tagManageSave()" :disabled="!!tagManage.saving || !tagManageChanges()" x-text="tagManage.saving ? 'Saving…' : 'Save'"></button>
+      </div>
+    </div>
+  </div>
+{{end}}

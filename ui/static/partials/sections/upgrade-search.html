@@ -178,11 +178,14 @@
                     <input type="text" class="input up-text" x-model="upgradeSet.searchTag" maxlength="100">
                     <span class="up-help">Marks what has been searched this turn. Letters, digits and - only.</span>
                   </label>
-                  <label class="up-field">
+                  <div class="up-field">
                     <span class="up-label">Ignore tag</span>
-                    <input type="text" class="input up-text" x-model="upgradeSet.ignoreTag" maxlength="100" placeholder="none">
-                    <span class="up-help">A tag clonarr makes for you: put it on anything in Radarr or Sonarr you never want searched. To leave out tags you already use, pick them under Not with these tags.</span>
-                  </label>
+                    <span class="rnp-tf">
+                      <input type="text" class="input up-text" x-model="upgradeSet.ignoreTag" maxlength="100" placeholder="none" aria-label="Ignore tag">
+                      <button type="button" class="btn btn-sm" :disabled="!(upgradeSet.ignoreTag || '').trim()" @click="openTagManage(instances.find(i => i.id === upgradeFor), upgradeSet.ignoreTag)" x-tt="'See and change which titles carry the ignore tag'">Manage</button>
+                    </span>
+                    <span class="up-help">A tag clonarr makes for you: put it on anything you never want searched, with Manage or in Radarr or Sonarr. To leave out tags you already use, pick them under Not with these tags.</span>
+                  </div>
                   <label class="up-field">
                     <span class="up-label">Pause between searches (seconds)</span>
                     <input type="number" class="input up-num" :min="upgradeLimits.minDelay" x-model="upgradeSet.delaySeconds">

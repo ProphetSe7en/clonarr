@@ -50,12 +50,18 @@ func (s *Server) handleInstanceTitles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Only Radarr and Sonarr have titles")
 		return
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := strings.ToLower(out[i].Title), strings.ToLower(out[j].Title)
-		if a != b {
+	sortLibraryTitles(out, func(it libraryTitle) (string, int) { return it.Title, it.Year })
+	writeJSON(w, out)
+}
+
+// sortLibraryTitles sorts by title, capitals aside, then year.
+func sortLibraryTitles[T any](list []T, key func(T) (string, int)) {
+	sort.SliceStable(list, func(i, j int) bool {
+		ta, ya := key(list[i])
+		tb, yb := key(list[j])
+		if a, b := strings.ToLower(ta), strings.ToLower(tb); a != b {
 			return a < b
 		}
-		return out[i].Year < out[j].Year
+		return ya < yb
 	})
-	writeJSON(w, out)
 }

@@ -196,4 +196,8 @@
 .tf-list { list-style: none; margin: 0 0 8px; padding: 0; max-height: 46vh; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: 6px; }
 .tf-item { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 6px 10px; color: inherit; cursor: pointer; font: inherit; font-size: 14px; }
 .tf-item:hover, .tf-item:focus-visible { background: var(--bg-muted); }
+.tm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 6px; }
+.tm-bar .tf-count { margin: 0; }
+.tm-item { display: flex; align-items: center; gap: 8px; padding: 5px 10px; cursor: pointer; font-size: 14px; }
+.tm-item:hover { background: var(--bg-muted); }
 .rnp-tf { display: inline-flex; gap: 6px; align-items: center; }

@@ -68,6 +68,12 @@ var upgradeSearchCommands = map[string]bool{
 // tagLabelRe is what the Arr accepts as a tag label.
 var tagLabelRe = regexp.MustCompile(`^[a-z0-9-]+$`)
 
+// ValidTagLabel reports whether label is a lower-case tag label the Arr
+// accepts, at most 100 characters.
+func ValidTagLabel(label string) bool {
+	return len(label) <= 100 && tagLabelRe.MatchString(label)
+}
+
 // UpgradeSettings are one instance's Upgrade Search settings.
 type UpgradeSettings struct {
 	// Count is how many items one run searches, 1 to UpgradeMaxCount.

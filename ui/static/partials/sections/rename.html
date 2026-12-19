@@ -97,8 +97,11 @@
                       <input type="text" class="input rn-auto-text" maxlength="200" x-model="renameAutoForm.titleFilter" placeholder="all titles" aria-label="Title filter">
                       <button type="button" class="btn btn-sm" @click="renameFindTitle(inst)" x-tt="'See which titles in ' + inst.name + ' the filter matches, and pick one'">Find</button>
                     </span></div>
-                  <label class="rn-auto-field"><span>Skip items tagged</span>
-                    <input type="text" class="input rn-auto-text" maxlength="100" x-model="renameAutoForm.ignoreTag" placeholder="none"></label>
+                  <div class="rn-auto-field"><span>Skip items tagged</span>
+                    <span class="rnp-tf">
+                      <input type="text" class="input rn-auto-text" maxlength="100" x-model="renameAutoForm.ignoreTag" placeholder="none" aria-label="Skip items tagged">
+                      <button type="button" class="btn btn-sm" :disabled="!(renameAutoForm.ignoreTag || '').trim()" @click="openTagManage(inst, renameAutoForm.ignoreTag)" x-tt="'See and change which titles carry this tag'">Manage</button>
+                    </span></div>
                   <div class="rn-auto-field" x-show="renameAutoForm.every"><span>Folder names</span>
                     <label class="rn-auto-check"><input type="checkbox" x-model="renameAutoForm.ignoreCase"> Ignore capitals</label>
                     <label class="rn-auto-check"><input type="checkbox" x-model="renameAutoForm.ignorePunctuation"> Ignore punctuation</label></div>
