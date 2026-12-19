@@ -31,7 +31,6 @@ type UpgradeWriter interface {
 	StartSearch(cmd arr.SearchCommand) (*arr.ArrCommand, error)
 	GetCommand(id int) (*arr.ArrCommand, error)
 	ListHistorySince(since time.Time, eventType string) ([]arr.ArrHistoryRecord, error)
-	ListEpisodes(seriesID int) ([]arr.ArrEpisode, error)
 }
 
 // UpgradeTiming sets how a run waits. The defaults are the script's; tests
@@ -658,7 +657,7 @@ func (r *upgradeRunner) do() error {
 	}
 
 	// 4. The batch.
-	plan, err := UpgradePlanFor(r.w, r.appType, r.s, r.now().UTC(), r.state)
+	plan, err := upgradePlanWithin(r.w, r.appType, r.s, r.now().UTC(), r.state, upgradeRunReadBudget)
 	if err != nil {
 		return err
 	}
@@ -725,6 +724,28 @@ func (r *upgradeRunner) do() error {
 		name := upgradeName(b.Title, b.Year)
 		if b.Held != "" {
 			r.ur.update(func() { r.run.Held = append(r.run.Held, name+": "+b.Held) })
+			continue
+		}
+		if b.NoSeason {
+			tag, err := r.searchTag()
+			if err == nil {
+				err = r.w.EditTag(r.appType, []int{b.ID}, tag, true)
+			}
+			why := "no season passes the season threshold; tagged without a search"
+			if err != nil {
+				why = "no season passes the season threshold, and it could not be tagged (" + err.Error() + ")"
+			} else {
+				delete(r.state.Begun, b.ID)
+				delete(r.state.Fails, b.ID)
+				if err := r.save(); err != nil {
+					return err
+				}
+				tagged++
+			}
+			r.ur.update(func() {
+				r.run.Notes = append(r.run.Notes, name+": "+why+".")
+				r.run.Remaining = max(untagged-tagged, 0)
+			})
 			continue
 		}
 		if b.ID == r.skipID {

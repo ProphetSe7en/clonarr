@@ -561,33 +561,90 @@ func TestPlanUpgradeTitleFilter(t *testing.T) {
 func TestPlanUpgradeNotAllowedFirst(t *testing.T) {
 	s := planSettings(5)
 	s.NotAllowedFirst = true
-	in := planInput(item(1, "Alpha"), item(2, "Bravo"), item(3, "Charlie"), item(4, "Delta"), item(5, "Echo"))
+	in := planInput(item(1, "Alpha"), item(2, "Bravo"), item(3, "Charlie"), item(4, "Delta"), item(5, "Echo"), item(6, "Foxtrot"))
 	q := func(id int, name string) *arr.ArrQualityRef { return &arr.ArrQualityRef{ID: id, Name: name} }
 	in.Profiles = []arr.ArrQualityProfile{{ID: 1, UpgradeAllowed: true,
 		Items: []arr.ArrQualityItem{
 			{Quality: q(7, "Bluray-1080p"), Allowed: true},
 			{Quality: q(19, "WEBDL-2160p"), Allowed: false},
+			{Quality: q(0, "Unknown"), Allowed: false},
 			{Name: "WEB 1080p", Allowed: true, Items: []arr.ArrQualityItem{{Quality: q(3, "WEBDL-1080p")}, {Quality: q(15, "WEBRip-1080p")}}},
 		},
 		FormatItems: []arr.ArrProfileFormatItem{{Format: 40, Name: "SDR", Score: -10000}, {Format: 41, Name: "x265", Score: -50}},
 	}}
 	in.Files = func(ids []int) ([]UpgradePlanFile, error) {
 		return []UpgradePlanFile{
-			{ItemID: 1, Quality: *q(7, "Bluray-1080p"), Formats: []arr.ArrCFRef{{ID: 41, Name: "x265"}}},
-			{ItemID: 2, Quality: *q(15, "WEBRip-1080p")},
-			{ItemID: 3, Quality: *q(7, "Bluray-1080p"), Formats: []arr.ArrCFRef{{ID: 40, Name: "SDR"}}},
-			{ItemID: 5, Quality: *q(19, "WEBDL-2160p")},
+			{ItemID: 1, Quality: q(7, "Bluray-1080p"), Formats: []arr.ArrCFRef{{ID: 41, Name: "x265"}}},
+			{ItemID: 2, Quality: q(15, "WEBRip-1080p")},
+			{ItemID: 3, Quality: q(7, "Bluray-1080p"), Formats: []arr.ArrCFRef{{ID: 40, Name: "SDR"}}},
+			{ItemID: 5, Quality: q(19, "WEBDL-2160p")},
+			{ItemID: 6, Quality: q(0, "Unknown")},
+			{ItemID: 4},
 		}, nil
 	}
+	s.Count = 6
 	p := mustPlan(t, s, in)
-	if got := batchTitles(p); got != "Charlie,Echo,Alpha,Bravo,Delta" {
+	if got := batchTitles(p); got != "Charlie,Echo,Foxtrot,Alpha,Bravo,Delta" {
 		t.Fatalf("batch %q", got)
 	}
-	if p.NotAllowed != 2 || p.Batch[0].NotAllowed != "SDR scored -10000" || p.Batch[1].NotAllowed != "quality WEBDL-2160p" {
+	if p.NotAllowed != 3 || p.Batch[0].NotAllowed != "SDR scored -10000" || p.Batch[1].NotAllowed != "quality WEBDL-2160p" {
 		t.Fatalf("not allowed %d: %+v", p.NotAllowed, p.Batch[:2])
 	}
 	s.NotAllowedFirst = false
-	if got := batchTitles(mustPlan(t, s, in)); got != "Alpha,Bravo,Charlie,Delta,Echo" {
+	if got := batchTitles(mustPlan(t, s, in)); got != "Alpha,Bravo,Charlie,Delta,Echo,Foxtrot" {
 		t.Fatalf("off: batch %q", got)
+	}
+}
+
+// Season threshold: a season search per season with enough episodes
+// monitored and something aired; specials left out; a series with no
+// season left is in the batch without searches and takes no slot.
+func TestPlanUpgradeSeasonThreshold(t *testing.T) {
+	aired := day(2020, 1, 1)
+	future := day(2030, 1, 1)
+	ep := func(season int, mon bool, air *time.Time) arr.ArrEpisode {
+		return arr.ArrEpisode{SeasonNumber: season, Monitored: mon, AirDateUtc: air}
+	}
+	show := item(1, "Show")
+	show.Seasons = []UpgradeSeason{{Number: 0, Monitored: true}, {Number: 1, Monitored: true}, {Number: 2, Monitored: true}, {Number: 3, Monitored: true}, {Number: 4}}
+	sparse := item(2, "Sparse")
+	sparse.Seasons = []UpgradeSeason{{Number: 1, Monitored: true}}
+	other := item(3, "Zed")
+	other.Seasons = []UpgradeSeason{{Number: 1, Monitored: true}}
+	eps := map[int][]arr.ArrEpisode{
+		1: {ep(0, true, aired), ep(1, true, aired), ep(1, true, aired), ep(1, false, aired), ep(2, true, aired), ep(2, false, aired), ep(2, false, aired),
+			ep(3, true, future), ep(4, true, aired)},
+		2: {ep(1, false, aired), ep(1, true, aired), ep(1, false, aired), ep(1, false, aired)},
+		3: {ep(1, true, aired)},
+	}
+	in := planInput(show, sparse, other)
+	in.AppType = "sonarr"
+	calls := 0
+	in.Episodes = func(id int) ([]arr.ArrEpisode, error) { calls++; return eps[id], nil }
+	s := planSettings(2)
+	s.SeasonThreshold = 50
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	p := mustPlan(t, s, in)
+	got := map[string]string{}
+	for _, b := range p.Batch {
+		got[b.Title] = strings.Join(b.Searches, "|") + fmt.Sprint(b.Below, b.NoSeason)
+	}
+	if got["Show"] != "season 1 search[season 2: 1 of 3 episodes monitored (33%) season 3: nothing aired yet] false" ||
+		got["Sparse"] != "[season 1: 1 of 4 episodes monitored (25%)] true" || got["Zed"] != "season 1 search[] false" {
+		t.Fatalf("batch: %v", got)
+	}
+	if p.Searching != 2 || calls != 3 {
+		t.Fatalf("searching %d, episode reads %d", p.Searching, calls)
+	}
+	// Off, or another mode: no episode reads, the series search as before.
+	calls = 0
+	if p := mustPlan(t, planSettings(2), in); calls != 0 || p.Batch[0].Searches[0] != "series search" {
+		t.Fatalf("off: %d reads, %+v", calls, p.Batch)
+	}
+	s.SeasonThreshold = 101
+	if s.Validate() == nil {
+		t.Fatal("101% was let through")
 	}
 }

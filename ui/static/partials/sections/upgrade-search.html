@@ -102,6 +102,11 @@
                     </select>
                     <span class="up-help">A season with an episode still to air. New episodes come in as they air, and a season pack rarely exists before the season has ended.</span>
                   </label>
+                  <label class="up-field" x-show="activeAppType === 'sonarr' && upgradeSet.mode === 'all'">
+                    <span class="up-label">Season threshold (%)</span>
+                    <input type="number" class="input up-num" min="0" max="100" x-model="upgradeSet.seasonThreshold" placeholder="0">
+                    <span class="up-help">0 = off: one series search. Above 0: a season search for each monitored season with at least this share of its episodes monitored. Specials and seasons with nothing aired are left out, and a series with no season left is tagged without a search.</span>
+                  </label>
                   <div class="up-field">
                     <span class="up-label">Only titles containing</span>
                     <span class="rnp-tf">
@@ -149,7 +154,7 @@
                   </label>
                   <div class="up-field">
                     <label class="up-check"><input type="checkbox" x-model="upgradeSet.notAllowedFirst"> <span>Files the profile does not allow first</span></label>
-                    <span class="up-help" x-text="'A file whose quality the profile does not allow, or with a custom format scored -10000 or lower, goes first; the order above sorts within each part. ' + (activeAppType === 'sonarr' ? 'A series counts when any episode file does. Reads every episode file, which takes a few seconds on a large library.' : 'Reads every movie file.')"></span>
+                    <span class="up-help" x-text="'A file whose quality the profile does not allow, or with a custom format scored -10000 or lower, goes first; the order above sorts within each part, and what the last run searched in part still comes before both. ' + (activeAppType === 'sonarr' ? 'A series counts when any episode file does. Reads every episode file, which takes a few seconds on a large library.' : 'Reads every movie file.')"></span>
                   </div>
                 </div>
                 <div class="up-group">
@@ -363,7 +368,7 @@
                     <span x-show="upgradePlan.pool === 0" x-text="'No ' + upgradeNoun(true) + ' match the settings.'"></span>
                     <span x-show="upgradePlan.startsOver">Everything has been searched: the next run starts a new turn from the top.</span>
                     <span x-show="upgradePlan.pool > 0" x-text="'This run: ' + upgradePlan.searching + ' to search. After it, ' + upgradePlan.leftAfter.toLocaleString() + ' left' + (upgradePlan.leftAfter ? ', ' + upgradePlan.runsLeft + ' more ' + (upgradePlan.runsLeft === 1 ? 'run' : 'runs') + ' at this size' : '; the turn is done') + '.'"></span>
-                    <span x-show="upgradePlan.notAllowed > 0" x-text="upgradePlan.notAllowed.toLocaleString() + ' ' + upgradeNoun(upgradePlan.notAllowed !== 1) + ' with a file the profile does not allow ' + (upgradePlan.notAllowed === 1 ? 'goes' : 'go') + ' first.'"></span>
+                    <span x-show="upgradePlan.notAllowed > 0" x-text="(upgradePlan.notAllowed || 0).toLocaleString() + ' ' + upgradeNoun(upgradePlan.notAllowed !== 1) + ' with a file the profile does not allow ' + (upgradePlan.notAllowed === 1 ? 'goes' : 'go') + ' first.'"></span>
                     <span x-show="upgradePlan.makesSearchTag" x-text="'The tag ' + upgradeSet.searchTag + ' does not exist yet; the first real run makes it.'"></span>
                   </div>
 
@@ -375,6 +380,8 @@
                         <span class="up-item-held" x-show="b.held" x-text="'Held back: ' + b.held"></span>
                         <span class="up-item-note" x-show="b.noUpgrades">profile has upgrades off</span>
                         <span class="up-item-note" x-show="b.notAllowed" x-text="'profile does not allow: ' + b.notAllowed"></span>
+                        <span class="up-item-note" x-show="b.noSeason">no season passes the threshold: tagged without a search</span>
+                        <span class="up-item-note" x-show="(b.below || []).length" x-text="(b.below || []).join('; ')"></span>
                       </div>
                     </template>
                   </div>
@@ -458,7 +465,7 @@
                   <p class="up-help" x-text="'Searches ' + (upgradePlan ? upgradePlan.searching : 0) + ' ' + upgradeNoun(true) + ' on ' + ((instances || []).find(i => i.id === upgradeFor) || {}).name + ', one at a time, and tags each one searched with ' + (upgradeSet ? upgradeSet.searchTag : '') + '. Whatever the instance finds better than what you have, it downloads.'"></p>
                   <ul class="up-confirm-list">
                     <template x-for="b in (upgradePlan ? upgradePlan.batch.filter(x => !x.held) : [])" :key="b.id">
-                      <li><span x-text="upgradeItemName(b)"></span> <span class="rn-muted" x-text="b.searches.join(', ') + upgradeAiringNote(b)"></span></li>
+                      <li><span x-text="upgradeItemName(b)"></span> <span class="rn-muted" x-text="(b.noSeason ? 'no season passes the threshold, tagged without a search' : b.searches.join(', ')) + upgradeAiringNote(b)"></span></li>
                     </template>
                   </ul>
                   <p class="up-help" x-show="upgradeSet && upgradeSet.maxGrabs > 0" x-text="'Stops after ' + upgradeSet.maxGrabs + ' of the searches have grabbed something.'"></p>
@@ -519,7 +526,7 @@
                     <div class="rn-muted" x-show="!it.plan.skipped && !it.plan.searching" x-text="'Nothing to search with these settings.'"></div>
                     <ul class="up-confirm-list" x-show="!it.plan.skipped && it.plan.searching">
                       <template x-for="b in it.plan.batch.filter(x => !x.held)" :key="b.id">
-                        <li><span x-text="upgradeItemName(b)"></span> <span class="rn-muted" x-text="b.searches.join(', ') + upgradeAiringNote(b)"></span></li>
+                        <li><span x-text="upgradeItemName(b)"></span> <span class="rn-muted" x-text="(b.noSeason ? 'no season passes the threshold, tagged without a search' : b.searches.join(', ')) + upgradeAiringNote(b)"></span></li>
                       </template>
                     </ul>
                   </div>

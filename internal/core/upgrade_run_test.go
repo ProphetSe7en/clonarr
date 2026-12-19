@@ -1083,3 +1083,20 @@ func TestUpgradeRunNothingLeftOfASeries(t *testing.T) {
 		t.Errorf("begun kept: %+v", st.Begun)
 	}
 }
+
+// A series the season threshold leaves no season of is tagged without a
+// search, so the turn can end.
+func TestUpgradeRunTagsWhatTheThresholdLeavesOut(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("sonarr", "Show")
+	f.series[0].Seasons = []arr.ArrSeason{{SeasonNumber: 1, Monitored: true}}
+	aired := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	f.episodes[1] = []arr.ArrEpisode{{SeasonNumber: 1, Monitored: false, AirDateUtc: &aired}, {SeasonNumber: 1, Monitored: true, AirDateUtc: &aired}}
+	r := h.run(f, UpgradeSettings{Count: 1, SeasonThreshold: 90})
+	if len(f.searched) != 0 || len(r.Searched) != 0 {
+		t.Fatalf("searched: %v", f.searched)
+	}
+	if !r.TurnDone || len(r.Notes) == 0 || !strings.Contains(strings.Join(r.Notes, " "), "tagged without a search") {
+		t.Fatalf("run: turn done %v, notes %v, edits %v", r.TurnDone, r.Notes, f.edits)
+	}
+}

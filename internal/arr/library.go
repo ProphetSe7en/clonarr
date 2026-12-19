@@ -499,6 +499,9 @@ type ArrEpisode struct {
 	Title         string `json:"title"`
 	EpisodeFileID int    `json:"episodeFileId"`
 	HasFile       bool   `json:"hasFile"`
+	Monitored     bool   `json:"monitored"`
+	// AirDateUtc is nil when the Arr has no air date for it.
+	AirDateUtc *time.Time `json:"airDateUtc,omitempty"`
 }
 
 // ListEpisodes returns every episode of one series (Sonarr).

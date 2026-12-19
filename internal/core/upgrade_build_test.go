@@ -31,6 +31,7 @@ func (f *fakeUpgradeReader) ListHealth() ([]arr.ArrHealth, error)           { re
 func (f *fakeUpgradeReader) ListMovieFiles(ids []int) ([]arr.ArrMovieFile, error) {
 	return f.movieFiles, nil
 }
+func (f *fakeUpgradeReader) ListEpisodes(id int) ([]arr.ArrEpisode, error) { return nil, nil }
 func (f *fakeUpgradeReader) ListEpisodeFiles(id int) ([]arr.ArrEpisodeFile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

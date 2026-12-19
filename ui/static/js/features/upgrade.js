@@ -413,7 +413,7 @@ export default {
         this.upgradeSet = {
           ...this.upgradeSet,
           mode: from.mode, order: from.order, monitored: from.monitored, ageDays: from.ageDays || 0,
-          maxGrabs: from.maxGrabs || 0, delaySeconds: from.delaySeconds, searchBy: from.searchBy, airing: from.airing,
+          maxGrabs: from.maxGrabs || 0, delaySeconds: from.delaySeconds, searchBy: from.searchBy, airing: from.airing, seasonThreshold: from.seasonThreshold || 0,
           auto: !!from.auto, everyHours: from.everyHours, startAt: from.startAt || '',
           searchTag: from.searchTag, ignoreTag: from.ignoreTag || '', titleFilter: from.titleFilter || '', notAllowedFirst: !!from.notAllowedFirst,
           tags: keepTags(from.tags), excludeTags: keepTags(from.excludeTags), qualityProfiles: profiles,
@@ -488,7 +488,7 @@ export default {
       return JSON.stringify([String(this.upgradeCountInput || '').trim(), f.mode, f.order, f.monitored, n(f.ageDays),
         n(f.maxGrabs), n(f.delaySeconds), (f.searchTag || '').trim().toLowerCase(), (f.ignoreTag || '').trim().toLowerCase(),
         [...(f.tags || [])].sort(), [...(f.excludeTags || [])].sort(), [...(f.qualityProfiles || [])].sort((a, b) => a - b),
-        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours), f.startAt || '', (f.titleFilter || '').trim(), !!f.notAllowedFirst]);
+        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours), f.startAt || '', (f.titleFilter || '').trim(), !!f.notAllowedFirst, n(f.seasonThreshold)]);
     },
 
     upgradeDirty() {
@@ -810,6 +810,7 @@ export default {
         everyHours: parseInt(this.upgradeSet.everyHours, 10) || 0,
         startAt: (this.upgradeSet.startAt || '').trim(),
         titleFilter: (this.upgradeSet.titleFilter || '').trim(),
+        seasonThreshold: parseInt(this.upgradeSet.seasonThreshold, 10) || 0,
       };
       delete body.nextAuto;
       this.upgradeSaving = true;
@@ -1117,6 +1118,7 @@ export default {
       if ((f.titleFilter || '').trim()) parts.push('titles containing "' + f.titleFilter.trim() + '"');
       if (sonarr && f.mode !== 'all') parts.push(f.searchBy === 'episodes' ? "like Sonarr's Wanted search" : 'whole seasons');
       if (sonarr && f.mode !== 'missing') parts.push(f.airing === 'search' ? 'airing seasons searched' : 'airing seasons left out');
+      if (sonarr && f.mode === 'all' && parseInt(f.seasonThreshold, 10) > 0) parts.push('seasons with ' + parseInt(f.seasonThreshold, 10) + '% monitored');
       if ((f.tags || []).length) parts.push('tags: ' + f.tags.join(', '));
       if ((f.excludeTags || []).length) parts.push('not: ' + f.excludeTags.join(', '));
       if ((f.qualityProfiles || []).length) parts.push(f.qualityProfiles.length + (f.qualityProfiles.length === 1 ? ' profile' : ' profiles'));

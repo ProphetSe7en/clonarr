@@ -24,6 +24,7 @@ type UpgradeReader interface {
 	ListHealth() ([]arr.ArrHealth, error)
 	ListMovieFiles(movieIDs []int) ([]arr.ArrMovieFile, error)
 	ListEpisodeFiles(seriesID int) ([]arr.ArrEpisodeFile, error)
+	ListEpisodes(seriesID int) ([]arr.ArrEpisode, error)
 }
 
 // BuildUpgradePlan reads the Arr and works out the next run. s must be
@@ -35,6 +36,12 @@ func BuildUpgradePlan(c UpgradeReader, appType string, s UpgradeSettings, now ti
 // UpgradePlanFor is BuildUpgradePlan given what earlier runs left: what they
 // searched in part goes first.
 func UpgradePlanFor(c UpgradeReader, appType string, s UpgradeSettings, now time.Time, st UpgradeState) (*UpgradePlan, error) {
+	return upgradePlanWithin(c, appType, s, now, st, upgradeScoreBudget)
+}
+
+// upgradePlanWithin is UpgradePlanFor with budget as the most time reading
+// episode files may take: short for the page, longer for a run.
+func upgradePlanWithin(c UpgradeReader, appType string, s UpgradeSettings, now time.Time, st UpgradeState, budget time.Duration) (*UpgradePlan, error) {
 	in := UpgradeInput{AppType: appType, Now: now, Begun: st.begun()}
 	if u := st.Searching; u != nil && len(u.Left) == 0 {
 		in.Finishing = u.ID
@@ -60,6 +67,7 @@ func UpgradePlanFor(c UpgradeReader, appType string, s UpgradeSettings, now time
 			return nil, err
 		}
 		in.Items = UpgradeItemsFromSeries(series, now)
+		in.Episodes = c.ListEpisodes
 		withFiles := map[int]bool{}
 		for _, se := range series {
 			withFiles[se.ID] = se.Statistics != nil && se.Statistics.EpisodeFileCount > 0
@@ -71,7 +79,7 @@ func UpgradePlanFor(c UpgradeReader, appType string, s UpgradeSettings, now time
 					want = append(want, id)
 				}
 			}
-			files, err := upgradeEpisodeFiles(c, want, time.Now().Add(upgradeScoreBudget))
+			files, err := upgradeEpisodeFiles(c, want, time.Now().Add(budget))
 			if err != nil {
 				return nil, err
 			}
@@ -117,6 +125,9 @@ func UpgradePlanFor(c UpgradeReader, appType string, s UpgradeSettings, now time
 // other reads.
 const upgradeScoreBudget = 20 * time.Second
 
+// upgradeRunReadBudget is the same for a run, which no request waits on.
+const upgradeRunReadBudget = 10 * time.Minute
+
 // upgradeScoreWorkers is how many series' episode files are read at once.
 const upgradeScoreWorkers = 4
 
@@ -155,7 +166,7 @@ func upgradeEpisodeFiles(c UpgradeReader, ids []int, deadline time.Time) ([]arr.
 		if time.Now().After(deadline) {
 			mu.Lock()
 			if first == nil {
-				first = fmt.Errorf("reading the episode scores of %d series took too long; try another order or narrow the settings", len(ids))
+				first = fmt.Errorf("reading the episode files of %d series took too long; try another order, turn off Files the profile does not allow first, or narrow the settings", len(ids))
 			}
 			mu.Unlock()
 			break
