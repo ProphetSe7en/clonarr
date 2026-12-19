@@ -554,3 +554,40 @@ func TestPlanUpgradeTitleFilter(t *testing.T) {
 		t.Fatal("too long a filter was let through")
 	}
 }
+
+// Not allowed first: a quality the profile does not allow, or a format
+// scored -10000 or lower, puts the item first; the order sorts the rest
+// and within the first part. A format only a little negative does not.
+func TestPlanUpgradeNotAllowedFirst(t *testing.T) {
+	s := planSettings(5)
+	s.NotAllowedFirst = true
+	in := planInput(item(1, "Alpha"), item(2, "Bravo"), item(3, "Charlie"), item(4, "Delta"), item(5, "Echo"))
+	q := func(id int, name string) *arr.ArrQualityRef { return &arr.ArrQualityRef{ID: id, Name: name} }
+	in.Profiles = []arr.ArrQualityProfile{{ID: 1, UpgradeAllowed: true,
+		Items: []arr.ArrQualityItem{
+			{Quality: q(7, "Bluray-1080p"), Allowed: true},
+			{Quality: q(19, "WEBDL-2160p"), Allowed: false},
+			{Name: "WEB 1080p", Allowed: true, Items: []arr.ArrQualityItem{{Quality: q(3, "WEBDL-1080p")}, {Quality: q(15, "WEBRip-1080p")}}},
+		},
+		FormatItems: []arr.ArrProfileFormatItem{{Format: 40, Name: "SDR", Score: -10000}, {Format: 41, Name: "x265", Score: -50}},
+	}}
+	in.Files = func(ids []int) ([]UpgradePlanFile, error) {
+		return []UpgradePlanFile{
+			{ItemID: 1, Quality: *q(7, "Bluray-1080p"), Formats: []arr.ArrCFRef{{ID: 41, Name: "x265"}}},
+			{ItemID: 2, Quality: *q(15, "WEBRip-1080p")},
+			{ItemID: 3, Quality: *q(7, "Bluray-1080p"), Formats: []arr.ArrCFRef{{ID: 40, Name: "SDR"}}},
+			{ItemID: 5, Quality: *q(19, "WEBDL-2160p")},
+		}, nil
+	}
+	p := mustPlan(t, s, in)
+	if got := batchTitles(p); got != "Charlie,Echo,Alpha,Bravo,Delta" {
+		t.Fatalf("batch %q", got)
+	}
+	if p.NotAllowed != 2 || p.Batch[0].NotAllowed != "SDR scored -10000" || p.Batch[1].NotAllowed != "quality WEBDL-2160p" {
+		t.Fatalf("not allowed %d: %+v", p.NotAllowed, p.Batch[:2])
+	}
+	s.NotAllowedFirst = false
+	if got := batchTitles(mustPlan(t, s, in)); got != "Alpha,Bravo,Charlie,Delta,Echo" {
+		t.Fatalf("off: batch %q", got)
+	}
+}

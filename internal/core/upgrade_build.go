@@ -47,16 +47,12 @@ func UpgradePlanFor(c UpgradeReader, appType string, s UpgradeSettings, now time
 			return nil, err
 		}
 		in.Items = UpgradeItemsFromMovies(movies, now)
-		in.Scores = func(ids []int) (map[int]int, error) {
+		in.Files = func(ids []int) ([]UpgradePlanFile, error) {
 			files, err := c.ListMovieFiles(ids)
 			if err != nil {
 				return nil, err
 			}
-			scores := map[int]int{}
-			for _, f := range files {
-				scores[f.MovieID] = f.CustomFormatScore
-			}
-			return scores, nil
+			return UpgradeFilesFromMovies(files), nil
 		}
 	case "sonarr":
 		series, err := c.ListSeries()
@@ -68,7 +64,7 @@ func UpgradePlanFor(c UpgradeReader, appType string, s UpgradeSettings, now time
 		for _, se := range series {
 			withFiles[se.ID] = se.Statistics != nil && se.Statistics.EpisodeFileCount > 0
 		}
-		in.Scores = func(ids []int) (map[int]int, error) {
+		in.Files = func(ids []int) ([]UpgradePlanFile, error) {
 			var want []int
 			for _, id := range ids {
 				if withFiles[id] {
@@ -79,7 +75,7 @@ func UpgradePlanFor(c UpgradeReader, appType string, s UpgradeSettings, now time
 			if err != nil {
 				return nil, err
 			}
-			return UpgradeLowestScores(files), nil
+			return UpgradeFilesFromEpisodes(files), nil
 		}
 	default:
 		return nil, fmt.Errorf("unknown app type %q", appType)

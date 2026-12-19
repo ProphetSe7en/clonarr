@@ -233,7 +233,8 @@ export default {
     // When it runs: [line, second line].
     upgradeRowWhen(e) {
       if (e.loading || !e.configured) return ['', ''];
-      const tf = e.titleFilter ? 'titles containing "' + e.titleFilter + '"' : '';
+      const short = (t) => [...t].length > 40 ? [...t].slice(0, 40).join('') + '…' : t;
+      const tf = e.titleFilter ? 'titles containing "' + short(e.titleFilter) + '"' : '';
       if (!e.auto) return ['Search now only', tf];
       const h = e.everyHours === 1 ? 'hour' : e.everyHours + ' hours';
       const line = 'Every ' + h + (e.startAt ? ' from ' + e.startAt : '');
@@ -414,7 +415,7 @@ export default {
           mode: from.mode, order: from.order, monitored: from.monitored, ageDays: from.ageDays || 0,
           maxGrabs: from.maxGrabs || 0, delaySeconds: from.delaySeconds, searchBy: from.searchBy, airing: from.airing,
           auto: !!from.auto, everyHours: from.everyHours, startAt: from.startAt || '',
-          searchTag: from.searchTag, ignoreTag: from.ignoreTag || '', titleFilter: from.titleFilter || '',
+          searchTag: from.searchTag, ignoreTag: from.ignoreTag || '', titleFilter: from.titleFilter || '', notAllowedFirst: !!from.notAllowedFirst,
           tags: keepTags(from.tags), excludeTags: keepTags(from.excludeTags), qualityProfiles: profiles,
         };
         if (data.configured) this.upgradeCountInput = String(from.count);
@@ -487,7 +488,7 @@ export default {
       return JSON.stringify([String(this.upgradeCountInput || '').trim(), f.mode, f.order, f.monitored, n(f.ageDays),
         n(f.maxGrabs), n(f.delaySeconds), (f.searchTag || '').trim().toLowerCase(), (f.ignoreTag || '').trim().toLowerCase(),
         [...(f.tags || [])].sort(), [...(f.excludeTags || [])].sort(), [...(f.qualityProfiles || [])].sort((a, b) => a - b),
-        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours), f.startAt || '', (f.titleFilter || '').trim()]);
+        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours), f.startAt || '', (f.titleFilter || '').trim(), !!f.notAllowedFirst]);
     },
 
     upgradeDirty() {
@@ -1112,7 +1113,7 @@ export default {
       const sonarr = this.activeAppType === 'sonarr';
       const mode = { all: sonarr ? 'all series' : 'all movies', cutoff: 'below cutoff', missing: 'missing' }[f.mode] || f.mode;
       const order = { title: 'by name', 'added-oldest': 'oldest added first', 'added-newest': 'newest added first', 'score-lowest': 'lowest score first' }[f.order] || f.order;
-      const parts = [this.upgradeCountInput + ' per run', mode, order];
+      const parts = [this.upgradeCountInput + ' per run', mode, order + (f.notAllowedFirst ? ', files not allowed first' : '')];
       if ((f.titleFilter || '').trim()) parts.push('titles containing "' + f.titleFilter.trim() + '"');
       if (sonarr && f.mode !== 'all') parts.push(f.searchBy === 'episodes' ? "like Sonarr's Wanted search" : 'whole seasons');
       if (sonarr && f.mode !== 'missing') parts.push(f.airing === 'search' ? 'airing seasons searched' : 'airing seasons left out');

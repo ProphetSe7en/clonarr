@@ -108,7 +108,7 @@
                       <input type="text" class="input up-text" maxlength="200" x-model="upgradeSet.titleFilter" placeholder="all titles" aria-label="Title filter">
                       <button type="button" class="btn btn-sm" @click="upgradeFindTitle()" x-tt="'See which titles the filter matches, and pick one'">Find</button>
                     </span>
-                    <span class="up-help">Capitals aside. Handy to try one title first; leave it empty for the whole library.</span>
+                    <span class="up-help">Capitals aside. Handy to try one title first; leave it empty for the whole library. The filtered titles go through their own turn, so they can be searched again once the filter is cleared.</span>
                   </div>
                   <label class="up-field">
                     <span class="up-label">Monitored</span>
@@ -147,6 +147,10 @@
                     </select>
                     <span class="up-help" x-show="upgradeSet.order === 'score-lowest'" x-text="activeAppType === 'sonarr' ? 'A series counts by its lowest episode score. Reads every episode file, which takes a few seconds on a large library.' : 'Reads the score of every movie file.'"></span>
                   </label>
+                  <div class="up-field">
+                    <label class="up-check"><input type="checkbox" x-model="upgradeSet.notAllowedFirst"> <span>Files the profile does not allow first</span></label>
+                    <span class="up-help" x-text="'A file whose quality the profile does not allow, or with a custom format scored -10000 or lower, goes first; the order above sorts within each part. ' + (activeAppType === 'sonarr' ? 'A series counts when any episode file does. Reads every episode file, which takes a few seconds on a large library.' : 'Reads every movie file.')"></span>
+                  </div>
                 </div>
                 <div class="up-group">
                   <div class="up-group-title">When</div>
@@ -359,6 +363,7 @@
                     <span x-show="upgradePlan.pool === 0" x-text="'No ' + upgradeNoun(true) + ' match the settings.'"></span>
                     <span x-show="upgradePlan.startsOver">Everything has been searched: the next run starts a new turn from the top.</span>
                     <span x-show="upgradePlan.pool > 0" x-text="'This run: ' + upgradePlan.searching + ' to search. After it, ' + upgradePlan.leftAfter.toLocaleString() + ' left' + (upgradePlan.leftAfter ? ', ' + upgradePlan.runsLeft + ' more ' + (upgradePlan.runsLeft === 1 ? 'run' : 'runs') + ' at this size' : '; the turn is done') + '.'"></span>
+                    <span x-show="upgradePlan.notAllowed > 0" x-text="upgradePlan.notAllowed.toLocaleString() + ' ' + upgradeNoun(upgradePlan.notAllowed !== 1) + ' with a file the profile does not allow ' + (upgradePlan.notAllowed === 1 ? 'goes' : 'go') + ' first.'"></span>
                     <span x-show="upgradePlan.makesSearchTag" x-text="'The tag ' + upgradeSet.searchTag + ' does not exist yet; the first real run makes it.'"></span>
                   </div>
 
@@ -369,6 +374,7 @@
                         <span class="up-item-what" x-show="!b.held" x-text="b.searches.join(', ') + (b.episodes ? ' (' + b.episodes + (b.episodes === 1 ? ' episode' : ' episodes') + ' listed)' : '') + upgradeAiringNote(b)"></span>
                         <span class="up-item-held" x-show="b.held" x-text="'Held back: ' + b.held"></span>
                         <span class="up-item-note" x-show="b.noUpgrades">profile has upgrades off</span>
+                        <span class="up-item-note" x-show="b.notAllowed" x-text="'profile does not allow: ' + b.notAllowed"></span>
                       </div>
                     </template>
                   </div>

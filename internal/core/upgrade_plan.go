@@ -97,6 +97,11 @@ type UpgradeSettings struct {
 	// Order is the order untagged items are searched in. The rotation still
 	// covers every item each turn; the order only decides which go first.
 	Order string `json:"order,omitempty"`
+	// NotAllowedFirst puts the items whose file their quality profile does
+	// not allow first, the chosen Order still sorting within each part: a
+	// quality the profile does not allow, or a custom format scored
+	// UpgradeUnwantedScore or lower.
+	NotAllowedFirst bool `json:"notAllowedFirst,omitempty"`
 	// DelaySeconds is the pause between searches, at least UpgradeMinDelay.
 	DelaySeconds int `json:"delaySeconds,omitempty"`
 	// SearchBy (Sonarr, listed episodes): seasons gives each season with a
@@ -116,6 +121,10 @@ type UpgradeSettings struct {
 	// day (1, 2, 3, 4, 6, 8, 12 or 24 hours).
 	StartAt string `json:"startAt,omitempty"`
 }
+
+// UpgradeUnwantedScore: a custom format scored this or lower marks a file
+// its profile does not allow (TRaSH's unwanted level).
+const UpgradeUnwantedScore = -10000
 
 // Automatic runs: every 1 to 168 hours, 6 by default.
 const (
@@ -312,6 +321,9 @@ type UpgradeItem struct {
 	// Score is the custom format score of its file (Radarr) or the lowest of
 	// its episode files (Sonarr); nil when it has no file or it was not read.
 	Score *int
+	// NotAllowed says why its profile does not allow its file (or one of
+	// its episode files); empty when it does or it was not read.
+	NotAllowed string
 	// Seasons (Sonarr): each season, monitored and whether an episode of it
 	// is still to air.
 	Seasons []UpgradeSeason
@@ -427,10 +439,10 @@ type UpgradeInput struct {
 	Queue    []arr.ArrQueueRecord
 	Commands []arr.ArrCommand
 	Now      time.Time
-	// Scores, for the score-lowest order, returns the score of each of the
-	// given item ids (see UpgradeItem.Score). Called once, with only the
-	// items that pass every filter.
-	Scores func(ids []int) (map[int]int, error)
+	// Files, for the score-lowest order and NotAllowedFirst, returns the
+	// files of the given item ids. Called once, with only the items that
+	// pass every filter.
+	Files func(ids []int) ([]UpgradePlanFile, error)
 	// Health is the Arr's health check messages; nil when not read.
 	Health []arr.ArrHealth
 }
@@ -497,6 +509,9 @@ type UpgradePlanItem struct {
 	// Profile is the item's quality profile id: the run reads which custom
 	// formats gave a release its score from it.
 	Profile int `json:"profile,omitempty"`
+	// NotAllowed says why its profile does not allow its file, when
+	// NotAllowedFirst put it first.
+	NotAllowed string `json:"notAllowed,omitempty"`
 	// Wanted are the listed episodes a cutoff or missing search covers
 	// (Sonarr); empty for a whole-series or movie search.
 	Units []UpgradeSearch `json:"-"`
@@ -518,6 +533,9 @@ type UpgradePlan struct {
 	// StartsOver is true when every item in the pool is already searched:
 	// the run takes the search tag off them all and starts a new turn.
 	StartsOver bool `json:"startsOver"`
+	// NotAllowed is how many in the pool have a file their profile does not
+	// allow, when NotAllowedFirst is on.
+	NotAllowed int `json:"notAllowed,omitempty"`
 	// Batch is the next items in title order: those that would be searched,
 	// with held items among them (a held item does not take a slot).
 	Batch []UpgradePlanItem `json:"batch"`
@@ -663,18 +681,31 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 			pool = append(pool, it)
 		}
 	}
-	if s.Order == UpgradeOrderScoreLowest && in.Scores != nil && len(pool) > 0 {
+	if (s.Order == UpgradeOrderScoreLowest || s.NotAllowedFirst) && in.Files != nil && len(pool) > 0 {
 		ids := make([]int, len(pool))
 		for i, it := range pool {
 			ids[i] = it.ID
 		}
-		scores, err := in.Scores(ids)
+		files, err := in.Files(ids)
 		if err != nil {
 			return nil, err
 		}
-		UpgradeSetScores(pool, scores)
+		if s.Order == UpgradeOrderScoreLowest {
+			UpgradeSetScores(pool, upgradeLowest(files))
+		}
+		if s.NotAllowedFirst {
+			upgradeSetNotAllowed(pool, files, in.Profiles)
+		}
 	}
 	sortUpgradePool(pool, s.Order)
+	if s.NotAllowedFirst {
+		sort.SliceStable(pool, func(i, j int) bool { return pool[i].NotAllowed != "" && pool[j].NotAllowed == "" })
+		for _, it := range pool {
+			if it.NotAllowed != "" {
+				plan.NotAllowed++
+			}
+		}
+	}
 	plan.Pool = len(pool)
 	plan.PoolIDs = make([]int, len(pool))
 	for i, it := range pool {
@@ -704,7 +735,8 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 		if plan.Searching == s.Count {
 			break
 		}
-		pi := UpgradePlanItem{ID: it.ID, Title: it.Title, Year: it.Year, NoUpgrades: noUpgrades[it.QualityProfileID], Profile: it.QualityProfileID}
+		pi := UpgradePlanItem{ID: it.ID, Title: it.Title, Year: it.Year, NoUpgrades: noUpgrades[it.QualityProfileID], Profile: it.QualityProfileID,
+			NotAllowed: it.NotAllowed}
 		if why, ok := held[it.ID]; ok {
 			pi.Held = why
 			pi.Searches = []string{}
@@ -940,13 +972,114 @@ func sortUpgradePool(pool []UpgradeItem, order string) {
 // UpgradeLowestScores returns the lowest custom format score per series
 // from its episode files, for the score-lowest order.
 func UpgradeLowestScores(files []arr.ArrEpisodeFile) map[int]int {
+	return upgradeLowest(UpgradeFilesFromEpisodes(files))
+}
+
+// UpgradePlanFile is what the plan reads of one movie or episode file.
+type UpgradePlanFile struct {
+	ItemID  int
+	Score   int
+	Quality arr.ArrQualityRef
+	Formats []arr.ArrCFRef
+}
+
+// UpgradeFilesFromMovies and UpgradeFilesFromEpisodes turn the Arr's files
+// into plan files.
+func UpgradeFilesFromMovies(files []arr.ArrMovieFile) []UpgradePlanFile {
+	out := make([]UpgradePlanFile, 0, len(files))
+	for _, f := range files {
+		u := UpgradePlanFile{ItemID: f.MovieID, Score: f.CustomFormatScore, Formats: f.CustomFormats}
+		if f.Quality != nil {
+			u.Quality = f.Quality.Quality
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+func UpgradeFilesFromEpisodes(files []arr.ArrEpisodeFile) []UpgradePlanFile {
+	out := make([]UpgradePlanFile, 0, len(files))
+	for _, f := range files {
+		u := UpgradePlanFile{ItemID: f.SeriesID, Score: f.CustomFormatScore, Formats: f.CustomFormats}
+		if f.Quality != nil {
+			u.Quality = f.Quality.Quality
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+// upgradeLowest is the lowest score per item.
+func upgradeLowest(files []UpgradePlanFile) map[int]int {
 	out := map[int]int{}
 	for _, f := range files {
-		if cur, ok := out[f.SeriesID]; !ok || f.CustomFormatScore < cur {
-			out[f.SeriesID] = f.CustomFormatScore
+		if cur, ok := out[f.ItemID]; !ok || f.Score < cur {
+			out[f.ItemID] = f.Score
 		}
 	}
 	return out
+}
+
+// upgradeSetNotAllowed fills NotAllowed on the items with a file their
+// profile would not take today: its quality is not allowed, or it has a
+// custom format scored UpgradeUnwantedScore or lower. A file only a little
+// under the minimum score does not count.
+func upgradeSetNotAllowed(items []UpgradeItem, files []UpgradePlanFile, profiles []arr.ArrQualityProfile) {
+	type rules struct {
+		allowed  map[int]bool
+		unwanted map[int]int
+	}
+	byProfile := map[int]rules{}
+	for _, p := range profiles {
+		r := rules{allowed: map[int]bool{}, unwanted: map[int]int{}}
+		for _, q := range p.Items {
+			// A group's allowed decides for every quality in it.
+			if len(q.Items) > 0 {
+				for _, sub := range q.Items {
+					if sub.Quality != nil {
+						r.allowed[sub.Quality.ID] = q.Allowed
+					}
+				}
+			} else if q.Quality != nil {
+				r.allowed[q.Quality.ID] = q.Allowed
+			}
+		}
+		for _, fi := range p.FormatItems {
+			if fi.Score <= UpgradeUnwantedScore {
+				r.unwanted[fi.Format] = fi.Score
+			}
+		}
+		byProfile[p.ID] = r
+	}
+	byItem := map[int][]UpgradePlanFile{}
+	for _, f := range files {
+		byItem[f.ItemID] = append(byItem[f.ItemID], f)
+	}
+	why := map[int]string{}
+	for _, it := range items {
+		r, ok := byProfile[it.QualityProfileID]
+		if !ok {
+			continue
+		}
+		for _, f := range byItem[it.ID] {
+			if why[it.ID] != "" {
+				break
+			}
+			if f.Quality.ID != 0 && !r.allowed[f.Quality.ID] {
+				why[it.ID] = "quality " + f.Quality.Name
+				continue
+			}
+			for _, c := range f.Formats {
+				if sc, bad := r.unwanted[c.ID]; bad {
+					why[it.ID] = fmt.Sprintf("%s scored %d", c.Name, sc)
+					break
+				}
+			}
+		}
+	}
+	for i := range items {
+		items[i].NotAllowed = why[items[i].ID]
+	}
 }
 
 // UpgradeSetScores fills Score on the items from a map of item id to score.
