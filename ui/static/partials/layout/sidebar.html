@@ -144,6 +144,8 @@
            x-text="activeAppType === 'sonarr' ? 'Episode Naming' : 'Movie Naming'"></a>
         <a class="sidebar-subnav-item" :class="{ active: getMediaTab(activeAppType) === 'upgrade' }"
            :href="navHref('media-management', { mediaTab: 'upgrade' })">Upgrade Search<span class="up-nav-run" x-show="upgradeActive.length" x-tt="upgradeActiveTip()" @click.prevent.stop="openUpgradeActive()"><span class="up-nav-dot up-nav-dot-inline"></span><span x-text="upgradeActive.length ? upgradeActiveShort() : ''"></span></span></a>
+        <a class="sidebar-subnav-item" :class="{ active: getMediaTab(activeAppType) === 'rename' }"
+           :href="navHref('media-management', { mediaTab: 'rename' })">Rename</a>
       </div>
 
       <div class="sidebar-section-label" x-show="!sidebarCollapsed">Tools</div>
@@ -508,6 +510,8 @@
            x-text="activeAppType === 'sonarr' ? 'Episode Naming' : 'Movie Naming'"></a>
         <a class="sidebar-subnav-popup-item" :class="{ active: getMediaTab(activeAppType) === 'upgrade' }"
            :href="navHref('media-management', { mediaTab: 'upgrade' })" @click="sidebarSubnavPopup = ''">Upgrade Search<span class="up-nav-run" x-show="upgradeActive.length" @click.prevent.stop="sidebarSubnavPopup = ''; openUpgradeActive()"><span class="up-nav-dot up-nav-dot-inline"></span><span x-text="upgradeActive.length ? upgradeActiveShort() : ''"></span></span></a>
+        <a class="sidebar-subnav-popup-item" :class="{ active: getMediaTab(activeAppType) === 'rename' }"
+           :href="navHref('media-management', { mediaTab: 'rename' })" @click="sidebarSubnavPopup = ''">Rename</a>
       </div>
     </template>
     <template x-if="sidebarSubnavPopup === 'maintenance'">

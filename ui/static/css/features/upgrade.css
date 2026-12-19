@@ -180,3 +180,8 @@
   .upi-head .upi-turn { display: none; }
   .upi-action { margin-left: 32px; margin-bottom: 6px; }
 }
+
+/* Rename page: the same instance cards. */
+.rnp-offer { color: var(--accent-orange-bright); }
+.upi-body > .rnp-entry { margin: 14px 0 0; }
+.rnp-form { margin: 10px 0 0; }

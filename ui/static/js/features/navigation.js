@@ -290,7 +290,7 @@ export default {
       // during hash restore below.
       const validProfileTabs = ['trash-profiles','sync-rules','history','compare','trash-sync'];
       const validCustomFormatsTabs = ['browse','in-use'];
-      const validMediaTabs = ['quality','naming','upgrade'];
+      const validMediaTabs = ['quality','naming','upgrade','rename'];
       const validMaintenanceTabs = ['backup','cleanup'];
       // 'generator' (Calculator) only routable while dark-launched flag is on.
       const validAdvancedTabs = ['builder','group-builder','scoring','import'];
@@ -439,7 +439,7 @@ export default {
       if (this.currentSection === 'media-management') {
         const tab = this.getMediaTab(this.activeAppType);
         const namingLabel = this.activeAppType === 'sonarr' ? 'Episode Naming' : 'Movie Naming';
-        const tabLabel = { 'quality': 'Quality Definitions', 'naming': namingLabel, 'upgrade': 'Upgrade Search' }[tab] || '';
+        const tabLabel = { 'quality': 'Quality Definitions', 'naming': namingLabel, 'upgrade': 'Upgrade Search', 'rename': 'Rename' }[tab] || '';
         return tabLabel ? `${section} / ${tabLabel}` : section;
       }
       if (this.currentSection === 'maintenance') {

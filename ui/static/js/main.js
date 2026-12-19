@@ -23,6 +23,7 @@ import profileBuilder from './features/profile-builder.js';
 import profileQualitySizes from './features/profile-quality-sizes.js';
 import profiles from './features/profiles.js';
 import rename from './features/rename.js';
+import renamePage from './features/rename-page.js';
 import upgrade from './features/upgrade.js';
 import overview from './features/overview.js';
 import qualitySizes from './features/quality-sizes.js';
@@ -46,6 +47,7 @@ const featureModules = [
   profileBuilder,
   maintenance,
   rename,
+  renamePage,
   upgrade,
   overview,
   backupRestore,
@@ -1008,7 +1010,11 @@ export function clonarr() {
       // memory read in clonarr, never a request to an Arr; skipped while the
       // tab is hidden.
       this.loadUpgradeActive();
-      setInterval(() => { if (!document.hidden) this.loadUpgradeActive(); }, 5000);
+      setInterval(() => {
+        if (document.hidden) return;
+        this.loadUpgradeActive();
+        if (this.renameOnPage()) this.loadRenameSummary();
+      }, 5000);
       // Upgrade Search page: pick up what the background grab follow-up found.
       setInterval(() => this.upgradeStatusTick(), 60000);
       // Initial-state coverage: the watchers above only fire when

@@ -1,0 +1,97 @@
+{{define "sections/rename"}}
+      <!-- ===== Rename sub-tab (under Media Management). Every instance of the
+           app as a card: check the files, automatic rename, latest outcome. ===== -->
+      <div class="page" x-show="currentSection === 'media-management' && getMediaTab(activeAppType) === 'rename'"
+           x-effect="if (currentSection === 'media-management' && getMediaTab(activeAppType) === 'rename') renamePageEnter(activeAppType)">
+        <div style="font-size:18px;font-weight:600;margin-bottom:4px">Rename</div>
+        <div class="up-intro">Checks your <span x-text="activeAppType === 'sonarr' ? 'episode files and series folders' : 'movie files and folders'"></span> against the naming formats set on each instance, and renames them through <span x-text="activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span>. Check files only reads; nothing is renamed until you pick what to rename. Automatic rename does the same on a schedule, for the files that are safe to rename.</div>
+
+        <div class="upi-bar">
+          <span class="media-mgmt-app-tag" x-text="activeAppType === 'sonarr' ? 'SONARR' : 'RADARR'"></span>
+          <span class="rn-muted" x-text="renameBarText()"></span>
+        </div>
+        <div class="card up-card rn-muted" x-show="!instancesOfType(activeAppType).length"
+             x-text="'No ' + (activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr') + ' instances yet. Add one under Settings.'"></div>
+
+        <template x-for="inst in instancesOfType(activeAppType)" :key="inst.id">
+        <div class="upi-card" :class="{ open: renameOpenCard[activeAppType] === inst.id }">
+          <div class="upi-row">
+            <button type="button" class="upi-head" @click="renameToggleCard(inst)" :aria-expanded="renameOpenCard[activeAppType] === inst.id ? 'true' : 'false'">
+              <svg class="up-fold-chev" :class="{ open: renameOpenCard[activeAppType] === inst.id }" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+              <span class="upi-name" x-text="inst.name"></span>
+              <span class="upi-pill" :class="'upi-' + renameRowPill(renameSum(inst.id))[1]" x-text="renameRowPill(renameSum(inst.id))[0]"></span>
+              <span class="upi-cell upi-now">
+                <span :class="{ 'upi-err': renameRowNow(renameSum(inst.id))[2] === 'err', 'rnp-offer': renameRowNow(renameSum(inst.id))[2] === 'offer' }" x-text="renameRowNow(renameSum(inst.id))[0]"></span>
+                <span class="upi-sub" x-show="renameRowNow(renameSum(inst.id))[1]" x-text="renameRowNow(renameSum(inst.id))[1]"></span>
+              </span>
+              <span class="upi-cell upi-when">
+                <span x-text="renameRowWhen(renameSum(inst.id))[0]"></span>
+                <span class="upi-sub" x-show="renameRowWhen(renameSum(inst.id))[1]" x-text="renameRowWhen(renameSum(inst.id))[1]"></span>
+              </span>
+              <span class="upi-cell upi-turn">
+                <template x-if="renameRowProgress(renameSum(inst.id))">
+                  <span>
+                    <span x-text="renameRowProgress(renameSum(inst.id)).text"></span>
+                    <span class="upi-prog"><i :style="{ width: renameRowProgress(renameSum(inst.id)).pct + '%' }"></i></span>
+                  </span>
+                </template>
+              </span>
+              <span class="up-dirty upi-dirty" x-show="renameAutoFor === inst.id && renameOpenCard[activeAppType] !== inst.id && renameAutoDirty()">Unsaved changes</span>
+            </button>
+            <template x-if="renameRowAction(renameSum(inst.id), inst)">
+              <button type="button" class="btn btn-sm upi-action" @click="renameRowAction(renameSum(inst.id), inst)[1]()" x-text="renameRowAction(renameSum(inst.id), inst)[0]"></button>
+            </template>
+          </div>
+          <template x-if="renameOpenCard[activeAppType] === inst.id">
+          <div class="upi-body">
+            <template x-if="renameSum(inst.id).offer && (renameSum(inst.id).offer.formats || []).length">
+              <div class="rn-entry rn-entry-offer rnp-entry">
+                <div class="rn-entry-text">
+                  <div class="rn-entry-title">The naming changed: see which files now get a new name?</div>
+                  <div class="rn-entry-sub" x-text="renameOfferText(renameSum(inst.id).offer)"></div>
+                </div>
+                <button type="button" class="btn btn-sm" @click="renamePageDismissOffer(inst.id)">Not now</button>
+              </div>
+            </template>
+            <div class="card up-card">
+              <div class="up-card-title">Automatic rename</div>
+              <template x-if="renameAuto && renameAutoForm && renameAutoFor === inst.id">
+                <div>
+                <div class="rn-auto-form rnp-form">
+                  <label class="rn-auto-field"><span>Run</span>
+                    <select class="input" x-model="renameAutoForm.every">
+                      <option value="">Off</option>
+                      <option value="daily">Daily</option>
+                      <option value="weekly">Weekly</option>
+                      <option value="monthly">Monthly</option>
+                    </select></label>
+                  <label class="rn-auto-field" x-show="renameAutoForm.every === 'weekly'"><span>On</span>
+                    <select class="input" x-model="renameAutoForm.weekday">
+                      <option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option>
+                      <option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option>
+                    </select></label>
+                  <label class="rn-auto-field" x-show="renameAutoForm.every === 'monthly'"><span>Day of the month</span>
+                    <input type="number" class="input rn-auto-num" min="1" max="28" x-model="renameAutoForm.day"></label>
+                  <label class="rn-auto-field" x-show="renameAutoForm.every"><span>At</span>
+                    <input type="time" class="input rn-auto-time" x-model="renameAutoForm.at"></label>
+                  <label class="rn-auto-field"><span>At most, per run</span>
+                    <input type="number" class="input rn-auto-num" min="1" :max="renameAuto.maxLimit" x-model="renameAutoForm.max"></label>
+                  <label class="rn-auto-field"><span>Skip items tagged</span>
+                    <input type="text" class="input rn-auto-text" maxlength="100" x-model="renameAutoForm.ignoreTag" placeholder="none"></label>
+                  <div class="rn-auto-help">Each run checks the files as Check files does and renames only what is safe: anything marked to look at first is left alone and counted, such as a folder with another id or year, a name that gives another episode, or a title that would become TBA. The rest past the limit waits for the next run. Times are in clonarr's time zone; a run missed while clonarr was down runs once when it is back.</div>
+                  <div class="rn-auto-warn" x-show="renameAutoForm.every && !(renameAuto.every)">Renaming goes through the Arr and cannot be undone by it: a file name that came with the release is not given back. clonarr's log keeps every old name.</div>
+                  <div class="rn-auto-actions">
+                    <button type="button" class="btn btn-sm btn-primary" :disabled="!!renameAutoSaving || !renameAutoDirty() || (!!renameAutoForm.every && !renameAutoForm.at)" @click="renamePageSave(inst.id)">Save</button>
+                  </div>
+                </div>
+
+                </div>
+              </template>
+              <div class="rn-muted" x-show="!(renameAuto && renameAutoForm && renameAutoFor === inst.id)">Loading…</div>
+            </div>
+          </div>
+          </template>
+        </div>
+        </template>
+      </div>
+{{end}}

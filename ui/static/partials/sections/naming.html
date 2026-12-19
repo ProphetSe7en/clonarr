@@ -12,58 +12,22 @@
              switches sub-tabs. -->
         {{template "layout/media-management-header" .}}
 
-        <!-- File check entry: a quiet strip near the top so the check is
-             found without scrolling past the guide cards. -->
+        <!-- File check entry: the naming changed since the files were
+             checked, or a pointer to the Rename tab. -->
         <template x-if="mediaInstanceId[activeAppType]">
           <div class="rn-entry" :class="{ 'rn-entry-offer': renameOffers[mediaInstanceId[activeAppType]] }">
             <svg class="rn-entry-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4"/><path d="M14 3v5h5"/><circle cx="17" cy="17" r="3"/><path d="m21 21-1.8-1.8"/></svg>
             <div class="rn-entry-text">
               <div class="rn-entry-title" x-text="renameOffers[mediaInstanceId[activeAppType]] ? 'The naming changed: see which files now get a new name?' : 'Do my files need renaming?'"></div>
-              <div class="rn-entry-sub" x-text="renameOffers[mediaInstanceId[activeAppType]] ? renameOfferText(renameOffers[mediaInstanceId[activeAppType]]) : 'Checks your ' + (activeAppType === 'sonarr' ? 'episode files and series folders' : 'movie files and folders') + ' against the naming formats set on this instance. Only reads; nothing is renamed.'"></div>
+              <div class="rn-entry-sub" x-text="renameOffers[mediaInstanceId[activeAppType]] ? renameOfferText(renameOffers[mediaInstanceId[activeAppType]]) : 'The Rename tab checks your ' + (activeAppType === 'sonarr' ? 'episode files and series folders' : 'movie files and folders') + ' against these formats and can rename them on a schedule.'"></div>
             </div>
             <button type="button" class="btn btn-sm" x-show="renameOffers[mediaInstanceId[activeAppType]]"
               @click="dismissRenameOffer(mediaInstanceId[activeAppType])">Not now</button>
-            <button type="button" class="btn btn-sm"
+            <button type="button" class="btn btn-sm" x-show="renameOffers[mediaInstanceId[activeAppType]]"
               :disabled="instanceStatus[mediaInstanceId[activeAppType]] !== 'connected'"
               @click="openRenameCheck(activeAppType)">Check files</button>
-          </div>
-        </template>
-
-        <!-- Automatic rename: the same check and rename on a schedule, safe files only. -->
-        <template x-if="mediaInstanceId[activeAppType] && renameAuto && renameAutoFor === mediaInstanceId[activeAppType]">
-          <div class="rn-auto">
-            <button type="button" class="rn-auto-head" @click="renameAutoOpen = !renameAutoOpen" :aria-expanded="renameAutoOpen ? 'true' : 'false'">
-              <svg class="rn-auto-chev" :class="{ open: renameAutoOpen }" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
-              <span class="rn-auto-label">Automatic rename</span>
-              <span class="rn-auto-sum" x-text="renameAutoSummary()"></span>
-            </button>
-            <div x-show="renameAutoOpen" class="rn-auto-form">
-              <label class="rn-auto-field"><span>Run</span>
-                <select class="input" x-model="renameAutoForm.every">
-                  <option value="">Off</option>
-                  <option value="daily">Daily</option>
-                  <option value="weekly">Weekly</option>
-                  <option value="monthly">Monthly</option>
-                </select></label>
-              <label class="rn-auto-field" x-show="renameAutoForm.every === 'weekly'"><span>On</span>
-                <select class="input" x-model="renameAutoForm.weekday">
-                  <option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option>
-                  <option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option>
-                </select></label>
-              <label class="rn-auto-field" x-show="renameAutoForm.every === 'monthly'"><span>Day of the month</span>
-                <input type="number" class="input rn-auto-num" min="1" max="28" x-model="renameAutoForm.day"></label>
-              <label class="rn-auto-field" x-show="renameAutoForm.every"><span>At</span>
-                <input type="time" class="input rn-auto-time" x-model="renameAutoForm.at"></label>
-              <label class="rn-auto-field"><span>At most, per run</span>
-                <input type="number" class="input rn-auto-num" min="1" :max="renameAuto.maxLimit" x-model="renameAutoForm.max"></label>
-              <label class="rn-auto-field"><span>Skip items tagged</span>
-                <input type="text" class="input rn-auto-text" maxlength="100" x-model="renameAutoForm.ignoreTag" placeholder="none"></label>
-              <div class="rn-auto-help">Each run checks the files as Check files does and renames only what is safe: anything marked to look at first is left alone and counted, such as a folder with another id or year, a name that gives another episode, or a title that would become TBA. The rest past the limit waits for the next run. Times are in clonarr's time zone; a run missed while clonarr was down runs once when it is back.</div>
-              <div class="rn-auto-warn" x-show="renameAutoForm.every && !(renameAuto.every)">Renaming goes through the Arr and cannot be undone by it: a file name that came with the release is not given back. clonarr's log keeps every old name.</div>
-              <div class="rn-auto-actions">
-                <button type="button" class="btn btn-sm btn-primary" :disabled="!!renameAutoSaving || !renameAutoDirty() || (!!renameAutoForm.every && !renameAutoForm.at)" @click="saveRenameAuto(mediaInstanceId[activeAppType])">Save</button>
-              </div>
-            </div>
+            <button type="button" class="btn btn-sm" x-show="!renameOffers[mediaInstanceId[activeAppType]]"
+              @click="goRenamePage(activeAppType, mediaInstanceId[activeAppType])">Open Rename</button>
           </div>
         </template>
 
