@@ -165,6 +165,9 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	res := core.RenameAutoResult{AppType: inst.Type}
 	report := func() {
 		if s.stillArr(inst) && ctx.Err() == nil {
+			if err := s.Core.Library.SetRenameLast(inst.ID, core.RenameLastOf(res, time.Now())); err != nil {
+				log.Printf("rename: could not save the last automatic run of %s: %v", inst.Name, err)
+			}
 			s.Core.NotifyRenameAuto(res, inst.Name)
 		}
 	}

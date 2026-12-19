@@ -1,0 +1,116 @@
+package api
+
+// rename_summary.go: one line per instance for the Rename page, read from
+// clonarr's own files and memory only, never from an Arr.
+
+import (
+	"net/http"
+	"time"
+
+	"clonarr/internal/core"
+)
+
+type renameCheckSum struct {
+	Running   bool       `json:"running"`
+	Started   time.Time  `json:"started"`
+	Finished  *time.Time `json:"finished,omitempty"`
+	Done      int        `json:"done"`
+	Total     int        `json:"total"`
+	Found     int        `json:"found"`
+	Safe      int        `json:"safe"`
+	Look      int        `json:"look"`
+	Errors    int        `json:"errors"`
+	Stale     bool       `json:"stale,omitempty"`
+	Cancelled bool       `json:"cancelled,omitempty"`
+	Error     string     `json:"error,omitempty"`
+}
+
+type renameRunSum struct {
+	Running   bool       `json:"running"`
+	Started   time.Time  `json:"started"`
+	Finished  *time.Time `json:"finished,omitempty"`
+	Done      int        `json:"done"`
+	Total     int        `json:"total"`
+	Current   string     `json:"current,omitempty"`
+	Renamed   int        `json:"renamed"`
+	Failed    int        `json:"failed"`
+	Stopped   string     `json:"stopped,omitempty"`
+	Cancelled bool       `json:"cancelled,omitempty"`
+}
+
+type renameSummary struct {
+	InstanceID string     `json:"instanceId"`
+	Name       string     `json:"name"`
+	Every      string     `json:"every,omitempty"`
+	At         string     `json:"at,omitempty"`
+	Weekday    int        `json:"weekday"`
+	Day        int        `json:"day,omitempty"`
+	Max        int        `json:"max,omitempty"`
+	IgnoreTag  string     `json:"ignoreTag,omitempty"`
+	Next       *time.Time `json:"next,omitempty"`
+	// AutoGoing: an automatic run is checking or renaming now.
+	AutoGoing bool              `json:"autoGoing,omitempty"`
+	Offer     *core.RenameOffer `json:"offer,omitempty"`
+	Check     *renameCheckSum   `json:"check,omitempty"`
+	Run       *renameRunSum     `json:"run,omitempty"`
+	Last      *core.RenameLast  `json:"last,omitempty"`
+	Error     string            `json:"error,omitempty"`
+}
+
+func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
+	app := r.URL.Query().Get("type")
+	if app != "radarr" && app != "sonarr" {
+		writeError(w, http.StatusBadRequest, "type must be radarr or sonarr")
+		return
+	}
+	out := []renameSummary{}
+	for _, inst := range s.Core.Config.Get().Instances {
+		if inst.Type != app {
+			continue
+		}
+		e := renameSummary{InstanceID: inst.ID, Name: inst.Name}
+		if a, err := s.Core.Library.RenameAutoFor(inst.ID); err != nil {
+			e.Error = "could not read the setting"
+		} else {
+			e.Every, e.At, e.Weekday, e.Day, e.Max, e.IgnoreTag, e.Next = a.Every, a.At, a.Weekday, a.Day, a.Max, a.IgnoreTag, a.Next
+		}
+		_, e.AutoGoing = renameAutoBusy.Load(inst.ID)
+		if o, err := s.Core.Library.RenameOfferFor(inst.ID); err == nil {
+			e.Offer = o
+		}
+		if sc := s.Core.RenameScans.Get(inst.ID); sc != nil {
+			c := &renameCheckSum{Running: sc.Running, Started: sc.Started, Finished: sc.Finished, Done: sc.Done, Total: sc.Total,
+				Stale: sc.Stale, Cancelled: sc.Cancelled, Error: sc.Error}
+			if !sc.Running {
+				for _, it := range sc.Items {
+					if it.Error == "" {
+						c.Found++
+					} else {
+						c.Errors++
+					}
+				}
+				picks, later, look := core.RenameAutoPicks(sc, len(sc.Items), nil)
+				c.Safe, c.Look = len(picks)+later, look
+			}
+			e.Check = c
+		}
+		if run := s.Core.RenameScans.GetRun(inst.ID); run != nil {
+			rs := &renameRunSum{Running: run.Running, Started: run.Started, Finished: run.Finished, Done: run.Done, Total: run.Total,
+				Current: run.Current, Stopped: run.Stopped, Cancelled: run.Cancelled}
+			for _, it := range run.Items {
+				switch it.Status {
+				case core.RenameRenamed:
+					rs.Renamed++
+				case core.RenameFailed:
+					rs.Failed++
+				}
+			}
+			e.Run = rs
+		}
+		if last, err := s.Core.Library.RenameLastFor(inst.ID); err == nil {
+			e.Last = last
+		}
+		out = append(out, e)
+	}
+	writeJSON(w, out)
+}
