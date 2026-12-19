@@ -748,6 +748,7 @@ export default {
         if (this.upgradeOpenCard[r.appType] !== inst.id) this._upgradeOpenCard(inst);
         return;
       }
+      if (this.pageLeaveGuard(() => this.openUpgradeActive())) return;
       this.selectMediaInstance(r.appType, r.instanceId);
       this._upgradeRemember(r.appType, r.instanceId);
       this.navigateHash(this.navHref('media-management', { appType: r.appType, mediaTab: 'upgrade' }));

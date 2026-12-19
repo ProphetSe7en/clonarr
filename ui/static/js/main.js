@@ -547,7 +547,10 @@ export function clonarr() {
       // popstate). Mirror the popstate handler so anchor clicks restore state.
       // restoreFromHash early-returns when hash already matches state, so this
       // is safe to fire alongside watchers that call pushNav.
-      window.addEventListener('hashchange', () => this.restoreFromHash(location.hash));
+      window.addEventListener('hashchange', () => {
+        if (this.pageLeaveGuardHistory()) return;
+        this.restoreFromHash(location.hash);
+      });
 
       // Issue #52 - guard sidebar anchor navigation when the profile
       // editor has unsaved changes. Sidebar links are pure <a href="#x">
@@ -568,6 +571,9 @@ export function clonarr() {
         // hijack.
         const href = anchor.getAttribute('href') || '';
         if (!/^#(radarr|sonarr|settings|about)(\/|$)/.test(href)) return;
+        // The upgrade-running marker inside the Upgrade Search link runs
+        // its own guard (openUpgradeActive).
+        if (event.target.closest('.up-nav-run, .up-nav-dot')) return;
         if (href !== this.buildNavHash() && this.pageUnsaved()) {
           event.preventDefault();
           this.pageLeaveGuard(() => this.navigateHash(href));
@@ -824,6 +830,7 @@ export function clonarr() {
           this.closeProfileEditor();
           return;
         }
+        if (this.pageLeaveGuardHistory()) return;
         this.restoreFromHash(location.hash);
       });
       const oldTab = localStorage.getItem('clonarr_tab');

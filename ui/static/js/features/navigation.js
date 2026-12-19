@@ -140,12 +140,27 @@ export default {
         message: what + ' changes that are not saved. Leave the page and lose them?',
         confirmLabel: 'Leave them', cancelLabel: 'Stay',
         onConfirm: () => {
-          if (page === 'upgrade') { this._upgradeSaved = this._upgradeFormKey(); this.upgradeFor = ''; }
+          if (page === 'upgrade') {
+            this._upgradeSaved = this._upgradeFormKey(); this.upgradeFor = '';
+            this.upgradeCopyFrom = ''; this.upgradeCopyNote = '';
+          }
           else { this.renameAutoForm = this._renameAutoFormOf(this.renameAuto); this.renameAutoFor = ''; }
           go();
         },
         onCancel: () => {},
       };
+      return true;
+    },
+
+    // Back / Forward (or an edited address) has already moved the URL when
+    // this runs, while the page still shows the old route. With unsaved
+    // changes, put the old route back as a new entry and ask; leaving steps
+    // back onto the route the user went to.
+    pageLeaveGuardHistory() {
+      const here = this.buildNavHash();
+      if (location.hash === here || !this.pageUnsaved()) return false;
+      history.pushState(null, '', here);
+      this.pageLeaveGuard(() => history.back());
       return true;
     },
 
