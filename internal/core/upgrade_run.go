@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"path"
 	"path/filepath"
 	"sort"
@@ -497,6 +498,13 @@ func (ur *UpgradeRunner) StartRun(shutdown context.Context, instanceID, appType 
 				}
 			})
 			cancel()
+			if deps.Alive == nil || deps.Alive() {
+				var last UpgradeLast
+				ur.update(func() { last = UpgradeLastOf(run) })
+				if err := deps.Store.SetUpgradeLast(instanceID, last); err != nil {
+					log.Printf("upgrade: could not save the last run of %s: %v", instanceID, err)
+				}
+			}
 			if deps.Done != nil {
 				deps.Done()
 			}

@@ -40,6 +40,8 @@ type Server struct {
 	// lock, but the auth live-reload block reads the auth store's config,
 	// modifies a copy, and writes it back — classic lost-update window.
 	updateConfigMu sync.Mutex
+	// upgradeQ is the line of Upgrade Search runs started by hand.
+	upgradeQ upgradeQueue
 }
 
 // NewServer creates a new API server instance.

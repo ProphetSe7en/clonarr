@@ -288,6 +288,10 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 					s.Core.NotifyUpgradeRun(run, name)
 				}
 			}
+			// The next search waiting in line starts now that this one ended.
+			if !s.Core.IsShuttingDown() {
+				go s.upgradeKick()
+			}
 		},
 	})
 	if err != nil {
@@ -367,6 +371,10 @@ var upgradeSchedMu sync.Mutex
 // for the next interval, as a missed cron run would.
 func (s *Server) RunUpgradeSchedule() {
 	if len(s.Core.UpgradeRuns.Running()) > 0 {
+		return
+	}
+	// Searches started by hand and waiting in line go first.
+	if s.upgradeKick() {
 		return
 	}
 	for _, c := range s.upgradeDueOrder() {
