@@ -339,7 +339,7 @@ export default {
         return ['Renamed ' + this._renameTime(run.finished), parts.join(', ') + (run.stopped ? '. Stopped: ' + run.stopped : ''),
           run.failed || run.stopped ? 'err' : ''];
       }
-      const when = 'Last check ' + this._renameTime(chk.finished) + (chk.titleFilter ? ', titles containing "' + chk.titleFilter + '"' : '');
+      const when = 'Last check ' + this._renameTime(chk.finished) + (chk.titleFilter ? ', titles containing "' + chk.titleFilter + '"' : '') + this.renameIgnoreNote(chk);
       if (chk.error) return [when + ': failed', chk.error, 'err'];
       if (chk.cancelled) return [when + ': stopped', '', ''];
       if (chk.stale) return [when, 'Files were renamed since; check again to see what is left', ''];
@@ -351,7 +351,7 @@ export default {
     renameRowWhen(e) {
       if (e.loading) return ['', ''];
       if (!e.every) return ['Only when you start it', ''];
-      const sub = [e.next ? 'next ' + this._renameTime(e.next) : '', e.titleFilter ? 'titles containing "' + e.titleFilter + '"' : ''].filter(Boolean).join(' · ');
+      const sub = [e.next ? 'next ' + this._renameTime(e.next) : '', e.titleFilter ? 'titles containing "' + e.titleFilter + '"' : '', this.renameIgnoreNote(e).slice(2)].filter(Boolean).join(' · ');
       return [this.renameAutoWhen(e) + ', at most ' + (e.max || 50) + this.renameWhatNote(e.what), sub];
     },
 

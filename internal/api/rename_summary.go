@@ -30,8 +30,10 @@ type renameCheckSum struct {
 	Stale     bool                   `json:"stale,omitempty"`
 	Cancelled bool                   `json:"cancelled,omitempty"`
 	Error     string                 `json:"error,omitempty"`
-	// TitleFilter the check ran with, if any.
-	TitleFilter string `json:"titleFilter,omitempty"`
+	// TitleFilter and the folder name choices the check ran with.
+	TitleFilter       string `json:"titleFilter,omitempty"`
+	IgnoreCase        bool   `json:"ignoreCase,omitempty"`
+	IgnorePunctuation bool   `json:"ignorePunctuation,omitempty"`
 }
 
 type renameCount struct {
@@ -64,6 +66,9 @@ type renameSummary struct {
 	What        string     `json:"what,omitempty"`
 	TitleFilter string     `json:"titleFilter,omitempty"`
 	Next        *time.Time `json:"next,omitempty"`
+	// The folder name choices of automatic rename.
+	IgnoreCase        bool `json:"ignoreCase,omitempty"`
+	IgnorePunctuation bool `json:"ignorePunctuation,omitempty"`
 	// AutoGoing: an automatic run is checking or renaming now.
 	AutoGoing bool              `json:"autoGoing,omitempty"`
 	Offer     *core.RenameOffer `json:"offer,omitempty"`
@@ -89,6 +94,7 @@ func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
 			e.Error = "could not read the setting"
 		} else {
 			e.Every, e.At, e.Weekday, e.Day, e.Max, e.IgnoreTag, e.What, e.TitleFilter, e.Next = a.Every, a.At, a.Weekday, a.Day, a.Max, a.IgnoreTag, a.What, a.TitleFilter, a.Next
+			e.IgnoreCase, e.IgnorePunctuation = a.IgnoreCase, a.IgnorePunctuation
 		}
 		_, e.AutoGoing = renameAutoBusy.Load(inst.ID)
 		if o, err := s.Core.Library.RenameOfferFor(inst.ID); err == nil {
@@ -96,7 +102,8 @@ func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
 		}
 		if sc := s.Core.RenameScans.Get(inst.ID); sc != nil {
 			c := &renameCheckSum{Running: sc.Running, Started: sc.Started, Finished: sc.Finished, Done: sc.Done, Total: sc.Total,
-				Stale: sc.Stale, Cancelled: sc.Cancelled, Error: sc.Error, TitleFilter: sc.Options.TitleFilter}
+				Stale: sc.Stale, Cancelled: sc.Cancelled, Error: sc.Error, TitleFilter: sc.Options.TitleFilter,
+				IgnoreCase: sc.Options.IgnoreCase, IgnorePunctuation: sc.Options.IgnorePunctuation}
 			if !sc.Running {
 				// Each item counts once: held back if any of it is held,
 				// as the check window counts it, else safe to rename.
