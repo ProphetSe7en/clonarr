@@ -15,6 +15,8 @@ export default {
     renameAllConfirm: false,
     // Instance id -> ticked in the Rename all confirm.
     renameAllTick: {},
+    // Instance id -> start of the check the open confirm showed.
+    renameAllSeen: {},
     renameAllBusy: false,
   },
   methods: {
@@ -210,6 +212,7 @@ export default {
         else if (c.stale) why = 'renamed since its last check; check again';
         else if (!c.rename) why = c.look ? 'only items to look at first' : 'nothing to rename';
         else if (this.instanceStatus[inst.id] === 'failed') why = 'not reachable';
+        else if (this.renameAllConfirm && this.renameAllSeen[inst.id] !== c.started) why = 'checked again since this opened; open Rename all again';
         if (why) skip.push({ inst, why });
         else go.push({ inst, n: c.rename, check: c, at: c.finished, started: c.started });
       }
@@ -241,16 +244,19 @@ export default {
 
     async renameOpenAll() {
       await this.loadRenameSummary();
-      const tick = {};
-      for (const x of this.renameAllPlan().go) tick[x.inst.id] = true;
+      const tick = {}, seen = {};
+      for (const x of this.renameAllPlan().go) { tick[x.inst.id] = true; seen[x.inst.id] = x.started; }
       this.renameAllTick = tick;
+      this.renameAllSeen = seen;
       this.renameAllConfirm = true;
     },
 
     async renameStartAll() {
       const go = this.renameAllTicked();
       if (!go.length || this.renameAllBusy) return;
-      // The checks shown here: one started since is left alone.
+      // The checks shown here: one started since is left alone. started is
+      // sent back as the server wrote it; through Date it would lose its
+      // nanoseconds and match no check.
       const checks = {};
       for (const x of go) checks[x.inst.id] = x.started;
       const ok = await this._renameAllPost('rename', { type: this.activeAppType, ids: go.map(x => x.inst.id), checks });

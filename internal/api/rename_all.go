@@ -165,12 +165,17 @@ func (s *Server) renameAllStop(app string) bool {
 	j := renameAll
 	j.mu.Lock()
 	cancel := j.cancels[app]
-	own, hasRun := j.runs[app]
 	j.mu.Unlock()
 	if cancel == nil {
 		return false
 	}
+	// Cancel first, then look for the run: a step records its run before
+	// it looks at the context, so either it sees the cancel or this sees
+	// the run.
 	cancel()
+	j.mu.Lock()
+	own, hasRun := j.runs[app]
+	j.mu.Unlock()
 	if hasRun && s.Core.RenameScans != nil {
 		if r := s.Core.RenameScans.GetRun(own[0]); r != nil && r.ID == own[1] {
 			s.Core.RenameScans.StopRun(own[0])
@@ -328,6 +333,14 @@ func (s *Server) renameAllStep(ctx context.Context, kind, app string, t renameAl
 		for run != nil && run.Running && run.ID == runID {
 			select {
 			case <-runCtx.Done():
+				// Ended (done is called after the run stops) or clonarr is
+				// shutting down: one last look, no more waiting.
+				run = s.Core.RenameScans.GetRun(inst.ID)
+				if run != nil && run.Running {
+					renameAll.ownRun(app, "", "")
+					return "clonarr is shutting down"
+				}
+				continue
 			case <-time.After(renameAllPoll):
 			}
 			run = s.Core.RenameScans.GetRun(inst.ID)
@@ -342,7 +355,11 @@ func (s *Server) renameAllStep(ctx context.Context, kind, app string, t renameAl
 			return fmt.Sprintf("stopped after %d item(s): %s", renamed, run.Stopped)
 		}
 		if run.Cancelled {
-			return ""
+			if ctx.Err() != nil {
+				return ""
+			}
+			// Stopped from the instance's own Check files window.
+			return fmt.Sprintf("stopped from Check files after %d item(s)", renamed)
 		}
 	}
 	return ""
