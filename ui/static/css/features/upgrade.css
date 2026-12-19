@@ -131,3 +131,51 @@
 .up-time { width: 110px; padding: 4px 8px; font-size: 13px; }
 .up-start-at { margin-top: 6px; }
 .up-auto-next { font-size: 13px; color: var(--text-body); margin-top: 4px; }
+
+/* Every instance on one page: a card each, folded to one line. */
+.upi-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; background: var(--bg-card); border: 1px solid var(--border-muted); border-left: 3px solid var(--app-color, var(--accent-blue)); border-radius: 8px; font-size: 13px; }
+.upi-space { flex: 1; }
+.upi-card { background: var(--bg-card); border: 1px solid var(--border-muted); border-radius: 8px; margin-bottom: 10px; }
+.upi-card.open { border-color: var(--border-subtle); }
+.upi-row { display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 4px; }
+.upi-head { flex: 1; min-width: 0; display: grid; grid-template-columns: 18px minmax(120px, 170px) 104px minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 150px) auto; align-items: center; gap: 12px; padding: 6px 6px 6px 10px; background: none; border: 0; color: var(--text-body); text-align: left; font: inherit; font-size: 13px; cursor: pointer; border-radius: 6px; }
+.upi-head:hover { background: var(--bg-elevated); }
+.upi-head:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 1px; }
+.upi-name { font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.upi-pill { font-size: 11.5px; text-align: center; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--border-subtle); color: var(--text-muted); white-space: nowrap; }
+.upi-on { color: var(--accent-green); border-color: var(--accent-green-strong); background: var(--accent-green-bg); }
+.upi-busy { color: var(--accent-blue); border-color: var(--accent-blue-strong); background: var(--accent-blue-muted); }
+.upi-unset { color: var(--accent-orange-bright); border-color: var(--accent-orange-strong); background: var(--accent-orange-bg); }
+.upi-bad { color: var(--accent-red); border-color: var(--accent-red-strong); background: var(--accent-red-bg); }
+.upi-cell { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 12.5px; line-height: 1.4; }
+.upi-sub { color: var(--text-muted); font-size: 12px; }
+.upi-err { color: var(--accent-red-soft); }
+.upi-prog { display: block; height: 4px; margin-top: 4px; background: var(--border-muted); border-radius: 2px; overflow: hidden; }
+.upi-prog i { display: block; height: 100%; background: var(--accent-blue); }
+.upi-head .upi-dirty { margin: 0; padding: 2px 8px; white-space: nowrap; }
+.upi-action { flex: none; }
+.upi-body { border-top: 1px solid var(--border-muted); padding: 4px 16px 6px; }
+.upi-body > div > .up-card, .upi-body > .up-card { background: transparent; border: 0; border-radius: 0; box-shadow: none; padding: 14px 0; margin: 0; }
+.upi-body > div > .up-card + .up-card { border-top: 1px solid var(--border-muted); }
+.up-groups { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px 22px; margin-top: 12px; }
+.up-group { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.up-group-title { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
+.up-actions .up-copy { display: inline-flex; align-items: center; gap: 8px; }
+.up-actions .up-copy .up-select { width: auto; }
+.up-copy-note { margin-top: 8px; padding: 6px 10px; font-size: 12px; color: var(--text-body); background: var(--bg-page); border: 1px solid var(--border-subtle); border-left: 3px solid var(--accent-blue-strong); border-radius: 6px; }
+.up-next-all { max-height: calc(100vh - 80px); overflow-y: auto; }
+.up-next-all-item { padding: 8px 0; border-top: 1px solid var(--border-muted); font-size: 13px; }
+.up-next-all-name { font-weight: 600; margin-bottom: 4px; }
+@media (max-width: 1100px) {
+  .up-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .upi-head { grid-template-columns: 18px minmax(110px, 1fr) 96px minmax(0, 1.4fr) minmax(0, 1fr); }
+  .upi-head .upi-turn { display: none; }
+}
+@media (max-width: 700px) {
+  .up-groups { grid-template-columns: 1fr; }
+  .upi-row { flex-wrap: wrap; padding-right: 10px; }
+  .upi-head { grid-template-columns: 18px 1fr auto; gap: 4px 10px; }
+  .upi-head .upi-cell { grid-column: 2 / 4; }
+  .upi-head .upi-turn { display: none; }
+  .upi-action { margin-left: 32px; margin-bottom: 6px; }
+}
