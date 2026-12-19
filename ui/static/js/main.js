@@ -1013,7 +1013,7 @@ export function clonarr() {
       setInterval(() => {
         if (document.hidden) return;
         this.loadUpgradeActive();
-        if (this.renameOnPage()) this.loadRenameSummary();
+        if (this.renameOnPage()) this.renamePagePoll();
       }, 5000);
       // Upgrade Search page: pick up what the background grab follow-up found.
       setInterval(() => this.upgradeStatusTick(), 60000);

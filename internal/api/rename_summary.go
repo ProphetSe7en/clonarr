@@ -82,15 +82,20 @@ func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
 			c := &renameCheckSum{Running: sc.Running, Started: sc.Started, Finished: sc.Finished, Done: sc.Done, Total: sc.Total,
 				Stale: sc.Stale, Cancelled: sc.Cancelled, Error: sc.Error}
 			if !sc.Running {
+				// Each item counts once: held back if any of it is held,
+				// as the check window counts it, else safe to rename.
 				for _, it := range sc.Items {
-					if it.Error == "" {
-						c.Found++
-					} else {
+					switch {
+					case it.Error != "":
 						c.Errors++
+					case renameItemHeld(it):
+						c.Found++
+						c.Look++
+					default:
+						c.Found++
+						c.Safe++
 					}
 				}
-				picks, later, look := core.RenameAutoPicks(sc, len(sc.Items), nil)
-				c.Safe, c.Look = len(picks)+later, look
 			}
 			e.Check = c
 		}
@@ -113,4 +118,20 @@ func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
 		out = append(out, e)
 	}
 	writeJSON(w, out)
+}
+
+// renameItemHeld: something of the item is to be looked at before renaming.
+func renameItemHeld(it core.RenameItem) bool {
+	if len(it.Holds) > 0 {
+		return true
+	}
+	if f := it.Folder; f != nil && (len(f.Blockers) > 0 || len(f.Irregular) > 0) {
+		return true
+	}
+	for _, f := range it.Files {
+		if len(f.Holds) > 0 {
+			return true
+		}
+	}
+	return false
 }

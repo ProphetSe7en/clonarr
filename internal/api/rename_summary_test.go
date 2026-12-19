@@ -76,4 +76,10 @@ func TestRenameSummary(t *testing.T) {
 	if _, out := get("?type=sonarr"); len(out) != 1 || out[0].Name != "Sonarr" {
 		t.Errorf("sonarr: %+v", out)
 	}
+	// An item counts once: a held folder with a safe file is to look at.
+	held, safe := core.RenameItem{ID: 1, Title: "Held", Folder: &core.RenameFolder{Blockers: []string{"another year"}},
+		Files: []core.RenameFile{{FileID: 1, Old: "a", New: "b"}}}, core.RenameItem{ID: 2, Title: "Safe", Files: []core.RenameFile{{FileID: 2, Old: "c", New: "d"}}}
+	if renameItemHeld(safe) || !renameItemHeld(held) {
+		t.Errorf("held: %v %v", renameItemHeld(held), renameItemHeld(safe))
+	}
 }

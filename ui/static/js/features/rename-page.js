@@ -84,6 +84,14 @@ export default {
       return busy[app];
     },
 
+    // The 5 s poll while the tab shows: the summary, and the open card's
+    // setting again if reading it failed.
+    renamePagePoll() {
+      this.loadRenameSummary();
+      const id = this.renameOpenCard[this.activeAppType];
+      if (id && this.renameAutoFor !== id) this._renameShow(this.activeAppType, id);
+    },
+
     // The instance's line, or a stand-in until the summary is read.
     renameSum(id) {
       const list = this.renameSummary[this.activeAppType];
@@ -142,7 +150,7 @@ export default {
         if (last.failed) parts.push(last.failed + ' failed');
         if (last.look) parts.push(last.look + ' to look at first');
         if (last.later) parts.push(last.later + ' wait for the next run');
-        return [when, parts.join(', '), last.failed || last.stopped ? 'err' : ''];
+        return [when, parts.join(', ') + (last.stopped ? '. Stopped: ' + last.stopped : ''), last.failed || last.stopped ? 'err' : ''];
       }
       if (run && ts(run) === newest) {
         const parts = [run.renamed + ' of ' + run.total + ' renamed'];
