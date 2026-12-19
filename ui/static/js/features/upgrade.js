@@ -66,6 +66,7 @@ export default {
     upgradeRowOpen: {},
     upgradeHistoryFirst: UPGRADE_HISTORY_FIRST,
     upgradeTagsOpen: false,
+    upgradeProfilesOpen: false,
     _upgradeSaved: '',
     // Every instance of an app, as /api/upgrade/summary lists them.
     upgradeSummary: { radarr: null, sonarr: null },
@@ -420,6 +421,7 @@ export default {
         };
         if (data.configured) this.upgradeCountInput = String(from.count);
         this.upgradeTagsOpen = this.upgradeSet.tags.length > 0 || this.upgradeSet.excludeTags.length > 0;
+        this.upgradeProfilesOpen = this.upgradeSet.qualityProfiles.length > 0;
         this.upgradeSettingsOpen = true;
         this.upgradeCopyNote = 'Copied from ' + srcName + '. Check them and save.' + (missing.length ? ' Not on this instance, so left out: ' + missing.join(', ') + '.' : '');
       } catch (e) {
@@ -451,6 +453,7 @@ export default {
         if (this._upgradeLoadReq !== req) return;
         this.upgradeSet = { ...data.settings, tags: data.settings.tags || [], excludeTags: data.settings.excludeTags || [], qualityProfiles: data.settings.qualityProfiles || [] };
         this.upgradeTagsOpen = this.upgradeSet.tags.length > 0 || this.upgradeSet.excludeTags.length > 0;
+        this.upgradeProfilesOpen = this.upgradeSet.qualityProfiles.length > 0;
         this.upgradeHistoryAll = false;
         this.upgradeHistoryFilter = 'all';
         this.upgradeHistoryOpen = {};
@@ -890,6 +893,13 @@ export default {
     },
 
     // The tag filter, folded: "all", or what is picked.
+    upgradeProfilesSummary() {
+      const ids = (this.upgradeSet || {}).qualityProfiles || [];
+      if (!ids.length) return 'any profile';
+      const names = ids.map(id => (this.upgradeProfiles.find(p => p.id === id) || {}).name || '#' + id);
+      return 'only ' + names.join(', ');
+    },
+
     upgradeTagsSummary() {
       const s = this.upgradeSet || {};
       const parts = [];

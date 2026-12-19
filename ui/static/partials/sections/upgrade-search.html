@@ -181,7 +181,7 @@
                   <label class="up-field">
                     <span class="up-label">Ignore tag</span>
                     <input type="text" class="input up-text" x-model="upgradeSet.ignoreTag" maxlength="100" placeholder="none">
-                    <span class="up-help">Anything with this tag is never searched.</span>
+                    <span class="up-help">A tag clonarr makes for you: put it on anything in Radarr or Sonarr you never want searched. To leave out tags you already use, pick them under Not with these tags.</span>
                   </label>
                   <label class="up-field">
                     <span class="up-label">Pause between searches (seconds)</span>
@@ -218,7 +218,13 @@
                   </div>
                 </div>
                 <div class="up-pick-group">
-                  <div class="up-label">Only in these quality profiles <span class="rn-muted" x-show="!upgradeSet.qualityProfiles.length">(all)</span></div>
+                  <button type="button" class="up-fold" @click="upgradeProfilesOpen = !upgradeProfilesOpen" :aria-expanded="upgradeProfilesOpen ? 'true' : 'false'">
+                    <svg class="up-fold-chev" :class="{ open: upgradeProfilesOpen }" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+                    <span class="up-label">Quality profiles</span>
+                    <span class="rn-muted up-fold-sum" x-text="upgradeProfilesSummary()"></span>
+                  </button>
+                  <div x-show="upgradeProfilesOpen">
+                  <div class="up-label up-sub">Only in these quality profiles <span class="rn-muted" x-show="!upgradeSet.qualityProfiles.length">(all)</span></div>
                   <div class="up-chips">
                     <template x-for="p in upgradeProfiles" :key="p.id">
                       <button type="button" class="up-chip" :class="{ on: upgradeSet.qualityProfiles.includes(p.id) }"
@@ -227,6 +233,7 @@
                         <span x-text="p.name"></span><span x-show="!p.upgradeAllowed"> (no upgrades)</span>
                       </button>
                     </template>
+                  </div>
                   </div>
                 </div>
               </div>
