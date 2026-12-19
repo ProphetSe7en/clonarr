@@ -158,6 +158,8 @@ export default {
     // back onto the route the user went to.
     pageLeaveGuardHistory() {
       const here = this.buildNavHash();
+      // Only routes count; an in-page link such as the skip link is not leaving.
+      if (!/^#(radarr|sonarr|settings|about)(\/|$)/.test(location.hash)) return false;
       if (location.hash === here || !this.pageUnsaved()) return false;
       history.pushState(null, '', here);
       this.pageLeaveGuard(() => history.back());
