@@ -72,7 +72,7 @@ export default {
     },
 
     _renameAutoFormOf(a) {
-      return { every: a.every || '', max: String(a.max || 50), ignoreTag: a.ignoreTag || '',
+      return { every: a.every || '', max: String(a.max || 50), ignoreTag: a.ignoreTag || '', what: a.what || '',
         at: a.at || '04:00', weekday: String(a.weekday || 0), day: String(a.day || 1) };
     },
 
@@ -81,7 +81,7 @@ export default {
       if (!a || !f) return false;
       if ((a.every || '') !== f.every) return true;
       if (!f.every) return false;
-      return String(a.max) !== String(f.max).trim() || (a.ignoreTag || '') !== f.ignoreTag.trim().toLowerCase()
+      return String(a.max) !== String(f.max).trim() || (a.ignoreTag || '') !== f.ignoreTag.trim().toLowerCase() || (a.what || '') !== f.what
         || (a.at || '04:00') !== f.at || String(a.weekday || 0) !== f.weekday || String(a.day || 1) !== String(f.day).trim();
     },
 
@@ -94,10 +94,15 @@ export default {
       return '';
     },
 
+    // ", files only" and so on; nothing for folders and files.
+    renameWhatNote(what) {
+      return { files: ', files only', folders: ', folders only', tba: ', TBA titles only' }[what || ''] || '';
+    },
+
     renameAutoSummary() {
       const a = this.renameAuto;
       if (!a || !a.every) return 'Off: files are only renamed when you start it.';
-      return this.renameAutoWhen(a) + ', at most ' + a.max + ' per run' + (a.ignoreTag ? ', not tagged ' + a.ignoreTag : '')
+      return this.renameAutoWhen(a) + ', at most ' + a.max + ' per run' + this.renameWhatNote(a.what) + (a.ignoreTag ? ', not tagged ' + a.ignoreTag : '')
         + (a.next ? '. Next: ' + new Date(a.next).toLocaleString() : '') + '.';
     },
 
@@ -115,7 +120,7 @@ export default {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/rename/auto', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ every: f.every, max, ignoreTag: f.ignoreTag, at: f.at,
+          body: JSON.stringify({ every: f.every, max, ignoreTag: f.ignoreTag, what: f.what, at: f.at,
             weekday: parseInt(f.weekday, 10) || 0, day: f.every === 'monthly' ? (parseInt(f.day, 10) || -1) : 1 }),
         });
         const data = await resp.json().catch(() => ({}));

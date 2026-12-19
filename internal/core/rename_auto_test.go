@@ -43,6 +43,54 @@ func TestRenameAutoPicksLeavesHeldItems(t *testing.T) {
 	}
 }
 
+// What to rename limits the picks; what is left out is not counted as
+// something to look at.
+func TestRenameAutoPicksWhat(t *testing.T) {
+	scan := &RenameScan{Items: []RenameItem{
+		{ID: 1, Title: "Both", Folder: &RenameFolder{Current: "/s/a", Expected: "/s/b"},
+			Files: []RenameFile{{FileID: 10, Old: "a.mkv", New: "b.mkv"}}},
+		{ID: 2, Title: "Blocked folder, safe file", Folder: &RenameFolder{Current: "/s/c", Expected: "/s/d", Blockers: []string{"exists"}},
+			Files: []RenameFile{{FileID: 20, Old: "c.mkv", New: "d.mkv"}}},
+		{ID: 3, Title: "TBA", Files: []RenameFile{
+			{FileID: 30, Old: "S01E01 - TBA.mkv", New: "S01E01 - Pilot.mkv", TBA: renamecheck.TBAFilled},
+			{FileID: 31, Old: "S01E02 - x.mkv", New: "S01E02 - X.mkv"},
+			{FileID: 32, Old: "S01E03 - TBA.mkv", New: "S01E03 - Maybe.mkv", TBA: renamecheck.TBAUnsure, Holds: []string{"TBA title: unsure"}}}},
+		{ID: 4, Title: "Held file only", Files: []RenameFile{{FileID: 40, Old: "e", New: "f", Holds: []string{"quality"}}}},
+	}}
+	ids := func(picks []RenamePick) (out []string) {
+		for _, p := range picks {
+			x := strings.TrimSpace(p.FolderTo)
+			for _, f := range p.Files {
+				x += " " + f.New
+			}
+			out = append(out, strings.TrimSpace(x))
+		}
+		return out
+	}
+	cases := []struct {
+		what string
+		want string
+		look int
+	}{
+		{RenameWhatAll, "/s/b b.mkv|d.mkv|S01E01 - Pilot.mkv S01E02 - X.mkv", 3},
+		{RenameWhatFiles, "b.mkv|d.mkv|S01E01 - Pilot.mkv S01E02 - X.mkv", 2},
+		{RenameWhatFolders, "/s/b", 1},
+		{RenameWhatTBA, "S01E01 - Pilot.mkv", 1},
+	}
+	for _, c := range cases {
+		picks, _, look := RenameAutoPicksWhat(scan, 50, nil, c.what)
+		if got := strings.Join(ids(picks), "|"); got != c.want || look != c.look {
+			t.Errorf("%q: picks %q look %d, want %q look %d", c.what, got, look, c.want, c.look)
+		}
+	}
+	if !ValidRenameWhat(RenameWhatTBA, "sonarr") || ValidRenameWhat(RenameWhatTBA, "radarr") || ValidRenameWhat("x", "sonarr") {
+		t.Error("ValidRenameWhat")
+	}
+	if (RenameAuto{Max: 1, At: "04:00", Day: 1, What: "x"}).Validate() == nil {
+		t.Error("unknown what accepted")
+	}
+}
+
 func TestRenameAutoNextAfter(t *testing.T) {
 	loc := time.FixedZone("X", 3600)
 	now := time.Date(2026, 12, 11, 22, 0, 0, 0, loc) // a Friday

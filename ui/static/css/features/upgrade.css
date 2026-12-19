@@ -188,3 +188,5 @@
 .rnp-all-going { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 13px; }
 .rnp-all-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .rnp-all-tick { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.rnp-all-what { margin: 0 0 10px; }
+.rnp-all-what select { width: auto; min-width: 200px; }

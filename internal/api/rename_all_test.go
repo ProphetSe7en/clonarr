@@ -157,7 +157,7 @@ func TestRenameAllPicks(t *testing.T) {
 		{ID: 3, Title: "Held", Holds: []string{"quality would change"}, Files: []core.RenameFile{{FileID: 3, Old: "e", New: "f"}}},
 		{ID: 4, Title: "Failed", Error: "not found"},
 	}}
-	picks := renameAllPicks(scan)
+	picks := renameAllPicks(scan, core.RenameWhatAll)
 	if len(picks) != 2 || picks[0].ID != 1 || picks[0].FolderFrom != "" || len(picks[0].Files) != 1 || picks[1].ID != 2 {
 		t.Fatalf("picks: %+v", picks)
 	}

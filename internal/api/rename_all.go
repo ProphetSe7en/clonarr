@@ -27,7 +27,8 @@ import (
 
 // renameAllJob is one Check all or Rename all, as the page shows it.
 type renameAllJob struct {
-	Kind     string          `json:"kind"` // "check" or "rename"
+	Kind     string          `json:"kind"`           // "check" or "rename"
+	What     string          `json:"what,omitempty"` // Rename all: core.RenameWhat*
 	AppType  string          `json:"appType"`
 	Running  bool            `json:"running"`
 	Started  time.Time       `json:"started"`
@@ -50,6 +51,7 @@ type renameAllSkip struct {
 type renameAllTarget struct {
 	inst  core.Instance
 	check time.Time
+	what  string
 }
 
 // renameAllJobs holds the latest job per app and how to stop a running one.
@@ -105,6 +107,7 @@ func (s *Server) renameAllStart(kind, app string, targets []renameAllTarget) (*r
 	job := &renameAllJob{Kind: kind, AppType: app, Running: true, Started: time.Now().UTC(), Done: []string{}, Skipped: []renameAllSkip{}}
 	for _, t := range targets {
 		job.IDs = append(job.IDs, t.inst.ID)
+		job.What = t.what
 	}
 	j.jobs[app] = job
 	j.cancels[app] = cancel
@@ -209,10 +212,10 @@ func (s *Server) shutdownCtx() (context.Context, context.CancelFunc) {
 	return ctx, cancel
 }
 
-// renameAllPicks is what Rename all renames from a check: the safe parts,
-// as an automatic run picks them, with no limit.
-func renameAllPicks(scan *core.RenameScan) []core.RenamePick {
-	picks, _, _ := core.RenameAutoPicks(scan, math.MaxInt, nil)
+// renameAllPicks is what Rename all renames from a check: the safe parts
+// of what, as an automatic run picks them, with no limit.
+func renameAllPicks(scan *core.RenameScan, what string) []core.RenamePick {
+	picks, _, _ := core.RenameAutoPicksWhat(scan, math.MaxInt, nil, what)
 	return picks
 }
 
@@ -252,7 +255,7 @@ func (s *Server) renameAllStep(ctx context.Context, kind, app string, t renameAl
 		case sc.Stale:
 			return "renamed since its last check; check again"
 		}
-		if picks = renameAllPicks(sc); len(picks) == 0 {
+		if picks = renameAllPicks(sc, t.what); len(picks) == 0 {
 			return "nothing safe to rename"
 		}
 	}
@@ -388,6 +391,8 @@ func (s *Server) handleRenameAllStart(kind string) http.HandlerFunc {
 			// Checks is, for Rename all, when the check shown in the
 			// confirm was started, per instance id.
 			Checks map[string]time.Time `json:"checks"`
+			// What is, for Rename all, what to rename: core.RenameWhat*.
+			What string `json:"what"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid request")
@@ -397,12 +402,16 @@ func (s *Server) handleRenameAllStart(kind string) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "type must be radarr or sonarr")
 			return
 		}
+		if kind == "rename" && !core.ValidRenameWhat(req.What, req.Type) {
+			writeError(w, http.StatusBadRequest, "Unknown choice of what to rename")
+			return
+		}
 		var targets []renameAllTarget
 		for _, inst := range s.Core.Config.Get().Instances {
 			if inst.Type != req.Type {
 				continue
 			}
-			t := renameAllTarget{inst: inst}
+			t := renameAllTarget{inst: inst, what: req.What}
 			if kind == "rename" {
 				if !slices.Contains(req.IDs, inst.ID) {
 					continue

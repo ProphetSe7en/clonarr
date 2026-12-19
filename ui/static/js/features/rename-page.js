@@ -15,6 +15,8 @@ export default {
     renameAllConfirm: false,
     // Instance id -> ticked in the Rename all confirm.
     renameAllTick: {},
+    // What Rename all renames: '' (folders and files), files, folders, tba.
+    renameAllWhat: '',
     // Instance id -> start of the check the open confirm showed.
     renameAllSeen: {},
     renameAllBusy: false,
@@ -210,11 +212,11 @@ export default {
         else if (e.autoGoing) why = 'its automatic rename is going on';
         else if (c.error || c.cancelled) why = 'its last check did not finish';
         else if (c.stale) why = 'renamed since its last check; check again';
-        else if (!c.rename) why = c.look ? 'only items to look at first' : 'nothing to rename';
+        else if (!this._renameAllCount(c).rename) why = this._renameAllCount(c).look ? 'only items to look at first' : 'nothing to rename';
         else if (this.instanceStatus[inst.id] === 'failed') why = 'not reachable';
         else if (this.renameAllConfirm && this.renameAllSeen[inst.id] !== c.started) why = 'checked again since this opened; open Rename all again';
         if (why) skip.push({ inst, why });
-        else go.push({ inst, n: c.rename, check: c, at: c.finished, started: c.started });
+        else go.push({ inst, n: this._renameAllCount(c).rename, check: c, at: c.finished, started: c.started });
       }
       return { go, skip };
     },
@@ -222,8 +224,28 @@ export default {
     // One instance's line in the Rename all confirm. An item with something
     // to look at first can still have safe files: those are renamed, the
     // rest of it stays.
+    // A check's counts for the chosen what to rename.
+    _renameAllCount(c) {
+      const by = c.by && c.by[this.renameAllWhat];
+      return by || (this.renameAllWhat ? { rename: 0, look: 0 } : { rename: c.rename || 0, look: c.look || 0 });
+    },
+
     renameAllLine(x) {
-      return this.renameCountText(x.check) + ' · checked ' + this._renameTime(x.at);
+      let t;
+      if (!this.renameAllWhat) t = this.renameCountText(x.check);
+      else {
+        const k = this._renameAllCount(x.check);
+        t = k.rename + ' to rename' + (k.look ? ', ' + k.look + ' to look at first' : '');
+      }
+      return t + ' · checked ' + this._renameTime(x.at);
+    },
+
+    // A new choice of what to rename ticks every instance that has some.
+    renameAllSetWhat(what) {
+      this.renameAllWhat = what;
+      const tick = {};
+      for (const x of this.renameAllPlan().go) tick[x.inst.id] = true;
+      this.renameAllTick = tick;
     },
 
     // What a finished check found, counted as Rename all and an automatic
@@ -244,8 +266,13 @@ export default {
 
     async renameOpenAll() {
       await this.loadRenameSummary();
+      if (this.renameAllWhat === 'tba' && this.activeAppType !== 'sonarr') this.renameAllWhat = '';
       const tick = {}, seen = {};
-      for (const x of this.renameAllPlan().go) { tick[x.inst.id] = true; seen[x.inst.id] = x.started; }
+      for (const inst of this.instancesOfType(this.activeAppType)) {
+        const c = this.renameSum(inst.id).check;
+        if (c) seen[inst.id] = c.started;
+      }
+      for (const x of this.renameAllPlan().go) tick[x.inst.id] = true;
       this.renameAllTick = tick;
       this.renameAllSeen = seen;
       this.renameAllConfirm = true;
@@ -259,7 +286,7 @@ export default {
       // nanoseconds and match no check.
       const checks = {};
       for (const x of go) checks[x.inst.id] = x.started;
-      const ok = await this._renameAllPost('rename', { type: this.activeAppType, ids: go.map(x => x.inst.id), checks });
+      const ok = await this._renameAllPost('rename', { type: this.activeAppType, ids: go.map(x => x.inst.id), checks, what: this.renameAllWhat });
       if (ok) this.renameAllConfirm = false;
     },
 
@@ -324,7 +351,7 @@ export default {
     renameRowWhen(e) {
       if (e.loading) return ['', ''];
       if (!e.every) return ['Only when you start it', ''];
-      return [this.renameAutoWhen(e) + ', at most ' + (e.max || 50), e.next ? 'next ' + this._renameTime(e.next) : ''];
+      return [this.renameAutoWhen(e) + ', at most ' + (e.max || 50) + this.renameWhatNote(e.what), e.next ? 'next ' + this._renameTime(e.next) : ''];
     },
 
     // { text, pct } while a check or rename goes, else null.

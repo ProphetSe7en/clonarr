@@ -52,6 +52,10 @@ func (s *Server) handleRenameAutoPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !core.ValidRenameWhat(in.What, inst.Type) {
+		writeError(w, http.StatusBadRequest, "TBA titles only is for Sonarr")
+		return
+	}
 	renameSchedMu.Lock()
 	defer renameSchedMu.Unlock()
 	// From here the saved setting belongs to the Arr configured now.
@@ -260,7 +264,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 			res.Errors++
 		}
 	}
-	picks, later, look := core.RenameAutoPicks(scan, a.Max, a.Failed)
+	picks, later, look := core.RenameAutoPicksWhat(scan, a.Max, a.Failed, a.What)
 	res.Later, res.Look = later, look
 	if len(picks) == 0 {
 		log.Printf("rename: automatic run on %s: nothing safe to rename (%d to look at)", inst.Name, look)
@@ -269,7 +273,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	}
 	// The check can take a while: the setting may have been turned off, or the
 	// instance edited, since it started.
-	if cur, err := s.Core.Library.RenameAutoFor(inst.ID); err != nil || cur.Interval() == 0 || cur.IgnoreTag != a.IgnoreTag || !s.stillArr(inst) {
+	if cur, err := s.Core.Library.RenameAutoFor(inst.ID); err != nil || cur.Interval() == 0 || cur.IgnoreTag != a.IgnoreTag || cur.What != a.What || !s.stillArr(inst) {
 		log.Printf("rename: automatic run on %s left out: the setting changed during the check", inst.Name)
 		return
 	}

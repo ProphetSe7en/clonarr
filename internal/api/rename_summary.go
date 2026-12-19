@@ -4,6 +4,7 @@ package api
 // clonarr's own files and memory only, never from an Arr.
 
 import (
+	"math"
 	"net/http"
 	"time"
 
@@ -21,11 +22,19 @@ type renameCheckSum struct {
 	Look     int        `json:"look"`
 	// Rename is how many items Rename all would rename (in whole or in
 	// part): the safe parts, as an automatic run picks them.
-	Rename    int    `json:"rename"`
-	Errors    int    `json:"errors"`
-	Stale     bool   `json:"stale,omitempty"`
-	Cancelled bool   `json:"cancelled,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Rename int `json:"rename"`
+	// By is Rename and Look per choice of what to rename (core.RenameWhat*),
+	// for Rename all.
+	By        map[string]renameCount `json:"by,omitempty"`
+	Errors    int                    `json:"errors"`
+	Stale     bool                   `json:"stale,omitempty"`
+	Cancelled bool                   `json:"cancelled,omitempty"`
+	Error     string                 `json:"error,omitempty"`
+}
+
+type renameCount struct {
+	Rename int `json:"rename"`
+	Look   int `json:"look"`
 }
 
 type renameRunSum struct {
@@ -50,6 +59,7 @@ type renameSummary struct {
 	Day        int        `json:"day,omitempty"`
 	Max        int        `json:"max,omitempty"`
 	IgnoreTag  string     `json:"ignoreTag,omitempty"`
+	What       string     `json:"what,omitempty"`
 	Next       *time.Time `json:"next,omitempty"`
 	// AutoGoing: an automatic run is checking or renaming now.
 	AutoGoing bool              `json:"autoGoing,omitempty"`
@@ -75,7 +85,7 @@ func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
 		if a, err := s.Core.Library.RenameAutoFor(inst.ID); err != nil {
 			e.Error = "could not read the setting"
 		} else {
-			e.Every, e.At, e.Weekday, e.Day, e.Max, e.IgnoreTag, e.Next = a.Every, a.At, a.Weekday, a.Day, a.Max, a.IgnoreTag, a.Next
+			e.Every, e.At, e.Weekday, e.Day, e.Max, e.IgnoreTag, e.What, e.Next = a.Every, a.At, a.Weekday, a.Day, a.Max, a.IgnoreTag, a.What, a.Next
 		}
 		_, e.AutoGoing = renameAutoBusy.Load(inst.ID)
 		if o, err := s.Core.Library.RenameOfferFor(inst.ID); err == nil {
@@ -99,7 +109,15 @@ func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
 						c.Safe++
 					}
 				}
-				c.Rename = len(renameAllPicks(sc))
+				c.By = map[string]renameCount{}
+				for _, what := range []string{core.RenameWhatAll, core.RenameWhatFiles, core.RenameWhatFolders, core.RenameWhatTBA} {
+					if !core.ValidRenameWhat(what, inst.Type) {
+						continue
+					}
+					picks, _, look := core.RenameAutoPicksWhat(sc, math.MaxInt, nil, what)
+					c.By[what] = renameCount{Rename: len(picks), Look: look}
+				}
+				c.Rename = c.By[core.RenameWhatAll].Rename
 			}
 			e.Check = c
 		}

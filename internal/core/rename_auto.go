@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"clonarr/internal/core/renamecheck"
 )
 
 // rename_auto.go: automatic rename runs. A run is the manual flow done on
@@ -25,6 +27,25 @@ const (
 	RenameAutoDefaultAt  = "04:00"
 )
 
+// What an automatic run, or Rename all, renames.
+const (
+	RenameWhatAll     = ""        // folders and files
+	RenameWhatFiles   = "files"   // files only; folders keep their name
+	RenameWhatFolders = "folders" // folders only; files keep their name
+	RenameWhatTBA     = "tba"     // only files whose new name fills in a TBA episode title (Sonarr)
+)
+
+// ValidRenameWhat reports whether what is one of the choices for appType.
+func ValidRenameWhat(what, appType string) bool {
+	switch what {
+	case RenameWhatAll, RenameWhatFiles, RenameWhatFolders:
+		return true
+	case RenameWhatTBA:
+		return appType == "sonarr"
+	}
+	return false
+}
+
 // RenameAuto is an instance's automatic rename setting and schedule.
 type RenameAuto struct {
 	Every string `json:"every,omitempty"`
@@ -32,6 +53,8 @@ type RenameAuto struct {
 	Max int `json:"max,omitempty"`
 	// IgnoreTag: items with this Arr tag are left alone.
 	IgnoreTag string `json:"ignoreTag,omitempty"`
+	// What is what the run renames: RenameWhatAll, Files, Folders or TBA.
+	What string `json:"what,omitempty"`
 	// At is the time of day, "HH:MM" in clonarr's time zone (TZ).
 	At string `json:"at,omitempty"`
 	// Weekday (weekly): 0 Sunday to 6 Saturday.
@@ -138,6 +161,11 @@ func (a RenameAuto) Validate() error {
 	if a.IgnoreTag != "" && !tagLabelRe.MatchString(a.IgnoreTag) {
 		return errors.New("the tag can only have letters, digits and -")
 	}
+	switch a.What {
+	case RenameWhatAll, RenameWhatFiles, RenameWhatFolders, RenameWhatTBA:
+	default:
+		return fmt.Errorf("unknown choice of what to rename %q", a.What)
+	}
 	return nil
 }
 
@@ -175,10 +203,36 @@ func (s *LibraryStore) SetRenameAuto(instanceID string, a RenameAuto) error {
 // something held or blocked (whether or not other parts were picked). Items
 // that failed before (last) are picked after all others.
 func RenameAutoPicks(scan *RenameScan, max int, last []int) (picks []RenamePick, later, look int) {
+	return RenameAutoPicksWhat(scan, max, last, RenameWhatAll)
+}
+
+// RenameAutoPicksWhat is RenameAutoPicks limited to what: with
+// RenameWhatFiles the folders are left out, with RenameWhatFolders the files,
+// with RenameWhatTBA everything but the files that only fill in a TBA
+// episode title. What is left out does not count as something to look at.
+func RenameAutoPicksWhat(scan *RenameScan, max int, last []int, what string) (picks []RenamePick, later, look int) {
+	folders := what == RenameWhatAll || what == RenameWhatFolders
 	items := append([]RenameItem(nil), scan.Items...)
 	sort.SliceStable(items, func(i, j int) bool { return !containsInt(last, items[i].ID) && containsInt(last, items[j].ID) })
 	for _, it := range items {
 		if it.Error != "" {
+			continue
+		}
+		var files []RenameFile
+		for _, f := range it.Files {
+			switch {
+			case what == RenameWhatFolders:
+			case what == RenameWhatTBA && f.TBA == "":
+				// Nothing to do with TBA: not this run's business.
+			default:
+				files = append(files, f)
+			}
+		}
+		folder := it.Folder
+		if !folders {
+			folder = nil
+		}
+		if folder == nil && len(files) == 0 {
 			continue
 		}
 		if len(it.Holds) > 0 {
@@ -187,7 +241,7 @@ func RenameAutoPicks(scan *RenameScan, max int, last []int) (picks []RenamePick,
 		}
 		held := false
 		p := RenamePick{ID: it.ID, Title: renameItemName(it)}
-		if f := it.Folder; f != nil {
+		if f := folder; f != nil {
 			switch {
 			case len(f.Blockers) > 0 || len(f.Irregular) > 0:
 				held = true
@@ -195,9 +249,12 @@ func RenameAutoPicks(scan *RenameScan, max int, last []int) (picks []RenamePick,
 				p.FolderFrom, p.FolderTo = f.Current, f.Expected
 			}
 		}
-		for _, f := range it.Files {
+		for _, f := range files {
 			if len(f.Holds) > 0 {
 				held = true
+				continue
+			}
+			if what == RenameWhatTBA && f.TBA != renamecheck.TBAFilled {
 				continue
 			}
 			p.Files = append(p.Files, RenamePickFile{ID: f.FileID, Old: f.Old, New: f.New})
