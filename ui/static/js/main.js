@@ -568,6 +568,11 @@ export function clonarr() {
         // hijack.
         const href = anchor.getAttribute('href') || '';
         if (!/^#(radarr|sonarr|settings|about)(\/|$)/.test(href)) return;
+        if (href !== this.buildNavHash() && this.pageUnsaved()) {
+          event.preventDefault();
+          this.pageLeaveGuard(() => this.navigateHash(href));
+          return;
+        }
         if (!this.profileDetail) return;
         // Any nav-anchor click while the editor is open closes it and then
         // navigates. closeProfileEditor runs the unsaved-changes guard (prompt
@@ -592,7 +597,7 @@ export function clonarr() {
         const cfDirty = this.showCFEditor
           && typeof this.cfEditorIsDirty === 'function'
           && this.cfEditorIsDirty();
-        if (!profileDirty && !cfDirty) return;
+        if (!profileDirty && !cfDirty && !this.pageUnsaved()) return;
         event.preventDefault();
         event.returnValue = '';
       });

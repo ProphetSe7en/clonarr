@@ -55,6 +55,7 @@ export default {
         this._doSwitchAppType(appType);
         return;
       }
+      if (this.pageLeaveGuard(() => this._doSwitchAppType(appType))) return;
       // Issue #52 — profile editor unsaved-changes guard. Reuses the
       // same Stay/Discard pattern as closeProfileEditor so the user
       // gets consistent treatment whether they Cancel or app-switch.
@@ -114,6 +115,38 @@ export default {
         if (this.advancedTab === 'group-builder') this.cfgbLoad(appType);
         else if (this.advancedTab === 'scoring') this.loadSandbox(appType);
       }
+    },
+
+    // Upgrade Search and Rename keep the open instance's settings in one
+    // form. Which of them has changes that are not saved, if any.
+    pageUnsaved() {
+      if (this.upgradeOnPage() && this.upgradeDirty()) return 'upgrade';
+      if (this.renameOnPage() && this.renameAutoFor && this.renameAutoDirty()) return 'rename';
+      return '';
+    },
+
+    // Leaving Upgrade Search or Rename with changes that are not saved asks
+    // first. Returns true when it asked; go() runs if the user leaves them.
+    pageLeaveGuard(go) {
+      const page = this.pageUnsaved();
+      if (!page) return false;
+      const id = page === 'upgrade' ? this.upgradeFor : this.renameAutoFor;
+      const name = (this.instances.find(i => i.id === id) || {}).name || 'the open instance';
+      const what = page === 'upgrade'
+        ? 'The Upgrade Search settings of ' + name + ' have'
+        : 'The automatic rename of ' + name + ' has';
+      this.confirmModal = {
+        show: true, title: 'Unsaved changes',
+        message: what + ' changes that are not saved. Leave the page and lose them?',
+        confirmLabel: 'Leave them', cancelLabel: 'Stay',
+        onConfirm: () => {
+          if (page === 'upgrade') { this._upgradeSaved = this._upgradeFormKey(); this.upgradeFor = ''; }
+          else { this.renameAutoForm = this._renameAutoFormOf(this.renameAuto); this.renameAutoFor = ''; }
+          go();
+        },
+        onCancel: () => {},
+      };
+      return true;
     },
 
     // --- v3 sidebar collapse ---
