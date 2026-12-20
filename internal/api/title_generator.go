@@ -243,7 +243,10 @@ func unwantedDecoration(cf *core.TrashCF) (titlegen.Unwanted, bool) {
 	// is a pure group blocklist (LQ, Bad Dual Groups, ...).
 	if len(titleVals) > 0 {
 		for _, v := range titleVals {
-			if lit, ok := extractLiteral(v); ok {
+			for _, lit := range literalCandidates(v) {
+				if !suffixMatches(v, titleTagSuffix(lit)) {
+					continue
+				}
 				u.Suffix = titleTagSuffix(lit)
 				// Sonarr's Extras looks behind for a season with no episode.
 				u.Pack = strings.Contains(v, `S\d+\b`)
@@ -293,23 +296,95 @@ var (
 // complex patterns (lookarounds, char classes, quantifiers) are rejected, so we
 // never mine a fragment like "and" out of a structured regex.
 func extractLiteral(rx string) (string, bool) {
+	if c := literalCandidates(rx); len(c) > 0 {
+		return c[0], true
+	}
+	return "", false
+}
+
+// literalCandidates lists every literal extractLiteral could pick, best first.
+func literalCandidates(rx string) []string {
+	var out []string
 	for _, grp := range flatGroups(rx) {
-		// First clean member of a flat group. flatGroups already rejected nested
+		// Clean members of a flat group. flatGroups already rejected nested
 		// / structured patterns, so a stray member like "Extended[ ._-]Clip" only
 		// gets skipped, while a sibling like "Extras" is still usable.
 		for _, m := range strings.Split(grp, "|") {
 			if lit, ok := cleanLiteral(m); ok {
-				return lit, true
+				out = append(out, lit)
 			}
 		}
 	}
 	// No usable group: accept only a value with no regex structure at all.
-	if !strings.ContainsAny(rx, "()|") {
+	if len(out) == 0 && !strings.ContainsAny(rx, "()|") {
 		if lit, ok := cleanLiteral(rx); ok {
-			return lit, true
+			out = append(out, lit)
 		}
 	}
-	return "", false
+	return out
+}
+
+// suffixMatches reports whether a title carrying suffix would match the
+// format's title regex. A literal can come from a group that is only part of
+// the match: `\[eztvx?[ ._-]?(io|re|to)?\]` gives "io", which never matches
+// alone. Go's regexp has no lookarounds, so a positive one becomes a plain
+// group (its text must be in the title) and a negative one is dropped. The
+// test title carries both a season and a year for the lookbehinds on Sonarr's
+// and Radarr's Extras. A regex Go still cannot compile keeps the literal.
+func suffixMatches(rx, suffix string) bool {
+	re, err := regexp.Compile("(?i)" + rewriteLookarounds(rx))
+	if err != nil {
+		return true
+	}
+	// Placed the way titlegen places it: an inline tag before the codec, a
+	// bracket tag or group at the end.
+	const base = "Title.S01.2026.1080p.WEB-DL"
+	title := base + ".x264" + suffix
+	if strings.HasPrefix(suffix, ".") {
+		title = base + suffix + ".x264"
+	}
+	return re.MatchString(title)
+}
+
+// rewriteLookarounds turns `(?=` and `(?<=` into `(?:` and removes every
+// `(?!` and `(?<!` group.
+func rewriteLookarounds(rx string) string {
+	var b strings.Builder
+	drop := 0 // depth inside a dropped group
+	for i := 0; i < len(rx); i++ {
+		c := rx[i]
+		if c == '\\' && i+1 < len(rx) {
+			if drop == 0 {
+				b.WriteString(rx[i : i+2])
+			}
+			i++
+			continue
+		}
+		if drop > 0 {
+			switch c {
+			case '(':
+				drop++
+			case ')':
+				drop--
+			}
+			continue
+		}
+		switch {
+		case strings.HasPrefix(rx[i:], "(?!"):
+			drop, i = 1, i+2
+		case strings.HasPrefix(rx[i:], "(?<!"):
+			drop, i = 1, i+3
+		case strings.HasPrefix(rx[i:], "(?="):
+			b.WriteString("(?:")
+			i += 2
+		case strings.HasPrefix(rx[i:], "(?<="):
+			b.WriteString("(?:")
+			i += 3
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // flatGroups returns the contents of top-level `(...)` groups that contain no
