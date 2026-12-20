@@ -622,7 +622,7 @@ export default {
       if (!this.upgradeQuietProblem()) times = times.filter(t => !this._upgradeInQuiet(f, t));
       if (!times.length) return '';
       if (times.length === 1) return 'Runs every day at ' + times[0] + ' (clonarr\'s time).';
-      if (times.length > 6) return 'Runs every ' + hours + ' from ' + times[0] + (f.quietFrom && f.quietTo && !this.upgradeQuietProblem() ? ', outside the hours below' : ', round the clock') + ' (clonarr\'s time).';
+      if (times.length > 6) return 'Runs every ' + hours + ' from ' + times[0] + (f.quietFrom && f.quietTo && !this.upgradeQuietProblem() ? '' : ', round the clock') + ' (clonarr\'s time).';
       return 'Runs at ' + times.slice(0, -1).join(', ') + ' and ' + times[times.length - 1] + ' (clonarr\'s time).';
     },
 

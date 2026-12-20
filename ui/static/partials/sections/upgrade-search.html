@@ -112,17 +112,17 @@
                   </div>
                   <div class="up-row">
                     <span class="up-row-label">Only tags <span class="up-help-icon" tabindex="0" role="img" aria-label="About Only tags" x-tt="'Search only what carries at least one of these tags. Empty: any tag or none.'">?</span></span>
-                    <div class="up-row-ctl"><span class="up-pick-sum" x-text="upgradeSet.tags.length ? upgradeSet.tags.join(', ') : 'any tag'"></span>
+                    <div class="up-row-ctl"><span class="up-pick-sum" x-text="upgradeSet.tags.length ? upgradeSet.tags.join(', ') : 'any tag'" :title="upgradeSet.tags.length ? upgradeSet.tags.join(', ') : 'any tag'"></span>
                       <button type="button" class="btn btn-sm" @click="upgradePick = 'tags'">Manage</button></div>
                   </div>
                   <div class="up-row">
                     <span class="up-row-label">Not with tags <span class="up-help-icon" tabindex="0" role="img" aria-label="About Not with tags" x-tt="'Leave out anything with one of these tags, for tags you already use. The ignore tag is left out too.'">?</span></span>
-                    <div class="up-row-ctl"><span class="up-pick-sum" x-text="upgradeSet.excludeTags.length ? upgradeSet.excludeTags.join(', ') : 'none'"></span>
+                    <div class="up-row-ctl"><span class="up-pick-sum" x-text="upgradeSet.excludeTags.length ? upgradeSet.excludeTags.join(', ') : 'none'" :title="upgradeSet.excludeTags.length ? upgradeSet.excludeTags.join(', ') : 'none'"></span>
                       <button type="button" class="btn btn-sm" @click="upgradePick = 'exclude'">Manage</button></div>
                   </div>
                   <div class="up-row">
                     <span class="up-row-label">Profiles <span class="up-help-icon" tabindex="0" role="img" aria-label="About quality profiles" x-tt="'Search only what uses one of these quality profiles. Empty: every profile.'">?</span></span>
-                    <div class="up-row-ctl"><span class="up-pick-sum" x-text="upgradeProfilesSummary()"></span>
+                    <div class="up-row-ctl"><span class="up-pick-sum" x-text="upgradeProfilesSummary()" :title="upgradeProfilesSummary()"></span>
                       <button type="button" class="btn btn-sm" @click="upgradePick = 'profiles'">Manage</button></div>
                   </div>
                   <div class="up-row">
@@ -175,8 +175,8 @@
               <div class="up-when">
                 <div class="up-group-title">When</div>
                   <div class="up-row">
-                    <span class="up-row-label">Automatic <span class="up-help-icon" tabindex="0" role="img" aria-label="About automatic runs" x-tt="upgradeScheduleText()">?</span></span>
-                    <div class="up-row-ctl"><label class="up-check"><input type="checkbox" x-model="upgradeSet.auto"> <span>every</span></label>
+                    <span class="up-row-label">Automatic <span class="up-help-icon" tabindex="0" role="img" aria-label="About automatic runs" x-tt="'Runs the search on its own, this many hours apart. Search now always works too.'">?</span></span>
+                    <div class="up-row-ctl"><label class="up-check"><input type="checkbox" x-model="upgradeSet.auto" aria-label="Run automatically"> <span>every</span></label>
                       <input type="number" class="input up-num" min="1" :max="upgradeLimits.maxEveryHours || 168" x-model="upgradeSet.everyHours" :disabled="!upgradeSet.auto" aria-label="Hours between automatic runs">
                       <span class="rn-muted">hours</span></div>
                   </div>
@@ -193,6 +193,7 @@
                       <input type="time" class="input up-time" x-model="upgradeSet.quietTo" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause until">
                       <button type="button" class="btn btn-sm" x-show="!!(upgradeSet.quietFrom || upgradeSet.quietTo)" :disabled="!upgradeSet.auto" @click="upgradeSet.quietFrom = ''; upgradeSet.quietTo = ''">Clear</button></div>
                   </div>
+                <div class="up-when-line" x-show="!upgradeStartAtProblem() && !upgradeQuietProblem() && upgradeScheduleText()" x-text="upgradeScheduleText() + (upgradeSet.auto && upgradeSet.quietFrom && upgradeSet.quietTo ? ' None between ' + upgradeSet.quietFrom + ' and ' + upgradeSet.quietTo + '.' : '')"></div>
                 <div class="rn-error" x-show="upgradeStartAtProblem()" x-text="upgradeStartAtProblem()"></div>
                 <div class="rn-error" x-show="upgradeQuietProblem()" x-text="upgradeQuietProblem()"></div>
               </div>
