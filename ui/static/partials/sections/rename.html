@@ -66,46 +66,65 @@
               <div class="up-card-title">Automatic rename</div>
               <template x-if="renameAuto && renameAutoForm && renameAutoFor === inst.id">
                 <div>
+                <div class="up-cols rnp-form">
+                  <div class="up-col">
+                    <div class="up-row">
+                      <span class="up-row-label">Run <span class="up-help-icon" tabindex="0" role="img" aria-label="About automatic rename" x-tt="'Each run checks the files as Check files does and renames only what is safe: anything marked to look at first is left alone and counted, such as a folder with another id or year, a name that gives another episode, or a title that would become TBA. Times are in clonarr\'s time zone; a run missed while clonarr was down runs once when it is back.'">?</span></span>
+                      <div class="up-row-ctl"><select class="input up-select" x-model="renameAutoForm.every" aria-label="Run">
+                        <option value="">Off</option>
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                      </select></div>
+                    </div>
+                    <div class="up-row" x-show="renameAutoForm.every === 'weekly'">
+                      <span class="up-row-label">On</span>
+                      <div class="up-row-ctl"><select class="input up-select" x-model="renameAutoForm.weekday" aria-label="Weekday">
+                        <option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option>
+                        <option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option>
+                      </select></div>
+                    </div>
+                    <div class="up-row" x-show="renameAutoForm.every === 'monthly'">
+                      <span class="up-row-label">Day of the month</span>
+                      <div class="up-row-ctl"><input type="number" class="input up-num" min="1" max="28" x-model="renameAutoForm.day" aria-label="Day of the month"></div>
+                    </div>
+                    <div class="up-row" x-show="renameAutoForm.every">
+                      <span class="up-row-label">At</span>
+                      <div class="up-row-ctl"><input type="time" class="input up-time" x-model="renameAutoForm.at" aria-label="Time of the run"></div>
+                    </div>
+                    <div class="up-row" x-show="renameAutoForm.every">
+                      <span class="up-row-label">Rename <span class="up-help-icon" tabindex="0" role="img" aria-label="About what to rename" x-tt="'Files only and Folders only leave the other alone; TBA titles only renames just the episode files whose new name fills in a title that was TBA. Sonarr renames the subtitles and other extra files of the whole series along with any episode file; clonarr\'s log keeps their old names too.'">?</span></span>
+                      <div class="up-row-ctl"><select class="input up-select" x-model="renameAutoForm.what" aria-label="What to rename">
+                        <option value="">Folders and files</option>
+                        <option value="files">Files only</option>
+                        <option value="folders">Folders only</option>
+                        <option value="tba" x-show="activeAppType === 'sonarr'" :disabled="activeAppType !== 'sonarr'">TBA titles only</option>
+                      </select></div>
+                    </div>
+                    <div class="up-row">
+                      <span class="up-row-label">Per run <span class="up-help-icon" tabindex="0" role="img" aria-label="About the limit per run" x-tt="'At most this many renamed in one run. The rest waits for the next run.'">?</span></span>
+                      <div class="up-row-ctl"><input type="number" class="input up-num" min="1" :max="renameAuto.maxLimit" x-model="renameAutoForm.max" aria-label="At most, per run"></div>
+                    </div>
+                  </div>
+                  <div class="up-col">
+                    <div class="up-row" x-show="renameAutoForm.every">
+                      <span class="up-row-label">Title filter <span class="up-help-icon" tabindex="0" role="img" aria-label="About Title filter" x-tt="'Checks only the items whose title contains this, capitals aside; handy to try one first. Check all uses it too while automatic rename is on. Find shows which titles match.'">?</span></span>
+                      <div class="up-row-ctl"><input type="text" class="input up-text" maxlength="200" x-model="renameAutoForm.titleFilter" placeholder="all titles" aria-label="Title filter">
+                        <button type="button" class="btn btn-sm" @click="renameFindTitle(inst)">Find</button></div>
+                    </div>
+                    <div class="up-row">
+                      <span class="up-row-label">Skip tagged <span class="up-help-icon" tabindex="0" role="img" aria-label="About skipping tagged items" x-tt="'Items with this tag are never renamed. Manage shows and changes which titles carry it.'">?</span></span>
+                      <div class="up-row-ctl"><input type="text" class="input up-text" maxlength="100" x-model="renameAutoForm.ignoreTag" placeholder="none" aria-label="Skip items tagged">
+                        <button type="button" class="btn btn-sm" :disabled="!(renameAutoForm.ignoreTag || '').trim()" @click="openTagManage(inst, renameAutoForm.ignoreTag)">Manage</button></div>
+                    </div>
+                    <div class="up-row" x-show="renameAutoForm.every">
+                      <span class="up-row-label">Folder names <span class="up-help-icon" tabindex="0" role="img" aria-label="About Folder names" x-tt="'Leaves a folder alone when its name only differs in capitals or punctuation, as in Check files. Does nothing with Files only or TBA titles only. Check all uses these too while automatic rename is on.'">?</span></span>
+                      <div class="up-row-ctl"><label class="up-check"><input type="checkbox" x-model="renameAutoForm.ignoreCase"> <span>Ignore capitals</span></label>
+                        <label class="up-check"><input type="checkbox" x-model="renameAutoForm.ignorePunctuation"> <span>Ignore punctuation</span></label></div>
+                    </div>
+                  </div>
+                </div>
                 <div class="rn-auto-form rnp-form">
-                  <label class="rn-auto-field"><span>Run</span>
-                    <select class="input" x-model="renameAutoForm.every">
-                      <option value="">Off</option>
-                      <option value="daily">Daily</option>
-                      <option value="weekly">Weekly</option>
-                      <option value="monthly">Monthly</option>
-                    </select></label>
-                  <label class="rn-auto-field" x-show="renameAutoForm.every === 'weekly'"><span>On</span>
-                    <select class="input" x-model="renameAutoForm.weekday">
-                      <option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option>
-                      <option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option>
-                    </select></label>
-                  <label class="rn-auto-field" x-show="renameAutoForm.every === 'monthly'"><span>Day of the month</span>
-                    <input type="number" class="input rn-auto-num" min="1" max="28" x-model="renameAutoForm.day"></label>
-                  <label class="rn-auto-field" x-show="renameAutoForm.every"><span>At</span>
-                    <input type="time" class="input rn-auto-time" x-model="renameAutoForm.at"></label>
-                  <label class="rn-auto-field" x-show="renameAutoForm.every"><span>Rename</span>
-                    <select class="input" x-model="renameAutoForm.what">
-                      <option value="">Folders and files</option>
-                      <option value="files">Files only</option>
-                      <option value="folders">Folders only</option>
-                      <option value="tba" x-show="activeAppType === 'sonarr'" :disabled="activeAppType !== 'sonarr'">TBA titles only</option>
-                    </select></label>
-                  <label class="rn-auto-field"><span>At most, per run</span>
-                    <input type="number" class="input rn-auto-num" min="1" :max="renameAuto.maxLimit" x-model="renameAutoForm.max"></label>
-                  <div class="rn-auto-field" x-show="renameAutoForm.every"><span>Only titles containing</span>
-                    <span class="rnp-tf">
-                      <input type="text" class="input rn-auto-text" maxlength="200" x-model="renameAutoForm.titleFilter" placeholder="all titles" aria-label="Title filter">
-                      <button type="button" class="btn btn-sm" @click="renameFindTitle(inst)" x-tt="'See which titles in ' + inst.name + ' the filter matches, and pick one'">Find</button>
-                    </span></div>
-                  <div class="rn-auto-field"><span>Skip items tagged</span>
-                    <span class="rnp-tf">
-                      <input type="text" class="input rn-auto-text" maxlength="100" x-model="renameAutoForm.ignoreTag" placeholder="none" aria-label="Skip items tagged">
-                      <button type="button" class="btn btn-sm" :disabled="!(renameAutoForm.ignoreTag || '').trim()" @click="openTagManage(inst, renameAutoForm.ignoreTag)" x-tt="'See and change which titles carry this tag'">Manage</button>
-                    </span></div>
-                  <div class="rn-auto-field" x-show="renameAutoForm.every"><span>Folder names</span>
-                    <label class="rn-auto-check"><input type="checkbox" x-model="renameAutoForm.ignoreCase"> Ignore capitals</label>
-                    <label class="rn-auto-check"><input type="checkbox" x-model="renameAutoForm.ignorePunctuation"> Ignore punctuation</label></div>
-                  <div class="rn-auto-help">Each run checks the files as Check files does and renames only what is safe: anything marked to look at first is left alone and counted, such as a folder with another id or year, a name that gives another episode, or a title that would become TBA. The rest past the limit waits for the next run. A title filter checks only the items whose title contains it, handy to try one first; Check all uses it, and the folder name choices, too while automatic rename is on. Ignore capitals or punctuation leaves a folder alone when its name only differs in those, as in Check files; they do nothing with Files only or TBA titles only. Files only and Folders only leave the other alone; TBA titles only renames just the episode files whose new name fills in a title that was TBA. Sonarr renames the subtitles and other extra files of the whole series along with any episode file; clonarr's log keeps their old names too. Times are in clonarr's time zone; a run missed while clonarr was down runs once when it is back.</div>
                   <div class="rn-auto-warn" x-show="renameAutoForm.every && !(renameAuto.every)">Renaming goes through the Arr and cannot be undone by it: a file name that came with the release is not given back. clonarr's log keeps every old name.</div>
                   <div class="rn-auto-actions">
                     <button type="button" class="btn btn-sm btn-primary" :disabled="!!renameAutoSaving || !renameAutoDirty() || (!!renameAutoForm.every && !renameAutoForm.at)" @click="renamePageSave(inst.id)">Save</button>

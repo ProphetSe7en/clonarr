@@ -74,169 +74,143 @@
                 <span class="up-dirty" x-show="!upgradeSettingsOpen && upgradeDirty()">Unsaved changes</span>
               </button>
               <div x-show="upgradeSettingsOpen">
-              <div class="up-groups">
-                <div class="up-group">
-                  <div class="up-group-title">What to search</div>
-                  <label class="up-field">
-                    <span class="up-label">Search</span>
-                    <select class="input up-select" x-model="upgradeSet.mode">
+              <div class="up-cols">
+                <div class="up-col">
+                  <div class="up-row">
+                    <span class="up-row-label">Search <span class="up-help-icon" tabindex="0" role="img" aria-label="About Search" x-tt="activeAppType === 'sonarr' && upgradeSet.mode !== 'all' ? 'Searches only the seasons with listed episodes, not the whole series.' : 'All: everything that matches the settings below, a few at a time. Below cutoff and Missing use the lists under Wanted in the Arr.'">?</span></span>
+                    <div class="up-row-ctl"><select class="input up-select" x-model="upgradeSet.mode" aria-label="Search">
                       <option value="all" x-text="activeAppType === 'sonarr' ? 'All series that have aired' : 'All available movies'"></option>
                       <option value="cutoff">Below cutoff (Wanted > Cutoff Unmet)</option>
                       <option value="missing">Missing (Wanted > Missing)</option>
-                    </select>
-                    <span class="up-help" x-show="activeAppType === 'sonarr' && upgradeSet.mode !== 'all'">Searches only the seasons with listed episodes, not the whole series.</span>
-                  </label>
-                  <label class="up-field" x-show="activeAppType === 'sonarr' && upgradeSet.mode !== 'all'">
-                    <span class="up-label">Search by</span>
-                    <select class="input up-select" x-model="upgradeSet.searchBy">
+                    </select></div>
+                  </div>
+                  <div class="up-row" x-show="activeAppType === 'sonarr' && upgradeSet.mode !== 'all'">
+                    <span class="up-row-label">Search by <span class="up-help-icon" tabindex="0" role="img" aria-label="About Search by" x-tt="upgradeSet.searchBy === 'episodes' ? 'A season with one listed episode gets an episode search, one with more gets a season search.' : 'A season search for each season with a listed episode. What it grabs, a season pack or episodes, is up to Sonarr and the quality profile.'">?</span></span>
+                    <div class="up-row-ctl"><select class="input up-select" x-model="upgradeSet.searchBy" aria-label="Search by">
                       <option value="seasons">Whole seasons</option>
                       <option value="episodes">Like Sonarr's Wanted search</option>
-                    </select>
-                    <span class="up-help" x-text="upgradeSet.searchBy === 'episodes' ? 'A season with one listed episode gets an episode search, one with more gets a season search.' : 'A season search for each season with a listed episode. What it grabs, a season pack or episodes, is up to Sonarr and the quality profile.'"></span>
-                  </label>
-                  <label class="up-field" x-show="activeAppType === 'sonarr' && upgradeSet.mode !== 'missing'">
-                    <span class="up-label">Seasons still airing</span>
-                    <select class="input up-select" x-model="upgradeSet.airing">
+                    </select></div>
+                  </div>
+                  <div class="up-row" x-show="activeAppType === 'sonarr' && upgradeSet.mode !== 'missing'">
+                    <span class="up-row-label">Seasons still airing <span class="up-help-icon" tabindex="0" role="img" aria-label="About Seasons still airing" x-tt="'A season with an episode still to air. New episodes come in as they air, and a season pack rarely exists before the season has ended.'">?</span></span>
+                    <div class="up-row-ctl"><select class="input up-select" x-model="upgradeSet.airing" aria-label="Seasons still airing">
                       <option value="skip">Leave out</option>
                       <option value="search">Search them too</option>
-                    </select>
-                    <span class="up-help">A season with an episode still to air. New episodes come in as they air, and a season pack rarely exists before the season has ended.</span>
-                  </label>
-                  <label class="up-field" x-show="activeAppType === 'sonarr' && upgradeSet.mode === 'all'">
-                    <span class="up-label">Season threshold (%)</span>
-                    <input type="number" class="input up-num" min="0" max="100" x-model="upgradeSet.seasonThreshold" placeholder="0">
-                    <span class="up-help">0 = off: one series search. Above 0: a season search for each monitored season with at least this share of its episodes monitored. Specials and seasons with nothing aired are left out, and a series with no season left is tagged without a search.</span>
-                  </label>
-                  <div class="up-field">
-                    <span class="up-label">Only titles containing</span>
-                    <span class="rnp-tf">
-                      <input type="text" class="input up-text" maxlength="200" x-model="upgradeSet.titleFilter" placeholder="all titles" aria-label="Title filter">
-                      <button type="button" class="btn btn-sm" @click="upgradeFindTitle()" x-tt="'See which titles the filter matches, and pick one'">Find</button>
-                    </span>
-                    <span class="up-help">Capitals aside. Handy to try one title first; leave it empty for the whole library. The filtered titles go through their own turn, so they can be searched again once the filter is cleared.</span>
+                    </select></div>
                   </div>
-                  <label class="up-field">
-                    <span class="up-label">Monitored</span>
-                    <select class="input up-select" x-model="upgradeSet.monitored">
+                  <div class="up-row" x-show="activeAppType === 'sonarr' && upgradeSet.mode === 'all'">
+                    <span class="up-row-label">Season threshold % <span class="up-help-icon" tabindex="0" role="img" aria-label="About Season threshold" x-tt="'0 = off: one series search. Above 0: a season search for each monitored season with at least this share of its episodes monitored. Specials and seasons with nothing aired are left out, and a series with no season left is tagged without a search.'">?</span></span>
+                    <div class="up-row-ctl"><input type="number" class="input up-num" min="0" max="100" x-model="upgradeSet.seasonThreshold" placeholder="0" aria-label="Season threshold in percent"></div>
+                  </div>
+                  <div class="up-row">
+                    <span class="up-row-label">Monitored</span>
+                    <div class="up-row-ctl"><select class="input up-select" x-model="upgradeSet.monitored" aria-label="Monitored">
                       <option value="yes">Only monitored</option>
                       <option value="any">Monitored or not</option>
                       <option value="no">Only unmonitored</option>
-                    </select>
-                  </label>
+                    </select></div>
+                  </div>
+                  <div class="up-row">
+                    <span class="up-row-label">Only tags <span class="up-help-icon" tabindex="0" role="img" aria-label="About Only tags" x-tt="'Search only what carries at least one of these tags. Empty: any tag or none.'">?</span></span>
+                    <div class="up-row-ctl"><span class="up-pick-sum" x-text="upgradeSet.tags.length ? upgradeSet.tags.join(', ') : 'any tag'"></span>
+                      <button type="button" class="btn btn-sm" @click="upgradePick = 'tags'">Manage</button></div>
+                  </div>
+                  <div class="up-row">
+                    <span class="up-row-label">Not with tags <span class="up-help-icon" tabindex="0" role="img" aria-label="About Not with tags" x-tt="'Leave out anything with one of these tags, for tags you already use. The ignore tag is left out too.'">?</span></span>
+                    <div class="up-row-ctl"><span class="up-pick-sum" x-text="upgradeSet.excludeTags.length ? upgradeSet.excludeTags.join(', ') : 'none'"></span>
+                      <button type="button" class="btn btn-sm" @click="upgradePick = 'exclude'">Manage</button></div>
+                  </div>
+                  <div class="up-row">
+                    <span class="up-row-label">Profiles <span class="up-help-icon" tabindex="0" role="img" aria-label="About quality profiles" x-tt="'Search only what uses one of these quality profiles. Empty: every profile.'">?</span></span>
+                    <div class="up-row-ctl"><span class="up-pick-sum" x-text="upgradeProfilesSummary()"></span>
+                      <button type="button" class="btn btn-sm" @click="upgradePick = 'profiles'">Manage</button></div>
+                  </div>
+                  <div class="up-row">
+                    <span class="up-row-label">Title filter <span class="up-help-icon" tabindex="0" role="img" aria-label="About Title filter" x-tt="'Only titles containing this, capitals aside. Handy to try one title first. The filtered titles go through their own turn, so they can be searched again once the filter is cleared. Find shows which titles match.'">?</span></span>
+                    <div class="up-row-ctl"><input type="text" class="input up-text" maxlength="200" x-model="upgradeSet.titleFilter" placeholder="all titles" aria-label="Title filter">
+                      <button type="button" class="btn btn-sm" @click="upgradeFindTitle()">Find</button></div>
+                  </div>
                 </div>
-                <div class="up-group">
-                  <div class="up-group-title">How much</div>
-                  <label class="up-field">
-                    <span class="up-label">Searches per run</span>
-                    <input type="number" class="input up-num" min="1" :max="upgradeLimits.maxCount" placeholder="required"
-                           x-model="upgradeCountInput">
-                    <span class="up-help" x-text="'How many ' + upgradeNoun(true) + ' one run searches, 1 to ' + upgradeLimits.maxCount + '. Keep it small: every search hits your indexers.'"></span>
-                  </label>
-                  <label class="up-field">
-                    <span class="up-label">Stop after this many searches grab</span>
-                    <input type="number" class="input up-num" min="0" x-model="upgradeSet.maxGrabs" placeholder="0">
-                    <span class="up-help">0 = no limit. The rest of the batch is searched next run.</span>
-                  </label>
-                  <label class="up-field">
-                    <span class="up-label">Released at least (days ago)</span>
-                    <input type="number" class="input up-num" min="0" x-model="upgradeSet.ageDays" placeholder="0">
-                    <span class="up-help">0 = off. Leaves out what came out recently, while better releases are still appearing.</span>
-                  </label>
-                  <label class="up-field">
-                    <span class="up-label">Order</span>
-                    <select class="input up-select" x-model="upgradeSet.order">
+                <div class="up-col">
+                  <div class="up-row">
+                    <span class="up-row-label">Per run <span class="up-help-icon" tabindex="0" role="img" aria-label="About searches per run" x-tt="'How many ' + upgradeNoun(true) + ' one run searches, 1 to ' + upgradeLimits.maxCount + '. Keep it small: every search hits your indexers.'">?</span></span>
+                    <div class="up-row-ctl"><input type="number" class="input up-num" min="1" :max="upgradeLimits.maxCount" placeholder="required" x-model="upgradeCountInput" aria-label="Searches per run"></div>
+                  </div>
+                  <div class="up-row">
+                    <span class="up-row-label">Grab limit <span class="up-help-icon" tabindex="0" role="img" aria-label="About Grab limit" x-tt="'Stop the run after this many searches grab something. 0 = no limit. The rest of the batch is searched next run.'">?</span></span>
+                    <div class="up-row-ctl"><input type="number" class="input up-num" min="0" x-model="upgradeSet.maxGrabs" placeholder="0" aria-label="Stop after this many searches grab"></div>
+                  </div>
+                  <div class="up-row">
+                    <span class="up-row-label">Minimum age <span class="up-help-icon" tabindex="0" role="img" aria-label="About Minimum age" x-tt="'Leave out what came out fewer than this many days ago, while better releases are still appearing. 0 = off.'">?</span></span>
+                    <div class="up-row-ctl"><input type="number" class="input up-num" min="0" x-model="upgradeSet.ageDays" placeholder="0" aria-label="Released at least this many days ago"><span class="rn-muted">days</span></div>
+                  </div>
+                  <div class="up-row">
+                    <span class="up-row-label">Order <span class="up-help-icon" tabindex="0" role="img" aria-label="About Order" x-tt="'Which go first in a turn. ' + (upgradeSet.order === 'score-lowest' ? (activeAppType === 'sonarr' ? 'A series counts by its lowest episode score. Reads every episode file, which takes a few seconds on a large library.' : 'Reads the score of every movie file.') : 'What the last run searched in part always comes first.')">?</span></span>
+                    <div class="up-row-ctl"><select class="input up-select" x-model="upgradeSet.order" aria-label="Order">
                       <option value="title">By name</option>
                       <option value="added-oldest">Date added, oldest first</option>
                       <option value="added-newest">Date added, newest first</option>
                       <option value="score-lowest">Lowest custom format score first</option>
-                    </select>
-                    <span class="up-help" x-show="upgradeSet.order === 'score-lowest'" x-text="activeAppType === 'sonarr' ? 'A series counts by its lowest episode score. Reads every episode file, which takes a few seconds on a large library.' : 'Reads the score of every movie file.'"></span>
-                  </label>
-                  <div class="up-field">
-                    <label class="up-check"><input type="checkbox" x-model="upgradeSet.notAllowedFirst"> <span>Files the profile does not allow first</span></label>
-                    <span class="up-help" x-text="'A file whose quality the profile does not allow, or with a custom format scored -10000 or lower, goes first; the order above sorts within each part, and what the last run searched in part still comes before both. ' + (activeAppType === 'sonarr' ? 'A series counts when any episode file does. Reads every episode file, which takes a few seconds on a large library.' : 'Reads every movie file.')"></span>
+                    </select></div>
                   </div>
-                </div>
-                <div class="up-group">
-                  <div class="up-group-title">When</div>
-                  <div class="up-field">
-                    <span class="up-label">Run automatically</span>
-                    <label class="up-check"><input type="checkbox" x-model="upgradeSet.auto"> <span>Every</span>
-                      <input type="number" class="input up-num" min="1" :max="upgradeLimits.maxEveryHours || 168" x-model="upgradeSet.everyHours" :disabled="!upgradeSet.auto" aria-label="Hours between automatic runs">
-                      <span>hours</span></label>
-                    <label class="up-check up-start-at"><span>Starting at</span>
-                      <input type="time" class="input up-time" x-model="upgradeSet.startAt" :disabled="!upgradeSet.auto" aria-label="Start time of the automatic runs">
-                      <button type="button" class="btn btn-sm" x-show="!!upgradeSet.startAt" :disabled="!upgradeSet.auto" @click="upgradeSet.startAt = ''">Clear</button></label>
-                    <span class="rn-error" x-show="upgradeStartAtProblem()" x-text="upgradeStartAtProblem()"></span>
-                    <span class="up-help" x-show="!upgradeStartAtProblem()" x-text="upgradeScheduleText()"></span>
-                    <span class="up-label up-quiet-label">Don't run between</span>
-                    <div class="up-check up-quiet">
-                      <input type="time" class="input up-time" x-model="upgradeSet.quietFrom" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause from">
-                      <span>and</span>
-                      <input type="time" class="input up-time" x-model="upgradeSet.quietTo" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause until">
-                      <button type="button" class="btn btn-sm" x-show="!!(upgradeSet.quietFrom || upgradeSet.quietTo)" :disabled="!upgradeSet.auto" @click="upgradeSet.quietFrom = ''; upgradeSet.quietTo = ''">Clear</button></div>
-                    <span class="rn-error" x-show="upgradeQuietProblem()" x-text="upgradeQuietProblem()"></span>
-                    <span class="up-help" x-show="!upgradeQuietProblem()" x-text="upgradeQuietText()"></span>
+                  <div class="up-row">
+                    <span class="up-row-label">Not allowed first <span class="up-help-icon" tabindex="0" role="img" aria-label="About files the profile does not allow" x-tt="'A file whose quality the profile does not allow, or with a custom format scored -10000 or lower, goes first; the order above sorts within each part. ' + (activeAppType === 'sonarr' ? 'A series counts when any episode file does. Reads every episode file, which takes a few seconds on a large library.' : 'Reads every movie file.')">?</span></span>
+                    <div class="up-row-ctl"><label class="up-check"><input type="checkbox" x-model="upgradeSet.notAllowedFirst"> <span>Files the profile does not allow</span></label></div>
                   </div>
-                </div>
-                <div class="up-group">
-                  <div class="up-group-title">Advanced</div>
-                  <label class="up-field">
-                    <span class="up-label">Search tag</span>
-                    <input type="text" class="input up-text" x-model="upgradeSet.searchTag" maxlength="100">
-                    <span class="up-help">Marks what has been searched this turn. Letters, digits and - only.</span>
-                  </label>
-                  <div class="up-field">
-                    <span class="up-label">Ignore tag</span>
-                    <span class="rnp-tf">
-                      <input type="text" class="input up-text" x-model="upgradeSet.ignoreTag" maxlength="100" placeholder="none" aria-label="Ignore tag">
-                      <button type="button" class="btn btn-sm" :disabled="!(upgradeSet.ignoreTag || '').trim()" @click="openTagManage(instances.find(i => i.id === upgradeFor), upgradeSet.ignoreTag)" x-tt="'See and change which titles carry the ignore tag'">Manage</button>
-                    </span>
-                    <span class="up-help">A tag clonarr makes for you: put it on anything you never want searched, with Manage or in Radarr or Sonarr. To leave out tags you already use, pick them under Not with these tags.</span>
+                  <div class="up-row">
+                    <span class="up-row-label">Search tag <span class="up-help-icon" tabindex="0" role="img" aria-label="About Search tag" x-tt="'Marks what has been searched this turn; comes off them all when the turn is done. Letters, digits and - only.'">?</span></span>
+                    <div class="up-row-ctl"><input type="text" class="input up-text" x-model="upgradeSet.searchTag" maxlength="100" aria-label="Search tag"></div>
                   </div>
-                  <label class="up-field">
-                    <span class="up-label">Pause between searches (seconds)</span>
-                    <input type="number" class="input up-num" :min="upgradeLimits.minDelay" x-model="upgradeSet.delaySeconds">
-                    <span class="up-help">After each search has finished.</span>
-                  </label>
+                  <div class="up-row">
+                    <span class="up-row-label">Ignore tag <span class="up-help-icon" tabindex="0" role="img" aria-label="About Ignore tag" x-tt="'A tag clonarr makes for you: put it on anything you never want searched, with Manage or in Radarr or Sonarr. To leave out tags you already use, pick them under Not with tags.'">?</span></span>
+                    <div class="up-row-ctl"><input type="text" class="input up-text" x-model="upgradeSet.ignoreTag" maxlength="100" placeholder="none" aria-label="Ignore tag">
+                      <button type="button" class="btn btn-sm" :disabled="!(upgradeSet.ignoreTag || '').trim()" @click="openTagManage(instances.find(i => i.id === upgradeFor), upgradeSet.ignoreTag)">Manage</button></div>
+                  </div>
+                  <div class="up-row">
+                    <span class="up-row-label">Pause <span class="up-help-icon" tabindex="0" role="img" aria-label="About the pause between searches" x-tt="'Pause between searches, after each search has finished.'">?</span></span>
+                    <div class="up-row-ctl"><input type="number" class="input up-num" :min="upgradeLimits.minDelay" x-model="upgradeSet.delaySeconds" aria-label="Pause between searches in seconds"><span class="rn-muted">seconds</span></div>
+                  </div>
                 </div>
               </div>
-
-              <div class="up-picks">
-                <div class="up-pick-group">
-                  <button type="button" class="up-fold" @click="upgradeTagsOpen = !upgradeTagsOpen" :aria-expanded="upgradeTagsOpen ? 'true' : 'false'">
-                    <svg class="up-fold-chev" :class="{ open: upgradeTagsOpen }" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
-                    <span class="up-label">Tags</span>
-                    <span class="rn-muted up-fold-sum" x-text="upgradeTagsSummary()"></span>
-                  </button>
-                  <div x-show="upgradeTagsOpen">
-                    <div class="up-label up-sub">Only with these tags <span class="rn-muted" x-show="!upgradeSet.tags.length">(all)</span></div>
-                    <div class="up-chips">
-                      <template x-for="t in upgradeTags" :key="t">
-                        <button type="button" class="up-chip" :class="{ on: upgradeSet.tags.includes(t) }"
-                                :disabled="t === upgradeSet.searchTag || upgradeSet.excludeTags.includes(t)" @click="upgradeToggleTag(t)" x-text="t"></button>
-                      </template>
-                      <span class="rn-muted" x-show="!upgradeTags.length">No tags on this instance.</span>
-                    </div>
-                    <div class="up-label up-sub">Not with these tags <span class="rn-muted" x-show="!upgradeSet.excludeTags.length">(none)</span></div>
-                    <div class="up-chips">
-                      <template x-for="t in upgradeTags" :key="'x' + t">
-                        <button type="button" class="up-chip up-chip-not" :class="{ on: upgradeSet.excludeTags.includes(t) }"
-                                :disabled="t === upgradeSet.searchTag || upgradeSet.tags.includes(t)" @click="upgradeToggleExclude(t)" x-text="t"></button>
-                      </template>
-                      <span class="rn-muted" x-show="!upgradeTags.length">No tags on this instance.</span>
-                    </div>
+              <div class="up-when">
+                <div class="up-group-title">When</div>
+                  <div class="up-row">
+                    <span class="up-row-label">Automatic <span class="up-help-icon" tabindex="0" role="img" aria-label="About automatic runs" x-tt="upgradeScheduleText()">?</span></span>
+                    <div class="up-row-ctl"><label class="up-check"><input type="checkbox" x-model="upgradeSet.auto"> <span>every</span></label>
+                      <input type="number" class="input up-num" min="1" :max="upgradeLimits.maxEveryHours || 168" x-model="upgradeSet.everyHours" :disabled="!upgradeSet.auto" aria-label="Hours between automatic runs">
+                      <span class="rn-muted">hours</span></div>
                   </div>
-                </div>
-                <div class="up-pick-group">
-                  <button type="button" class="up-fold" @click="upgradeProfilesOpen = !upgradeProfilesOpen" :aria-expanded="upgradeProfilesOpen ? 'true' : 'false'">
-                    <svg class="up-fold-chev" :class="{ open: upgradeProfilesOpen }" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
-                    <span class="up-label">Quality profiles</span>
-                    <span class="rn-muted up-fold-sum" x-text="upgradeProfilesSummary()"></span>
-                  </button>
-                  <div x-show="upgradeProfilesOpen">
-                  <div class="up-label up-sub">Only in these quality profiles <span class="rn-muted" x-show="!upgradeSet.qualityProfiles.length">(all)</span></div>
-                  <div class="up-chips">
+                  <div class="up-row">
+                    <span class="up-row-label">Starting at <span class="up-help-icon" tabindex="0" role="img" aria-label="About Starting at" x-tt="'Keeps the automatic runs on fixed times of day: this time, then every interval round the clock. Needs an interval that fits a day: 1, 2, 3, 4, 6, 8, 12 or 24 hours. Empty: the first run is one interval after saving.'">?</span></span>
+                    <div class="up-row-ctl"><input type="time" class="input up-time" x-model="upgradeSet.startAt" :disabled="!upgradeSet.auto" aria-label="Start time of the automatic runs">
+                      <button type="button" class="btn btn-sm" x-show="!!upgradeSet.startAt" :disabled="!upgradeSet.auto" @click="upgradeSet.startAt = ''">Clear</button></div>
+                  </div>
+                  <div class="up-row">
+                    <span class="up-row-label">Don't run <span class="up-help-icon" tabindex="0" role="img" aria-label="About the hours automatic runs pause" x-tt="upgradeQuietText()">?</span></span>
+                    <div class="up-row-ctl"><span class="rn-muted">from</span>
+                      <input type="time" class="input up-time" x-model="upgradeSet.quietFrom" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause from">
+                      <span class="rn-muted">to</span>
+                      <input type="time" class="input up-time" x-model="upgradeSet.quietTo" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause until">
+                      <button type="button" class="btn btn-sm" x-show="!!(upgradeSet.quietFrom || upgradeSet.quietTo)" :disabled="!upgradeSet.auto" @click="upgradeSet.quietFrom = ''; upgradeSet.quietTo = ''">Clear</button></div>
+                  </div>
+                <div class="rn-error" x-show="upgradeStartAtProblem()" x-text="upgradeStartAtProblem()"></div>
+                <div class="rn-error" x-show="upgradeQuietProblem()" x-text="upgradeQuietProblem()"></div>
+              </div>
+
+              <!-- Pick tags or quality profiles -->
+              <div class="modal-overlay" x-show="!!upgradePick" x-cloak @keydown.escape.window="if (upgradePick) { $event.stopImmediatePropagation(); upgradePick = ''; }">
+                <div class="modal up-confirm up-pick-modal" role="dialog" aria-modal="true" aria-labelledby="up-pick-title" x-trap.noscroll.inert="!!upgradePick">
+                  <h2 id="up-pick-title" class="modal-title" x-text="{ tags: 'Only with these tags', exclude: 'Not with these tags', profiles: 'Only in these quality profiles' }[upgradePick] || ''"></h2>
+                  <p class="up-help" x-text="{ tags: 'Search only what carries at least one of the tags picked. None picked: any tag or none.', exclude: 'Leave out anything with one of the tags picked.', profiles: 'Search only what uses one of the profiles picked. None picked: every profile.' }[upgradePick] || ''"></p>
+                  <div class="up-chips" x-show="upgradePick === 'tags' || upgradePick === 'exclude'">
+                    <template x-for="t in upgradeTags" :key="t">
+                      <button type="button" class="up-chip" :class="{ on: (upgradePick === 'exclude' ? upgradeSet.excludeTags : upgradeSet.tags).includes(t), 'up-chip-not': upgradePick === 'exclude' }"
+                              :disabled="t === upgradeSet.searchTag || (upgradePick === 'exclude' ? upgradeSet.tags : upgradeSet.excludeTags).includes(t)"
+                              @click="upgradePick === 'exclude' ? upgradeToggleExclude(t) : upgradeToggleTag(t)" x-text="t"></button>
+                    </template>
+                    <span class="rn-muted" x-show="!upgradeTags.length">No tags on this instance.</span>
+                  </div>
+                  <div class="up-chips" x-show="upgradePick === 'profiles'">
                     <template x-for="p in upgradeProfiles" :key="p.id">
                       <button type="button" class="up-chip" :class="{ on: upgradeSet.qualityProfiles.includes(p.id) }"
                               @click="upgradeToggleProfile(p.id)"
@@ -245,6 +219,11 @@
                       </button>
                     </template>
                   </div>
+                  <p class="rn-muted up-pick-note" x-show="upgradePick !== 'profiles' && upgradeTags.length">A tag picked on the other list, and the search tag, cannot be picked here.</p>
+                  <div class="modal-actions">
+                    <button type="button" class="btn btn-sm" x-show="upgradePick === 'profiles' ? upgradeSet.qualityProfiles.length : (upgradePick === 'exclude' ? upgradeSet.excludeTags.length : upgradeSet.tags.length)"
+                            @click="if (upgradePick === 'profiles') upgradeSet.qualityProfiles = []; else if (upgradePick === 'exclude') upgradeSet.excludeTags = []; else upgradeSet.tags = []">Clear</button>
+                    <button type="button" class="btn btn-sm btn-primary" @click="upgradePick = ''">Done</button>
                   </div>
                 </div>
               </div>
