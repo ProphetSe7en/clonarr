@@ -430,3 +430,27 @@ func TestGenerate_DistinctTokensNotCollapsed(t *testing.T) {
 		}
 	}
 }
+
+// Sonarr: titles are episodes, and a season pack only for an unwanted
+// format that needs one (Extras).
+func TestGenerate_SonarrEpisodeAndPack(t *testing.T) {
+	cfs := []CF{{Name: "5.1 Surround", Score: 50, Dim: DimChannels}}
+	unwanted := []Unwanted{
+		{Name: "Extras", Suffix: ".Extras", Pack: true},
+		{Name: "3D", Suffix: ".3D"},
+		{Name: "LQ", Suffix: "-YIFY"},
+		{Name: "No-RlsGroup", NoGroup: true},
+		{Name: "BR-DISK", Body: "COMPLETE.BLURAY.AVC"},
+	}
+	titles := Generate(cfs, Options{Sources: []string{"WEB-DL"}, IncludeUnwanted: true, Unwanted: unwanted,
+		Title: "Series", Year: "S01E01", PackYear: "S01"})
+	if len(titles) == 0 {
+		t.Fatal("no titles")
+	}
+	for _, ti := range titles {
+		pack := strings.Contains(ti, ".Extras")
+		if pack != strings.HasPrefix(ti, "Series.S01.") || (!pack && !strings.HasPrefix(ti, "Series.S01E01.")) {
+			t.Errorf("wrong season part: %s", ti)
+		}
+	}
+}

@@ -151,6 +151,12 @@ func (s *Server) handleScoringGenerateTitles(w http.ResponseWriter, r *http.Requ
 		Sources:         []string{"WEB-DL"}, // fallback only when no qualities/tiers resolve
 	}
 
+	if req.AppType == "sonarr" {
+		// Episode titles, so Sonarr reads them as one; a season pack only
+		// for the unwanted formats that need one (Unwanted.Pack).
+		opts.Title, opts.Year, opts.PackYear = "Series", "S01E01", "S01"
+	}
+
 	titles, stats := titlegen.GenerateWithStats(cfs, opts)
 	writeJSON(w, map[string]any{
 		"titles":         titles,
@@ -239,6 +245,8 @@ func unwantedDecoration(cf *core.TrashCF) (titlegen.Unwanted, bool) {
 		for _, v := range titleVals {
 			if lit, ok := extractLiteral(v); ok {
 				u.Suffix = titleTagSuffix(lit)
+				// Sonarr's Extras looks behind for a season with no episode.
+				u.Pack = strings.Contains(v, `S\d+\b`)
 				return u, true
 			}
 		}

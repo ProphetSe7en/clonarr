@@ -194,12 +194,19 @@ type Unwanted struct {
 	NoGroup bool   // emit the base with no release-group suffix (No-RlsGroup)
 	Codec   string // replace the codec (e.g. "AV1") instead of appending
 	Body    string // full body override after Title.Year (e.g. BR-DISK "COMPLETE.BLURAY.AVC")
+	// Pack: the format only matches a season pack (Sonarr's Extras), so its
+	// title uses Options.PackYear.
+	Pack bool
 }
 
 // Options control the base name and the rare-but-real skip toggles.
 type Options struct {
-	Title   string   // default "Movie"
-	Year    string   // default "2026"
+	Title string // default "Movie"
+	Year  string // default "2026"; Sonarr: the episode, "S01E01"
+	// PackYear replaces Year on the titles of an Unwanted with Pack set.
+	// Sonarr: "S01", a season with no episode after it.
+	PackYear string
+
 	VCodecs []string // codec axis; default ["h265"]. Add "h264" only when a codec
 	// CF (x265, x265 (HD), x264, ...) scores them differently, else they'd
 	// collapse to one. The skip rules prune the impossible codec combos.
@@ -718,6 +725,10 @@ func GenerateWithStats(cfs []CF, o Options) ([]string, GenStats) {
 	}
 	st.Product = st.Contexts * st.Audio * st.Channels * st.HDR * st.Services * st.Modifiers * st.Codecs * st.Editions * st.Unwanted
 
+	pack := o // the titles of an unwanted tag that needs a season pack
+	if o.PackYear != "" {
+		pack.Year = o.PackYear
+	}
 	var titles []string
 	seen := map[string]bool{} // a group-less No-RlsGroup value can coincide with a no-tier base pair
 	var base *combo           // first clean release, reused for the additive-tag titles
@@ -742,15 +753,19 @@ func GenerateWithStats(cfs []CF, o Options) ([]string, GenStats) {
 									// emitted with each suffix unwanted tag attached.
 									for _, uw := range unwantedAxis {
 										bc := c
+										tagged := o
+										if uw.Pack {
+											tagged = pack
+										}
 										var t string
 										switch {
 										case uw.Suffix == "":
 											t = buildTitle(bc, ctx.group, o) // no unwanted tag
 										case strings.HasPrefix(uw.Suffix, "."):
 											bc.infix = uw.Suffix[1:] // inline tag (.3D) before the codec
-											t = buildTitle(bc, ctx.group, o)
+											t = buildTitle(bc, ctx.group, tagged)
 										default:
-											t = buildTitle(bc, ctx.group, o) + uw.Suffix // bracket/end tag
+											t = buildTitle(bc, ctx.group, tagged) + uw.Suffix // bracket/end tag
 										}
 										if seen[t] {
 											st.Deduped++
@@ -793,6 +808,10 @@ func unwantedTitles(base combo, tags []Unwanted, o Options) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, u := range tags {
+		o := o
+		if u.Pack && o.PackYear != "" {
+			o.Year = o.PackYear
+		}
 		var title string
 		switch {
 		case u.Body != "":
