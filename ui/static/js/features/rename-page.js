@@ -227,15 +227,16 @@ export default {
     // A check's counts for the chosen what to rename.
     _renameAllCount(c) {
       const by = c.by && c.by[this.renameAllWhat];
-      return by || (this.renameAllWhat ? { rename: 0, look: 0 } : { rename: c.rename || 0, look: c.look || 0 });
+      return by || (this.renameAllWhat ? { rename: 0, files: 0, folders: 0, look: 0 } : { rename: c.rename || 0, files: c.files || 0, folders: c.folders || 0, look: c.look || 0 });
     },
 
     renameAllLine(x) {
       let t;
-      if (!this.renameAllWhat) t = this.renameCountText(x.check);
+      if (!this.renameAllWhat) t = this.renameCheckText(x.check);
       else {
         const k = this._renameAllCount(x.check);
-        t = k.rename + ' to rename' + (k.look ? ', ' + k.look + ' to look at first' : '');
+        t = this._renameItems(k.rename) + ' to rename (' + this.renameCountText(k) + ')'
+          + (k.look ? ', ' + this._renameItems(k.look) + ' to look at first' : '');
       }
       return t + ' · checked ' + this._renameTime(x.at);
     },
@@ -250,14 +251,25 @@ export default {
 
     // What a finished check found, counted as Rename all and an automatic
     // run would rename it: an item with something to look at first can
-    // still have safe files, renamed while the rest of it stays.
-    renameCountText(c) {
+    // still have safe files, renamed while the rest of it stays. Items are
+    // series or movies; the files and folders in them follow in brackets.
+    renameCheckText(c) {
       const parts = [];
       const part = Math.max(0, (c.rename || 0) - (c.safe || 0));
-      if (c.rename) parts.push(c.rename + ' to rename' + (part ? ' (' + part + ' only in part)' : ''));
-      if (c.look) parts.push(c.look + ' to look at first');
+      if (c.rename) {
+        const inner = [this.renameCountText(c)];
+        if (part) inner.push(part + ' only in part');
+        parts.push(this._renameItems(c.rename) + ' to rename (' + inner.join('; ') + ')');
+      }
+      if (c.look) parts.push(this._renameItems(c.look) + ' to look at first');
       if (c.errors) parts.push(c.errors + ' could not be read');
       return parts.join(', ');
+    },
+
+    // "11 series", "1 movie".
+    _renameItems(n) {
+      if (this.activeAppType === 'sonarr') return n + ' series';
+      return n + (n === 1 ? ' movie' : ' movies');
     },
 
     renameAllTicked() {
@@ -344,7 +356,7 @@ export default {
       if (chk.cancelled) return [when + ': stopped', '', ''];
       if (chk.stale) return [when, 'Files were renamed since; check again to see what is left', ''];
       if (!chk.found) return [when, 'Every file is named as set' + (chk.errors ? '; ' + chk.errors + ' could not be read' : ''), chk.errors ? 'err' : ''];
-      return [when, this.renameCountText(chk), ''];
+      return [when, this.renameCheckText(chk), ''];
     },
 
     // [main, sub]: the schedule.

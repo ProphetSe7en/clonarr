@@ -83,3 +83,18 @@ func TestRenameSummary(t *testing.T) {
 		t.Errorf("held: %v %v", renameItemHeld(held), renameItemHeld(safe))
 	}
 }
+
+// A row counts series or movies, with the files and folders in them.
+func TestRenameCountOf(t *testing.T) {
+	picks := []core.RenamePick{
+		{ID: 1, Files: []core.RenamePickFile{{ID: 1}, {ID: 2}}},
+		{ID: 2, FolderTo: "New (2020)", Files: []core.RenamePickFile{{ID: 3}}},
+		{ID: 3, FolderTo: "Other (2021)"},
+	}
+	if got := renameCountOf(picks, 2); got != (renameCount{Rename: 3, Files: 3, Folders: 2, Look: 2}) {
+		t.Fatalf("got %+v", got)
+	}
+	if got := renameCountOf(nil, 0); got != (renameCount{}) {
+		t.Fatalf("empty: got %+v", got)
+	}
+}

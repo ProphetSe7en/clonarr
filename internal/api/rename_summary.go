@@ -23,6 +23,9 @@ type renameCheckSum struct {
 	// Rename is how many items Rename all would rename (in whole or in
 	// part): the safe parts, as an automatic run picks them.
 	Rename int `json:"rename"`
+	// Files and Folders: the files and folders in Rename.
+	Files   int `json:"files"`
+	Folders int `json:"folders"`
 	// By is Rename and Look per choice of what to rename (core.RenameWhat*),
 	// for Rename all.
 	By        map[string]renameCount `json:"by,omitempty"`
@@ -37,8 +40,10 @@ type renameCheckSum struct {
 }
 
 type renameCount struct {
-	Rename int `json:"rename"`
-	Look   int `json:"look"`
+	Rename  int `json:"rename"`
+	Files   int `json:"files"`
+	Folders int `json:"folders"`
+	Look    int `json:"look"`
 }
 
 type renameRunSum struct {
@@ -125,9 +130,10 @@ func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 					picks, _, look := core.RenameAutoPicksWhat(sc, math.MaxInt, nil, what)
-					c.By[what] = renameCount{Rename: len(picks), Look: look}
+					c.By[what] = renameCountOf(picks, look)
 				}
-				c.Rename = c.By[core.RenameWhatAll].Rename
+				all := c.By[core.RenameWhatAll]
+				c.Rename, c.Files, c.Folders = all.Rename, all.Files, all.Folders
 			}
 			e.Check = c
 		}
@@ -150,6 +156,18 @@ func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
 		out = append(out, e)
 	}
 	writeJSON(w, out)
+}
+
+// renameCountOf counts the items, files and folders that would be renamed.
+func renameCountOf(picks []core.RenamePick, look int) renameCount {
+	n := renameCount{Rename: len(picks), Look: look}
+	for _, p := range picks {
+		n.Files += len(p.Files)
+		if p.FolderTo != "" {
+			n.Folders++
+		}
+	}
+	return n
 }
 
 // renameItemHeld: something of the item is to be looked at before renaming.

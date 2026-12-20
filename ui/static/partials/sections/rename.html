@@ -173,7 +173,7 @@
             <div class="modal-actions">
               <button type="button" class="btn btn-sm" @click="renameAllConfirm = false">Cancel</button>
               <button type="button" class="btn btn-sm btn-primary" :disabled="!!renameAllBusy || !renameAllTicked().length" @click="renameStartAll()"
-                      x-text="'Rename ' + renameAllTicked().reduce((a, x) => a + x.n, 0)"></button>
+                      x-text="'Rename ' + _renameItems(renameAllTicked().reduce((a, x) => a + x.n, 0))"></button>
             </div>
           </div>
         </div>
