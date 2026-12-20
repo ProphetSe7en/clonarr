@@ -366,8 +366,22 @@ export default {
     renameRowAction(e, inst) {
       if (e.loading) return null;
       if ((e.run && e.run.running) || (e.check && e.check.running)) return ['Open', () => this.openRenameCheckFor(inst.id)];
+      // A finished check with something in it (from Check all or an
+      // earlier Check files) opens as it is; the list has Check again.
+      if (this._renameShowable(e)) return ['Show', () => this.openRenameCheckFor(inst.id)];
       if (this.instanceStatus[inst.id] === 'failed') return null;
       return ['Check files', () => this.openRenameCheckFor(inst.id, true)];
+    },
+
+    // The latest thing on the row is a check that found something and is
+    // still current.
+    _renameShowable(e) {
+      // A naming change asks for a new check, so the old list is not shown.
+      const chk = e.check;
+      if (e.error || (e.offer && (e.offer.formats || []).length)) return false;
+      if (!chk || chk.running || chk.error || chk.cancelled || chk.stale || !chk.found) return false;
+      const ts = x => (x && x.finished ? new Date(x.finished).getTime() : 0);
+      return ts(chk) > ts(e.last) && ts(chk) >= ts(e.run);
     },
 
     // Find for the automatic rename title filter of the open card.

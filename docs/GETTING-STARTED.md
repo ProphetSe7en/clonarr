@@ -90,7 +90,7 @@ Some changes are marked **Look first**, for example an item whose folder has ano
 
 **Automatic rename** in the open row runs daily, weekly or monthly at a time you choose, with a limit per run. You can choose what it renames (folders and files, files only, folders only, or on Sonarr only episode titles that were TBA), limit it to titles containing a filter, and leave folders alone whose names only differ in capitals or punctuation. An automatic run never renames what is marked Look first.
 
-**Check all** checks every instance of the app, and **Rename all** then shows how many each would rename and asks before it starts. After a naming change, the Naming page offers to check your files, so you see what the new scheme renames before anything happens.
+**Check all** checks every instance of the app; **Show** on an instance's row lists what its check found. **Rename all** then shows how many each would rename and asks before it starts. After a naming change, the Naming page offers to check your files, so you see what the new scheme renames before anything happens.
 
 ## Upgrade Search
 
