@@ -298,7 +298,11 @@ func main() {
 	}
 	mux.Handle("GET /{$}", &api.IndexHandler{Tmpl: indexTmpl, BasePath: basePath, Version: Version})
 	mux.HandleFunc("/partials/", http.NotFound)
-	mux.Handle("/", http.FileServer(http.FS(staticFS)))
+	staticFiles, err := api.StaticHandler(staticFS)
+	if err != nil {
+		log.Fatalf("Failed to read the static files: %v", err)
+	}
+	mux.Handle("/", staticFiles)
 
 	// Background: reap expired sessions every 5 min
 	utils.SafeGo("session-cleanup", func() {
