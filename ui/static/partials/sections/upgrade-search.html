@@ -169,6 +169,14 @@
                       <button type="button" class="btn btn-sm" x-show="!!upgradeSet.startAt" :disabled="!upgradeSet.auto" @click="upgradeSet.startAt = ''">Clear</button></label>
                     <span class="rn-error" x-show="upgradeStartAtProblem()" x-text="upgradeStartAtProblem()"></span>
                     <span class="up-help" x-show="!upgradeStartAtProblem()" x-text="upgradeScheduleText()"></span>
+                    <span class="up-label up-quiet-label">Don't run between</span>
+                    <div class="up-check up-quiet">
+                      <input type="time" class="input up-time" x-model="upgradeSet.quietFrom" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause from">
+                      <span>and</span>
+                      <input type="time" class="input up-time" x-model="upgradeSet.quietTo" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause until">
+                      <button type="button" class="btn btn-sm" x-show="!!(upgradeSet.quietFrom || upgradeSet.quietTo)" :disabled="!upgradeSet.auto" @click="upgradeSet.quietFrom = ''; upgradeSet.quietTo = ''">Clear</button></div>
+                    <span class="rn-error" x-show="upgradeQuietProblem()" x-text="upgradeQuietProblem()"></span>
+                    <span class="up-help" x-show="!upgradeQuietProblem()" x-text="upgradeQuietText()"></span>
                   </div>
                 </div>
                 <div class="up-group">
@@ -242,7 +250,7 @@
               </div>
 
               <div class="up-actions">
-                <button type="button" class="btn btn-sm btn-primary" :disabled="!!upgradeSaving || !!upgradeStartAtProblem()" @click="saveUpgradeSettings()">Save</button>
+                <button type="button" class="btn btn-sm btn-primary" :disabled="!!upgradeSaving || !!upgradeStartAtProblem() || !!upgradeQuietProblem()" @click="saveUpgradeSettings()">Save</button>
                 <span class="rn-muted" x-show="!upgradeConfigured">Nothing is searched until this is saved.</span>
                 <span class="up-dirty" x-show="upgradeDirty()">Unsaved changes. Next run and Search now use the saved settings until you save.</span>
                 <span class="upi-space"></span>

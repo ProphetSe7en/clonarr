@@ -130,6 +130,8 @@
 .up-check .up-num { width: 70px; }
 .up-time { width: 110px; padding: 4px 8px; font-size: 13px; }
 .up-start-at { margin-top: 6px; }
+.up-quiet-label { margin-top: 10px; }
+.up-quiet { flex-wrap: wrap; }
 .up-auto-next { font-size: 13px; color: var(--text-body); margin-top: 4px; }
 
 /* Every instance on one page: a card each, folded to one line. */

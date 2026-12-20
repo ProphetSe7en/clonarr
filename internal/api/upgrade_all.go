@@ -210,6 +210,8 @@ type upgradeSummary struct {
 	Auto       bool   `json:"auto,omitempty"`
 	EveryHours int    `json:"everyHours,omitempty"`
 	StartAt    string `json:"startAt,omitempty"`
+	QuietFrom  string `json:"quietFrom,omitempty"`
+	QuietTo    string `json:"quietTo,omitempty"`
 	// TitleFilter: only titles containing it are searched.
 	TitleFilter string `json:"titleFilter,omitempty"`
 	// NextAuto is when the next automatic run is due; nil when off.
@@ -248,6 +250,7 @@ func (s *Server) handleUpgradeSummary(w http.ResponseWriter, r *http.Request) {
 		e.Configured = configured
 		if configured {
 			e.Count, e.Mode, e.Auto, e.EveryHours, e.StartAt, e.TitleFilter = set.Count, set.Mode, set.Auto, set.EveryHours, set.StartAt, set.TitleFilter
+			e.QuietFrom, e.QuietTo = set.QuietFrom, set.QuietTo
 			if sc, err := s.Core.Library.UpgradeScheduleFor(inst.ID); err == nil {
 				e.NextAuto = core.UpgradeNextAuto(set, sc, now)
 			}

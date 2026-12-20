@@ -132,6 +132,12 @@ type UpgradeSettings struct {
 	// first run is one interval after saving. Needs an interval that fits a
 	// day (1, 2, 3, 4, 6, 8, 12 or 24 hours).
 	StartAt string `json:"startAt,omitempty"`
+	// QuietFrom and QuietTo (HH:MM, local time) are quiet hours: no
+	// automatic run starts between them, and one still going stops before
+	// its next search. The span may pass midnight. Both empty: off. Search
+	// now is not held back.
+	QuietFrom string `json:"quietFrom,omitempty"`
+	QuietTo   string `json:"quietTo,omitempty"`
 }
 
 // UpgradeUnwantedScore: a custom format scored this or lower marks a file
@@ -184,7 +190,50 @@ func (s UpgradeSettings) Normalize() UpgradeSettings {
 		s.EveryHours = UpgradeDefaultEveryHours
 	}
 	s.StartAt = strings.TrimSpace(s.StartAt)
+	s.QuietFrom = strings.TrimSpace(s.QuietFrom)
+	s.QuietTo = strings.TrimSpace(s.QuietTo)
 	return s
+}
+
+// quietSpan returns the quiet hours as minutes of the day; ok false when
+// they are off or not valid.
+func (s UpgradeSettings) quietSpan() (from, to int, ok bool) {
+	if s.QuietFrom == "" || s.QuietTo == "" {
+		return 0, 0, false
+	}
+	f, err1 := time.Parse("15:04", s.QuietFrom)
+	t, err2 := time.Parse("15:04", s.QuietTo)
+	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	from, to = f.Hour()*60+f.Minute(), t.Hour()*60+t.Minute()
+	return from, to, from != to
+}
+
+// UpgradeInQuiet says whether t falls in the quiet hours, by the wall
+// clock in loc.
+func UpgradeInQuiet(s UpgradeSettings, t time.Time, loc *time.Location) bool {
+	from, to, ok := s.quietSpan()
+	if !ok {
+		return false
+	}
+	lt := t.In(loc)
+	m := lt.Hour()*60 + lt.Minute()
+	if from < to {
+		return m >= from && m < to
+	}
+	return m >= from || m < to
+}
+
+// upgradeQuietEnd is when the quiet hours around t end.
+func upgradeQuietEnd(s UpgradeSettings, t time.Time, loc *time.Location) time.Time {
+	_, to, _ := s.quietSpan()
+	lt := t.In(loc)
+	end := time.Date(lt.Year(), lt.Month(), lt.Day(), to/60, to%60, 0, 0, loc)
+	if !end.After(lt) {
+		end = time.Date(lt.Year(), lt.Month(), lt.Day()+1, to/60, to%60, 0, 0, loc)
+	}
+	return end
 }
 
 // startClock parses StartAt; ok false when it is empty or not HH:MM.
@@ -201,7 +250,23 @@ func (s UpgradeSettings) startClock() (h, m int, ok bool) {
 
 // UpgradeNextFrom is when the next automatic run comes after now: the next
 // fixed time of day when StartAt is set, otherwise one interval from now.
+// A time in the quiet hours moves on: to the first start time after them,
+// or to when they end.
 func UpgradeNextFrom(s UpgradeSettings, now time.Time, loc *time.Location) time.Time {
+	next := upgradeNextSlot(s, now, loc)
+	for i := 0; i < 48 && UpgradeInQuiet(s, next, loc); i++ {
+		if _, _, ok := s.startClock(); !ok || 24%max(s.EveryHours, 1) != 0 {
+			return upgradeQuietEnd(s, next, loc).UTC()
+		}
+		next = upgradeNextSlot(s, next, loc)
+	}
+	if UpgradeInQuiet(s, next, loc) {
+		return upgradeQuietEnd(s, next, loc).UTC()
+	}
+	return next
+}
+
+func upgradeNextSlot(s UpgradeSettings, now time.Time, loc *time.Location) time.Time {
 	every := s.EveryHours
 	if every < 1 {
 		every = UpgradeDefaultEveryHours
@@ -307,6 +372,29 @@ func (s UpgradeSettings) Validate() error {
 		}
 		if s.Auto && 24%s.EveryHours != 0 {
 			return fmt.Errorf("a start time needs an interval that fits a day: 1, 2, 3, 4, 6, 8, 12 or 24 hours")
+		}
+	}
+	if s.QuietFrom != "" || s.QuietTo != "" {
+		_, errF := time.Parse("15:04", s.QuietFrom)
+		_, errT := time.Parse("15:04", s.QuietTo)
+		if errF != nil || errT != nil {
+			return fmt.Errorf("\"Don't run between\" needs both times, HH:MM, e.g. 17:00 and 23:00")
+		}
+		if s.QuietFrom == s.QuietTo {
+			return fmt.Errorf("\"Don't run between\" needs two different times")
+		}
+		if h, m, ok := s.startClock(); ok && s.Auto {
+			all := true
+			for k := 0; k < 24/s.EveryHours; k++ {
+				c := time.Date(2000, 1, 1, h+k*s.EveryHours, m, 0, 0, time.UTC)
+				if !UpgradeInQuiet(s, c, time.UTC) {
+					all = false
+					break
+				}
+			}
+			if all {
+				return fmt.Errorf("every start time falls in the hours it should not run, so no automatic run would start")
+			}
 		}
 	}
 	if s.DelaySeconds < UpgradeMinDelay {

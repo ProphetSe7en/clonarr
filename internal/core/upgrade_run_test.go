@@ -317,9 +317,15 @@ func newUpgradeHarness(t *testing.T) *upgradeHarness {
 // run does one run to the end and returns it.
 func (h *upgradeHarness) run(f *fakeUpgradeArr, s UpgradeSettings) *UpgradeRun {
 	h.t.Helper()
+	return h.runAs(f, s, false)
+}
+
+// runAs is run, as an automatic run when auto is set.
+func (h *upgradeHarness) runAs(f *fakeUpgradeArr, s UpgradeSettings, auto bool) *UpgradeRun {
+	h.t.Helper()
 	done := make(chan struct{})
 	_, err := h.ur.StartRun(context.Background(), "inst", f.appType, f, s.Normalize(), UpgradeRunDeps{
-		Store: h.store,
+		Store: h.store, Auto: auto,
 		Record: func(ev []LibraryEvent) {
 			h.mu.Lock()
 			h.events = append(h.events, ev...)
@@ -1098,5 +1104,21 @@ func TestUpgradeRunTagsWhatTheThresholdLeavesOut(t *testing.T) {
 	}
 	if !r.TurnDone || len(r.Notes) == 0 || !strings.Contains(strings.Join(r.Notes, " "), "tagged without a search") {
 		t.Fatalf("run: turn done %v, notes %v, edits %v", r.TurnDone, r.Notes, f.edits)
+	}
+}
+
+// An automatic run in the hours it should not run stops before searching;
+// Search now still searches.
+func TestUpgradeRunStopsInQuietHours(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	now := time.Now()
+	s := UpgradeSettings{Count: 2, QuietFrom: now.Add(-time.Hour).Format("15:04"), QuietTo: now.Add(time.Hour).Format("15:04")}
+	run := h.runAs(f, s, true)
+	if len(run.Searched) != 0 || len(run.Notes) == 0 || !strings.Contains(run.Notes[len(run.Notes)-1], "2 left") {
+		t.Fatalf("auto: searched %v, notes %v", run.Searched, run.Notes)
+	}
+	if run = h.run(f, s); len(run.Searched) != 2 {
+		t.Fatalf("search now: %v", run.Searched)
 	}
 }

@@ -142,7 +142,8 @@ func (s *Server) handleUpgradeSettingsPut(w http.ResponseWriter, r *http.Request
 	switch {
 	case !set.Auto:
 		sc.Next = nil
-	case !prevOK || !prev.Auto || prev.EveryHours != set.EveryHours || prev.StartAt != set.StartAt || sc.Next == nil:
+	case !prevOK || !prev.Auto || prev.EveryHours != set.EveryHours || prev.StartAt != set.StartAt ||
+		prev.QuietFrom != set.QuietFrom || prev.QuietTo != set.QuietTo || sc.Next == nil:
 		t := core.UpgradeNextFrom(set, time.Now(), time.Local)
 		sc.Next = &t
 	}
@@ -438,7 +439,8 @@ func (s *Server) upgradeDueAt(inst core.Instance) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	now := time.Now()
-	if sc.Next == nil || sc.Next.After(core.UpgradeNextFrom(set, now, time.Local).Add(time.Minute)) {
+	if sc.Next == nil || sc.Next.After(core.UpgradeNextFrom(set, now, time.Local).Add(time.Minute)) ||
+		core.UpgradeInQuiet(set, *sc.Next, time.Local) || core.UpgradeInQuiet(set, now, time.Local) {
 		return time.Time{}, true
 	}
 	return *sc.Next, !now.Before(*sc.Next)
@@ -475,13 +477,21 @@ func (s *Server) upgradeDue(inst core.Instance) bool {
 			_ = s.Core.Library.SetUpgradeSchedule(inst.ID, sc)
 			return false
 		}
+		if core.UpgradeInQuiet(set, *sc.Next, time.Local) || core.UpgradeInQuiet(set, now, time.Local) {
+			// Quiet hours set or moved since the time was saved: after them.
+			if t := core.UpgradeNextFrom(set, now, time.Local); !t.Equal(*sc.Next) {
+				sc.Next = &t
+				_ = s.Core.Library.SetUpgradeSchedule(inst.ID, sc)
+			}
+			return false
+		}
 		if now.Before(*sc.Next) {
 			return false
 		}
 		// Slots missed while clonarr was down are not caught up one by one:
 		// the next is the next start time, or one interval from now.
 		next := sc.Next.Add(time.Duration(set.EveryHours) * time.Hour)
-		if set.StartAt != "" || !next.After(now) {
+		if set.StartAt != "" || !next.After(now) || core.UpgradeInQuiet(set, next, time.Local) {
 			next = core.UpgradeNextFrom(set, now, time.Local)
 		}
 		next = next.UTC()

@@ -238,7 +238,7 @@ export default {
       const tf = e.titleFilter ? 'titles containing "' + short(e.titleFilter) + '"' : '';
       if (!e.auto) return ['Search now only', tf];
       const h = e.everyHours === 1 ? 'hour' : e.everyHours + ' hours';
-      const line = 'Every ' + h + (e.startAt ? ' from ' + e.startAt : '');
+      const line = 'Every ' + h + (e.startAt ? ' from ' + e.startAt : '') + (e.quietFrom && e.quietTo ? ', not ' + e.quietFrom + '-' + e.quietTo : '');
       const sub = (s) => [s, tf].filter(Boolean).join(' · ');
       if (!e.nextAuto) return [line, sub('')];
       if (Date.parse(e.nextAuto) <= Date.now() && !e.running) {
@@ -415,7 +415,7 @@ export default {
           ...this.upgradeSet,
           mode: from.mode, order: from.order, monitored: from.monitored, ageDays: from.ageDays || 0,
           maxGrabs: from.maxGrabs || 0, delaySeconds: from.delaySeconds, searchBy: from.searchBy, airing: from.airing, seasonThreshold: from.seasonThreshold || 0,
-          auto: !!from.auto, everyHours: from.everyHours, startAt: from.startAt || '',
+          auto: !!from.auto, everyHours: from.everyHours, startAt: from.startAt || '', quietFrom: from.quietFrom || '', quietTo: from.quietTo || '',
           searchTag: from.searchTag, ignoreTag: from.ignoreTag || '', titleFilter: from.titleFilter || '', notAllowedFirst: !!from.notAllowedFirst,
           tags: keepTags(from.tags), excludeTags: keepTags(from.excludeTags), qualityProfiles: profiles,
         };
@@ -491,7 +491,7 @@ export default {
       return JSON.stringify([String(this.upgradeCountInput || '').trim(), f.mode, f.order, f.monitored, n(f.ageDays),
         n(f.maxGrabs), n(f.delaySeconds), (f.searchTag || '').trim().toLowerCase(), (f.ignoreTag || '').trim().toLowerCase(),
         [...(f.tags || [])].sort(), [...(f.excludeTags || [])].sort(), [...(f.qualityProfiles || [])].sort((a, b) => a - b),
-        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours), f.startAt || '', (f.titleFilter || '').trim(), !!f.notAllowedFirst, n(f.seasonThreshold)]);
+        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours), f.startAt || '', (f.titleFilter || '').trim(), !!f.notAllowedFirst, n(f.seasonThreshold), f.quietFrom || '', f.quietTo || '']);
     },
 
     upgradeDirty() {
@@ -577,6 +577,41 @@ export default {
       return '';
     },
 
+    // Whether HH:MM falls in the hours automatic runs pause.
+    _upgradeInQuiet(f, hhmm) {
+      if (!f.quietFrom || !f.quietTo || f.quietFrom === f.quietTo) return false;
+      return f.quietFrom < f.quietTo ? hhmm >= f.quietFrom && hhmm < f.quietTo : hhmm >= f.quietFrom || hhmm < f.quietTo;
+    },
+
+    // Why the hours automatic runs pause cannot be saved as they stand, or ''.
+    upgradeQuietProblem() {
+      const f = this.upgradeSet;
+      if (!f || !f.auto || (!f.quietFrom && !f.quietTo)) return '';
+      if (!f.quietFrom || !f.quietTo) return 'Set both times, or Clear.';
+      if (f.quietFrom === f.quietTo) return 'Set two different times.';
+      const slots = this._upgradeSlots(f);
+      if (slots.length && slots.every(t => this._upgradeInQuiet(f, t))) return 'Every start time falls in these hours, so no automatic run would start.';
+      return '';
+    },
+
+    upgradeQuietText() {
+      const f = this.upgradeSet;
+      if (!f || !f.auto || !f.quietFrom || !f.quietTo) return 'For example the evening, when Plex is busy. Search now is not held back.';
+      return 'No automatic run starts between ' + f.quietFrom + ' and ' + f.quietTo + ' (clonarr\'s time); one still going stops before its next search and the rest waits for the next run. Search now is not held back.';
+    },
+
+    // The fixed start times of a day, HH:MM, or [] without a start time.
+    _upgradeSlots(f) {
+      const h = parseInt(f.everyHours, 10) || 0;
+      if (!f.startAt || h < 1 || 24 % h !== 0) return [];
+      const [hh, mm] = f.startAt.split(':').map(x => parseInt(x, 10));
+      if (isNaN(hh) || isNaN(mm)) return [];
+      const pad = (n) => String(n).padStart(2, '0');
+      const times = [];
+      for (let k = 0; k < 24 / h; k++) times.push(pad((hh + k * h) % 24) + ':' + pad(mm));
+      return times;
+    },
+
     // What the automatic-run fields add up to, in one line.
     upgradeScheduleText() {
       const f = this.upgradeSet;
@@ -585,13 +620,12 @@ export default {
       if (h < 1) return '';
       const hours = h === 1 ? 'hour' : h + ' hours';
       if (!f.startAt) return 'Runs every ' + hours + ', the first ' + (h === 1 ? 'an hour' : hours) + ' after saving.';
-      const [hh, mm] = f.startAt.split(':').map(x => parseInt(x, 10));
-      if (isNaN(hh) || isNaN(mm)) return '';
-      const pad = (n) => String(n).padStart(2, '0');
-      const times = [];
-      for (let k = 0; k < 24 / h; k++) times.push(pad((hh + k * h) % 24) + ':' + pad(mm));
+      let times = this._upgradeSlots(f);
+      if (!times.length) return '';
+      if (!this.upgradeQuietProblem()) times = times.filter(t => !this._upgradeInQuiet(f, t));
+      if (!times.length) return '';
       if (times.length === 1) return 'Runs every day at ' + times[0] + ' (clonarr\'s time).';
-      if (times.length > 6) return 'Runs every ' + hours + ' from ' + times[0] + ', round the clock (clonarr\'s time).';
+      if (times.length > 6) return 'Runs every ' + hours + ' from ' + times[0] + (f.quietFrom && f.quietTo && !this.upgradeQuietProblem() ? ', outside the hours below' : ', round the clock') + ' (clonarr\'s time).';
       return 'Runs at ' + times.slice(0, -1).join(', ') + ' and ' + times[times.length - 1] + ' (clonarr\'s time).';
     },
 
@@ -812,6 +846,8 @@ export default {
         delaySeconds: parseInt(this.upgradeSet.delaySeconds, 10) || 0,
         everyHours: parseInt(this.upgradeSet.everyHours, 10) || 0,
         startAt: (this.upgradeSet.startAt || '').trim(),
+        quietFrom: (this.upgradeSet.quietFrom || '').trim(),
+        quietTo: (this.upgradeSet.quietTo || '').trim(),
         titleFilter: (this.upgradeSet.titleFilter || '').trim(),
         seasonThreshold: parseInt(this.upgradeSet.seasonThreshold, 10) || 0,
       };
@@ -1133,7 +1169,7 @@ export default {
       if ((f.excludeTags || []).length) parts.push('not: ' + f.excludeTags.join(', '));
       if ((f.qualityProfiles || []).length) parts.push(f.qualityProfiles.length + (f.qualityProfiles.length === 1 ? ' profile' : ' profiles'));
       if (parseInt(f.maxGrabs, 10) > 0) parts.push('stop after ' + f.maxGrabs + ' grabs');
-      parts.push(f.auto ? 'automatic every ' + f.everyHours + (parseInt(f.everyHours, 10) === 1 ? ' hour' : ' hours') + (f.startAt ? ' from ' + f.startAt : '') : 'manual only');
+      parts.push(f.auto ? 'automatic every ' + f.everyHours + (parseInt(f.everyHours, 10) === 1 ? ' hour' : ' hours') + (f.startAt ? ' from ' + f.startAt : '') + (f.quietFrom && f.quietTo ? ', not between ' + f.quietFrom + ' and ' + f.quietTo : '') : 'manual only');
       return parts.join(' · ');
     },
 

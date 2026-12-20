@@ -767,6 +767,13 @@ func (r *upgradeRunner) do() error {
 		if started > 0 && !r.t.NoPause && !r.sleep(time.Duration(r.s.DelaySeconds)*time.Second) {
 			break
 		}
+		if r.run.Auto && UpgradeInQuiet(r.s, r.now(), time.Local) {
+			left := plan.Searching - started
+			r.ur.update(func() {
+				r.run.Notes = append(r.run.Notes, fmt.Sprintf("Stopped at %s, where automatic runs pause until %s: %d left for the next run.", r.s.QuietFrom, r.s.QuietTo, left))
+			})
+			break
+		}
 		started++
 		r.ur.update(func() { r.run.Current = name })
 		outcome, err := r.searchItem(b, name)
