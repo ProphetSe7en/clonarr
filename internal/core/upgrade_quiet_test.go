@@ -49,9 +49,10 @@ func TestUpgradeQuietHours(t *testing.T) {
 		s  UpgradeSettings
 		ok bool
 	}{
-		{UpgradeSettings{QuietFrom: "17:00"}, false},
-		{UpgradeSettings{QuietFrom: "17:00", QuietTo: "17:00"}, false},
-		{UpgradeSettings{QuietFrom: "7pm", QuietTo: "23:00"}, false},
+		{UpgradeSettings{Auto: true, EveryHours: 6, QuietFrom: "17:00"}, false},
+		{UpgradeSettings{Auto: true, EveryHours: 6, QuietFrom: "17:00", QuietTo: "17:00"}, false},
+		{UpgradeSettings{Auto: true, EveryHours: 6, QuietFrom: "7pm", QuietTo: "23:00"}, false},
+		{UpgradeSettings{QuietFrom: "17:00"}, true},
 		{UpgradeSettings{Auto: true, EveryHours: 24, StartAt: "18:00", QuietFrom: "17:00", QuietTo: "23:00"}, false},
 		{UpgradeSettings{Auto: true, EveryHours: 24, StartAt: "12:00", QuietFrom: "17:00", QuietTo: "23:00"}, true},
 		{UpgradeSettings{QuietFrom: "22:00", QuietTo: "07:00"}, true},

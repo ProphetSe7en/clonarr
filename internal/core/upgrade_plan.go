@@ -374,7 +374,7 @@ func (s UpgradeSettings) Validate() error {
 			return fmt.Errorf("a start time needs an interval that fits a day: 1, 2, 3, 4, 6, 8, 12 or 24 hours")
 		}
 	}
-	if s.QuietFrom != "" || s.QuietTo != "" {
+	if s.Auto && (s.QuietFrom != "" || s.QuietTo != "") {
 		_, errF := time.Parse("15:04", s.QuietFrom)
 		_, errT := time.Parse("15:04", s.QuietTo)
 		if errF != nil || errT != nil {

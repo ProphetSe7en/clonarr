@@ -118,6 +118,9 @@ func UpgradeNotice(run *UpgradeRun, instanceName string) UpgradeRunNotice {
 		}
 		b.WriteString("\n")
 	}
+	if run.Paused != "" {
+		b.WriteString("\n" + run.Paused + "\n")
+	}
 	if run.Stopped != "" {
 		fmt.Fprintf(&b, "\n**Stopped:** %s\n", run.Stopped)
 	}

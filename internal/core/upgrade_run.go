@@ -259,6 +259,9 @@ type UpgradeRun struct {
 	StoppedAt string `json:"stoppedAt,omitempty"`
 	// Capped is how many of the batch were left because max grabs was hit.
 	Capped int `json:"capped,omitempty"`
+	// Paused says why an automatic run stopped early: the hours it should
+	// not run began.
+	Paused string `json:"paused,omitempty"`
 	// StartedOver: every item had been searched; the run started a new turn
 	// (or ended one: TurnDone).
 	StartedOver bool `json:"startedOver,omitempty"`
@@ -770,7 +773,8 @@ func (r *upgradeRunner) do() error {
 		if r.run.Auto && UpgradeInQuiet(r.s, r.now(), time.Local) {
 			left := plan.Searching - started
 			r.ur.update(func() {
-				r.run.Notes = append(r.run.Notes, fmt.Sprintf("Stopped at %s, where automatic runs pause until %s: %d left for the next run.", r.s.QuietFrom, r.s.QuietTo, left))
+				r.run.Paused = fmt.Sprintf("Stopped: automatic runs pause from %s to %s. %d left for the next run.", r.s.QuietFrom, r.s.QuietTo, left)
+				r.run.Notes = append(r.run.Notes, r.run.Paused)
 			})
 			break
 		}

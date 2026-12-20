@@ -1115,7 +1115,7 @@ func TestUpgradeRunStopsInQuietHours(t *testing.T) {
 	now := time.Now()
 	s := UpgradeSettings{Count: 2, QuietFrom: now.Add(-time.Hour).Format("15:04"), QuietTo: now.Add(time.Hour).Format("15:04")}
 	run := h.runAs(f, s, true)
-	if len(run.Searched) != 0 || len(run.Notes) == 0 || !strings.Contains(run.Notes[len(run.Notes)-1], "2 left") {
+	if len(run.Searched) != 0 || len(run.Notes) == 0 || !strings.Contains(run.Paused, "2 left") || !strings.Contains(UpgradeNotice(run, "A").Message, "pause from") {
 		t.Fatalf("auto: searched %v, notes %v", run.Searched, run.Notes)
 	}
 	if run = h.run(f, s); len(run.Searched) != 2 {

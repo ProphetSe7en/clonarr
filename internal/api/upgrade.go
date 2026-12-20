@@ -477,7 +477,7 @@ func (s *Server) upgradeDue(inst core.Instance) bool {
 			_ = s.Core.Library.SetUpgradeSchedule(inst.ID, sc)
 			return false
 		}
-		if core.UpgradeInQuiet(set, *sc.Next, time.Local) || core.UpgradeInQuiet(set, now, time.Local) {
+		if core.UpgradeInQuiet(set, *sc.Next, time.Local) || (!now.Before(*sc.Next) && core.UpgradeInQuiet(set, now, time.Local)) {
 			// Quiet hours set or moved since the time was saved: after them.
 			if t := core.UpgradeNextFrom(set, now, time.Local); !t.Equal(*sc.Next) {
 				sc.Next = &t
