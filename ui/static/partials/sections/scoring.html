@@ -69,6 +69,14 @@
                     x-text="sandbox[activeAppType].editOpen ? 'Close Editor' : 'Edit Scores'"></button>
           </div>
 
+          <!-- Scored formats the parsing instance lacks: Arr can never match them -->
+          <div x-show="(sandbox[activeAppType].missingCFs || []).length > 0"
+               style="margin:-4px 0 16px;padding:8px 12px;border-left:3px solid var(--accent-orange);background:var(--bg-card);font-size:13px;line-height:1.5;color:var(--text-muted)">
+            <span style="color:var(--accent-orange);font-weight:600" x-text="(sandbox[activeAppType].missingCFs || []).length + ((sandbox[activeAppType].missingCFs || []).length === 1 ? ' scored format is' : ' scored formats are') + ' not in ' + ((instancesOfType(activeAppType).find(i => i.id === sandbox[activeAppType].instanceId) || {}).name || 'this instance') + ','"></span>
+            so no release can match them here. Parse with an instance that has them, or add them to this one.
+            <div style="margin-top:2px;overflow-wrap:anywhere" x-text="(sandbox[activeAppType].missingCFs || []).join(', ')"></div>
+          </div>
+
           <!-- Quick Edit Panel -->
           <div x-show="sandbox[activeAppType].editOpen" style="margin-bottom:16px;border:1px solid var(--accent-orange);border-radius:6px;background:var(--bg-card);overflow:visible">
             <div style="padding:8px 14px;background:var(--bg-elevated-hover);display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--border-subtle)">

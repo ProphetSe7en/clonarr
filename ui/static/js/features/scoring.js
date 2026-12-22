@@ -21,11 +21,15 @@ export default {
       // Restore the "Simplify names" preference (per app type, per browser).
       try { sb.simplifyNames = localStorage.getItem('clonarr-sandbox-simplify-' + appType) === '1'; } catch (_) {}
       try { const w = parseInt(localStorage.getItem('clonarr-sb-col-release-' + appType) || '', 10); if (w >= 140 && w <= 1000) sb.colReleaseW = w; } catch (_) {}
-      // Default to first instance of this type
+      // The instance picked last time, else the first of this type.
       if (!sb.instanceId) {
         const insts = this.instancesOfType(appType);
-        if (insts.length > 0) sb.instanceId = insts[0].id;
+        let saved = '';
+        try { saved = localStorage.getItem('clonarr-sandbox-instance-' + appType) || ''; } catch (_) {}
+        const pick = insts.find(i => i.id === saved) || insts[0];
+        if (pick) sb.instanceId = pick.id;
       }
+      this.sandboxCheckMissingCFs(appType);
       // Load Prowlarr indexers if enabled and not loaded
       if (this.config.prowlarr?.enabled && sb.indexers.length === 0) {
         try {
@@ -36,11 +40,41 @@ export default {
     },
 
     async sandboxInstanceChanged(appType) {
-      // The test instance only decides which indexers/releases are queried.
-      // The score-against profiles (TRaSH, imported, and our own sync rules)
-      // are not Arr-instance profiles, so the list does not change here.
-      // Just re-score against the current selection.
-      this.rescoreSandbox(appType);
+      // The instance parses the titles, and the formats a title matches are
+      // that instance's formats. So the list is parsed again with the new
+      // instance before it is scored.
+      const sb = this.sandbox[appType];
+      try { localStorage.setItem('clonarr-sandbox-instance-' + appType, sb.instanceId || ''); } catch (_) {}
+      this.sandboxCheckMissingCFs(appType);
+      await this._reparseSandboxResults(appType);
+      await this.rescoreSandbox(appType);
+      this._sandboxPersistAll(appType);
+    },
+
+    // Scored formats in the profile that the parsing instance does not have.
+    // Arr's parse can only match formats it has, so these never match and the
+    // sandbox would show the release without them. Tier formats are left out:
+    // the sandbox adds those itself for the Tier placeholder groups.
+    async sandboxCheckMissingCFs(appType) {
+      const sb = this.sandbox[appType];
+      const inst = sb.instanceId, key = sb.profileKey;
+      if (!inst || !key) { sb.missingCFs = []; return; }
+      let missing = [];
+      try {
+        const [r, profileData] = await Promise.all([
+          fetch(`/api/instances/${inst}/cfs`),
+          this.fetchProfileScores(key, appType),
+        ]);
+        if (r.ok) {
+          const have = new Set(((await r.json()) || []).map(c => (c.name || '').toLowerCase()));
+          const scores = this.sandboxScoringProfile(appType, profileData).scores || [];
+          missing = scores
+            .filter(c => c.score && c.name && !have.has(c.name.toLowerCase()) && !/\btier\s*0*\d/i.test(c.name))
+            .map(c => c.name);
+        }
+      } catch (_) { /* no note when the check cannot run */ }
+      if (sb.instanceId !== inst || sb.profileKey !== key) return; // changed meanwhile
+      sb.missingCFs = missing;
     },
 
     sandboxTrashProfiles(appType) {
@@ -1174,6 +1208,7 @@ export default {
       // effect promptly without waiting for the current chunk to finish.
       const ac = new AbortController();
       sb.parseAbort = ac;
+      const inst = sb.instanceId; // the whole run parses with one instance
       // Each parse is one call against the Arr Parse API (a few ms each on a
       // healthy instance, parsed server-side with a small worker pool). Send
       // the titles in chunks rather than one giant request: a chunk stays
@@ -1201,7 +1236,7 @@ export default {
               r = await fetch('/api/scoring/parse/batch', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ instanceId: sb.instanceId, titles: chunk }),
+                body: JSON.stringify({ instanceId: inst, titles: chunk }),
                 signal: ac.signal
               });
             } catch (err) {
@@ -1243,6 +1278,9 @@ export default {
         }
         this.saveSandboxResults(appType);
         sb.bulkInput = '';
+        // "Parse with" was changed during the run: these rows came from the
+        // old instance, so parse the list again with the new one.
+        if (sb.instanceId !== inst) this._reparseSandboxResults(appType).then(() => this.rescoreSandbox(appType));
         const parts = [];
         if (scored.length > 0) parts.push(`${scored.length} title${scored.length === 1 ? '' : 's'} parsed`);
         if (setsAdded > 0) parts.push(`${setsAdded} score set${setsAdded === 1 ? '' : 's'} imported`);
@@ -1408,7 +1446,7 @@ export default {
       // reloads. Converging in-memory state now keeps every downstream
       // store self-consistent and the user's file shareable as-is.
       this._sandboxCleanGhostsInPlace(appType);
-      const resultsCache = (sb.results || []).map(r => ({ title: r.title, parsed: r.parsed, matchedCFs: r.matchedCFs, instanceScore: r.instanceScore }));
+      const resultsCache = (sb.results || []).map(r => ({ title: r.title, parsed: r.parsed, matchedCFs: r.matchedCFs, instanceScore: r.instanceScore, instanceId: r.instanceId }));
       try { localStorage.setItem('clonarr-sandbox-' + appType, JSON.stringify(resultsCache)); } catch (_) {}
       try {
         localStorage.setItem('clonarr-sandbox-sets-' + appType, JSON.stringify(sb.scoreSets || []));
@@ -1882,6 +1920,9 @@ export default {
               const cached = byTitle.get(title);
               if (cached) {
                 reconstructed.push(cached);
+                // Parsed by another instance (or before rows recorded which):
+                // its matches are that instance's formats, so parse it again.
+                if (sb.instanceId && cached.instanceId !== sb.instanceId) needParse.push(title);
               } else {
                 reconstructed.push({ title });
                 needParse.push(title);
@@ -2001,17 +2042,9 @@ export default {
     async _sandboxBatchParseAndMerge(appType, titles) {
       const sb = this.sandbox[appType];
       if (!sb || !sb.instanceId || !Array.isArray(titles) || titles.length === 0) return;
-      let fresh;
-      try {
-        const r = await fetch('/api/scoring/parse/batch', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ instanceId: sb.instanceId, titles }),
-        });
-        if (!r.ok) return;
-        fresh = await r.json();
-      } catch (_) { return; }
-      if (!Array.isArray(fresh)) return;
+      const inst = sb.instanceId;
+      const fresh = await this._sandboxParseTitles(inst, titles);
+      if (!fresh.length || sb.instanceId !== inst) return;
       let profileData = null;
       if (sb.profileKey) {
         try { profileData = await this.fetchProfileScores(sb.profileKey, appType); }
@@ -2019,17 +2052,40 @@ export default {
       }
       const byTitle = new Map();
       for (const r of fresh) {
-        if (r && typeof r.title === 'string') byTitle.set(r.title, r);
+        // A failed parse (no instanceId) leaves the row as it was.
+        if (r && typeof r.title === 'string' && r.instanceId) byTitle.set(r.title, r);
       }
       sb.results = (sb.results || []).map(res => {
         const refreshed = byTitle.get(res.title);
         if (!refreshed) return res;
-        return profileData ? this.applyScoring(refreshed, this.sandboxScoringProfile(appType, profileData)) : refreshed;
+        const merged = { ...res, ...refreshed };
+        return profileData ? this.applyScoring(merged, this.sandboxScoringProfile(appType, profileData)) : merged;
       });
+      if (sb.compareKey) this.rescoreCompare(appType);
       // Persist so the localStorage cache holds the fresh records for
       // the next instant-render. Server file already has the title
       // strings - this also makes the cache useful on next reload.
       this._sandboxPersistAll(appType);
+    },
+
+    // Parse titles with an instance in chunks (the batch endpoint takes at
+    // most 1000), keeping whatever parsed before a chunk failed.
+    async _sandboxParseTitles(instanceId, titles) {
+      const out = [];
+      for (let off = 0; off < titles.length; off += 500) {
+        try {
+          const r = await fetch('/api/scoring/parse/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ instanceId, titles: titles.slice(off, off + 500) }),
+          });
+          if (!r.ok) break;
+          const part = await r.json();
+          if (!Array.isArray(part)) break;
+          out.push(...part);
+        } catch (_) { break; }
+      }
+      return out;
     },
 
     _sandboxResolveActiveSet(sets, candidate) {
@@ -2190,6 +2246,7 @@ export default {
         sb.editOpen = false;
         // Re-score with original profile to undo edits
         await this.rescoreSandbox(appType);
+        this.sandboxCheckMissingCFs(appType);
         return;
       }
       if (!sb.profileKey) return;
@@ -2215,6 +2272,7 @@ export default {
       sb._addedCFDims = {};
       this.rescoreSandbox(appType);
       this.loadGenQualities(appType);
+      this.sandboxCheckMissingCFs(appType);
     },
 
     resetSandboxEdit(appType) {
@@ -2263,6 +2321,9 @@ export default {
       // A new array, so the memoized sort (keyed on the array) picks up the
       // new scores without a re-sort.
       sb.results = sb.results.map(res => this.applyScoring(res, modified));
+      // Formats added or turned off in the editor change what can be missing.
+      clearTimeout(this._sandboxMissingTimer);
+      this._sandboxMissingTimer = setTimeout(() => this.sandboxCheckMissingCFs(appType), 600);
     },
 
     _sandboxCFCache: {},
@@ -2512,24 +2573,21 @@ export default {
       if (!sb?.instanceId || !sb.results?.length) return;
       const titles = sb.results.map(r => r.title).filter(Boolean);
       if (titles.length === 0) return;
+      const inst = sb.instanceId;
       try {
-        const r = await fetch('/api/scoring/parse/batch', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ instanceId: sb.instanceId, titles })
+        const fresh = await this._sandboxParseTitles(inst, titles);
+        // The instance was changed while this ran: that change parses again.
+        if (!fresh.length || sb.instanceId !== inst) return;
+        // Update rows in place, keeping per-row flags (e.g. _selected) that
+        // aren't part of the parse output. A row whose parse failed (no
+        // instanceId) stays as it was, so a reload tries it again.
+        const byTitle = new Map();
+        for (const res of fresh) if (res && res.title && res.instanceId) byTitle.set(res.title, res);
+        sb.results = sb.results.map(old => {
+          const res = byTitle.get(old.title);
+          return res ? { ...old, ...res } : old;
         });
-        if (!r.ok) return;
-        const fresh = await r.json();
-        if (!Array.isArray(fresh)) return;
-        // Preserve any per-row selection flags (e.g. _selected) that
-        // live on the existing rows but aren't part of the parse output.
-        const byTitle = {};
-        for (const old of sb.results) byTitle[old.title] = old;
-        sb.results = fresh.map(res => {
-          const old = byTitle[res.title];
-          if (old) return { ...old, ...res };
-          return res;
-        });
+        this._sandboxPersistAll(appType);
       } catch (_) { /* leave existing results in place on error */ }
     },
 

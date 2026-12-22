@@ -137,6 +137,8 @@ type ScoringParseResult struct {
 	Parsed        ScoringParsedInfo  `json:"parsed"`
 	MatchedCFs    []ScoringMatchedCF `json:"matchedCFs"`
 	InstanceScore int                `json:"instanceScore"`
+	// The instance that parsed it: the matches are that instance's formats.
+	InstanceID string `json:"instanceId,omitempty"`
 }
 
 type ScoringParsedInfo struct {
@@ -414,6 +416,7 @@ func (s *Server) parseSingleRelease(inst core.Instance, title string) (*ScoringP
 		Parsed:        parsed,
 		MatchedCFs:    matchedCFs,
 		InstanceScore: raw.CustomFormatScore,
+		InstanceID:    inst.ID,
 	}, nil
 }
 
