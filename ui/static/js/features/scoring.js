@@ -883,11 +883,12 @@ export default {
         // so its codec auto-detection works. Default-select the axis CFs only.
         const scores = data.scores || [];
         const asel = {};
-        // Default-select every release axis except Repack / Proper ('modifier'):
-        // repack/proper variants multiply the title count without exercising any
-        // new scoring path most of the time, so they start off and the user can
-        // opt back in. (genAxisSelected treats only an explicit false as off.)
-        for (const s of scores) if (s.dim) asel[s.trashId] = (s.dim !== 'modifier');
+        // Default-select every release axis except Repack / Proper ('modifier')
+        // and No-RlsGroup: each adds a copy of every title (a repack, or one with
+        // no group) without exercising a new scoring path most of the time, so
+        // they start off and the user can opt back in from the picker.
+        // (genAxisSelected treats only an explicit false as off.)
+        for (const s of scores) if (s.dim) asel[s.trashId] = s.dim !== 'modifier' && !/^no-rlsgroup$/i.test(s.name || '');
         sb.genQualityItems = items;
         sb.genQualitySel = qsel;
         sb.genQualityExpand = {};
