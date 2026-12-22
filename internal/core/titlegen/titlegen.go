@@ -618,7 +618,8 @@ type GenStats struct {
 	Deduped    int `json:"deduped"`    // dropped as duplicate titles
 	BaseTitles int `json:"baseTitles"` // titles from the product (after skip + dedup)
 	TagTitles  int `json:"tagTitles"`  // one-each additive unwanted-tag titles
-	Total      int `json:"total"`      // BaseTitles + TagTitles
+	Packs      int `json:"packs"`      // season-pack copies (Sonarr, when asked for)
+	Total      int `json:"total"`      // BaseTitles + TagTitles + Packs
 }
 
 // Generate builds candidate release titles from the profile's CFs. Audio,

@@ -18,6 +18,7 @@ export default {
       // app type's full result set into memory, so opening Clonarr on any other
       // page stays cheap even for a large sandbox.
       this.loadSandboxResults(appType);
+      try { this.sandbox.sonarr.genSeasonPacks = localStorage.getItem('clonarr-sandbox-gen-packs') === '1'; } catch (_) {}
       // Restore the "Simplify names" preference (per app type, per browser).
       try { sb.simplifyNames = localStorage.getItem('clonarr-sandbox-simplify-' + appType) === '1'; } catch (_) {}
       try { const w = parseInt(localStorage.getItem('clonarr-sb-col-release-' + appType) || '', 10); if (w >= 140 && w <= 1000) sb.colReleaseW = w; } catch (_) {}
@@ -1014,13 +1015,14 @@ export default {
       const scores = this.genSelectedScores(appType);       // reactive deps (tracked by x-effect)
       const qualities = this.genSelectedQualities(appType); // reactive deps
       const profileKey = sb.profileKey;                     // reactive dep
+      const options = this.genOptions(appType);             // reactive dep
       if (!profileKey) { sb.genPreviewCount = null; sb.genPreviewStats = null; return; }
       clearTimeout(this._genPreviewTimer);
       this._genPreviewTimer = setTimeout(async () => {
         try {
           const r = await fetch('/api/scoring/generate-titles', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ appType, scores, qualities, options: {} }),
+            body: JSON.stringify({ appType, scores, qualities, options }),
           });
           if (!r.ok) { sb.genPreviewCount = null; sb.genPreviewStats = null; return; }
           const data = await r.json();
@@ -1042,7 +1044,18 @@ export default {
       if (s.skipped) str += ', minus ' + s.skipped.toLocaleString() + ' impossible';
       if (s.deduped) str += ', minus ' + s.deduped.toLocaleString() + ' duplicate';
       if (s.tagTitles) str += ', plus ' + s.tagTitles.toLocaleString() + ' unwanted-tag title' + (s.tagTitles === 1 ? '' : 's');
+      if (s.packs) str += ', plus ' + s.packs.toLocaleString() + ' season pack' + (s.packs === 1 ? '' : 's');
       return str + ' = ' + s.total.toLocaleString() + ' titles';
+    },
+
+    // Generator options sent with every generate call. Season packs: Sonarr
+    // also gets each title as a season pack (Series.S01...).
+    genOptions(appType) {
+      return appType === 'sonarr' ? { seasonPacks: !!this.sandbox.sonarr.genSeasonPacks } : {};
+    },
+    toggleGenSeasonPacks(on) {
+      this.sandbox.sonarr.genSeasonPacks = on;
+      try { localStorage.setItem('clonarr-sandbox-gen-packs', on ? '1' : ''); } catch (_) {}
     },
 
     genQualityGroupOn(appType, item) {
@@ -1101,7 +1114,7 @@ export default {
             appType,
             scores: this.genSelectedScores(appType),
             qualities: this.genSelectedQualities(appType),
-            options: {},
+            options: this.genOptions(appType),
           })
         });
         if (!r.ok) { this.showToast('Could not generate titles.', 'error', 6000); return; }

@@ -372,6 +372,11 @@
                     </div>
                   </span>
                 </template>
+                <label x-show="activeAppType === 'sonarr'" style="display:inline-flex;align-items:center;gap:6px;margin-left:12px;font-size:12px;color:var(--text-secondary);cursor:pointer;vertical-align:middle"
+                  x-tt="'Also make each title as a season pack (Series.S01...), for profiles that score packs and single episodes differently. Doubles the count.'">
+                  <input type="checkbox" :checked="sandbox.sonarr.genSeasonPacks" @change="toggleGenSeasonPacks($event.target.checked)">
+                  Season packs
+                </label>
                 <!-- Summary of what will be generated: reflects the pickers above and the
                      Score Editor. Generation scope only; scoring uses the full Score Editor. -->
                 <div style="margin-top:12px;border-top:1px solid var(--border-subtle);padding-top:10px">

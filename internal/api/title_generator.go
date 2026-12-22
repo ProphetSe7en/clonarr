@@ -36,6 +36,7 @@ func (s *Server) handleScoringGenerateTitles(w http.ResponseWriter, r *http.Requ
 			Allow1080pHDR       bool `json:"allow1080pHdr"`
 			Allow2160pX264      bool `json:"allow2160pX264"`
 			AllowLosslessStereo bool `json:"allowLosslessStereo"`
+			SeasonPacks         bool `json:"seasonPacks"` // Sonarr: a season-pack copy of each title
 		} `json:"options"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -158,6 +159,25 @@ func (s *Server) handleScoringGenerateTitles(w http.ResponseWriter, r *http.Requ
 	}
 
 	titles, stats := titlegen.GenerateWithStats(cfs, opts)
+	if req.AppType == "sonarr" && req.Options.SeasonPacks {
+		// The same releases as season packs, for profiles that score packs
+		// and episodes differently.
+		pack := opts
+		pack.Year = opts.PackYear
+		have := make(map[string]bool, len(titles))
+		for _, t := range titles {
+			have[t] = true
+		}
+		packs, _ := titlegen.GenerateWithStats(cfs, pack)
+		for _, t := range packs {
+			if !have[t] {
+				have[t] = true
+				titles = append(titles, t)
+				stats.Packs++
+			}
+		}
+		stats.Total = len(titles)
+	}
 	writeJSON(w, map[string]any{
 		"titles":         titles,
 		"generatableCFs": len(cfs),
