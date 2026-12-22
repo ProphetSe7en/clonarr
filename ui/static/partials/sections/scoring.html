@@ -372,6 +372,11 @@
                     </div>
                   </span>
                 </template>
+                <label style="display:inline-flex;align-items:center;gap:6px;margin-left:12px;font-size:12px;color:var(--text-secondary);cursor:pointer;vertical-align:middle"
+                  x-tt="'Start from an empty list: the generated titles replace the releases already in the list, instead of joining them.'">
+                  <input type="checkbox" :checked="sandbox[activeAppType].genReplace" @change="toggleGenReplace(activeAppType, $event.target.checked)">
+                  Replace the list
+                </label>
                 <label x-show="activeAppType === 'sonarr'" style="display:inline-flex;align-items:center;gap:6px;margin-left:12px;font-size:12px;color:var(--text-secondary);cursor:pointer;vertical-align:middle"
                   x-tt="'Also make each title as a season pack (Series.S01...), for profiles that score packs and single episodes differently. Doubles the count.'">
                   <input type="checkbox" :checked="sandbox.sonarr.genSeasonPacks" @change="toggleGenSeasonPacks($event.target.checked)">

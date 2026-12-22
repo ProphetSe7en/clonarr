@@ -19,6 +19,7 @@ export default {
       // page stays cheap even for a large sandbox.
       this.loadSandboxResults(appType);
       try { this.sandbox.sonarr.genSeasonPacks = localStorage.getItem('clonarr-sandbox-gen-packs') === '1'; } catch (_) {}
+      try { sb.genReplace = localStorage.getItem('clonarr-sandbox-gen-replace-' + appType) === '1'; } catch (_) {}
       // Restore the "Simplify names" preference (per app type, per browser).
       try { sb.simplifyNames = localStorage.getItem('clonarr-sandbox-simplify-' + appType) === '1'; } catch (_) {}
       try { const w = parseInt(localStorage.getItem('clonarr-sb-col-release-' + appType) || '', 10); if (w >= 140 && w <= 1000) sb.colReleaseW = w; } catch (_) {}
@@ -1054,6 +1055,10 @@ export default {
     genOptions(appType) {
       return appType === 'sonarr' ? { seasonPacks: !!this.sandbox.sonarr.genSeasonPacks } : {};
     },
+    toggleGenReplace(appType, on) {
+      this.sandbox[appType].genReplace = on;
+      try { localStorage.setItem('clonarr-sandbox-gen-replace-' + appType, on ? '1' : ''); } catch (_) {}
+    },
     toggleGenSeasonPacks(on) {
       this.sandbox.sonarr.genSeasonPacks = on;
       try { localStorage.setItem('clonarr-sandbox-gen-packs', on ? '1' : ''); } catch (_) {}
@@ -1143,7 +1148,7 @@ export default {
       const appType = this.genModal.appType;
       this.genModal.phase = 'progress';
       this.sandbox[appType].showBulk = true;
-      try { await this.sandboxParseBulk(appType); }
+      try { await this.sandboxParseBulk(appType, { replace: !!this.sandbox[appType].genReplace }); }
       finally { this.genModal.show = false; }
     },
     // Cancel the Generate-titles modal. In the confirm phase it just closes and
@@ -1173,7 +1178,9 @@ export default {
       }
     },
 
-    async sandboxParseBulk(appType) {
+    // opts.replace: the new titles replace the list instead of joining it
+    // (the generator's "Replace the list"). A cancelled run keeps the list.
+    async sandboxParseBulk(appType, opts = {}) {
       const sb = this.sandbox[appType];
       const raw = (sb.bulkInput || '').trim();
       if (!raw || !sb.instanceId) return;
@@ -1277,7 +1284,13 @@ export default {
         }
         const before = sb.results.length;
         if (scored.length > 0) {
-          sb.results = this._sandboxMergeNew(scored, sb.results);
+          if (opts.replace && !cancelled) {
+            sb.results = this._sandboxMergeNew(scored, []);
+            sb.activeScoreSet = '';
+            sb.filterToSelected = false;
+          } else {
+            sb.results = this._sandboxMergeNew(scored, sb.results);
+          }
         }
         const replaced = scored.length - (sb.results.length - before);
         // Import score sets after results so set.titles references new
