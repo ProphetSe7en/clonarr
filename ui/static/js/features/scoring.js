@@ -1243,9 +1243,9 @@ export default {
       try {
         let scored = [];
         let cancelled = false;
+        let failed = false; // a chunk Arr answered with an error
         if (lines.length > 0) {
           const rawResults = [];
-          let failed = false;
           for (let off = 0; off < lines.length; off += CHUNK) {
             if (ac.signal.aborted) { cancelled = true; break; }
             const chunk = lines.slice(off, off + CHUNK);
@@ -1282,9 +1282,12 @@ export default {
           scored = await Promise.all(rawResults.map(result => this.calculateScoring(result, appType)));
           if (cancelled) this.showToast(`Cancelled. Kept ${scored.length} title${scored.length === 1 ? '' : 's'} scored so far.`, 'info', 5000);
         }
-        const before = sb.results.length;
+        let before = sb.results.length;
         if (scored.length > 0) {
-          if (opts.replace && !cancelled) {
+          // Replace only after a complete run: a cancelled or failed one keeps
+          // the list (and the score sets that point into it).
+          if (opts.replace && !cancelled && !failed) {
+            before = 0; // nothing in the new list was there before
             sb.results = this._sandboxMergeNew(scored, []);
             sb.activeScoreSet = '';
             sb.filterToSelected = false;

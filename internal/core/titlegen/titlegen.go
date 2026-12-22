@@ -424,7 +424,7 @@ func nonZero(cfs []CF) []CF {
 // ("Tier1".."TierN"/"NoTier", which the scoring side maps back to the right tier
 // CF by source + resolution), a bad-group unwanted name ("YIFY", emitted as a
 // real release group so the LQ/Bad-Dual/... CF matches), or "" for a group-less
-// release (No-RlsGroup, or a profile with no tiers). One group per release, so
+// release (No-RlsGroup only). One group per release, so
 // tiers, bad groups and no-group are mutually exclusive values on this one axis.
 type context struct {
 	source, resolution, group string
@@ -733,7 +733,7 @@ func GenerateWithStats(cfs []CF, o Options) ([]string, GenStats) {
 		pack.Year = o.PackYear
 	}
 	var titles []string
-	seen := map[string]bool{} // a group-less No-RlsGroup value can coincide with a no-tier base pair
+	seen := map[string]bool{} // titles already made (an axis value can repeat a title)
 	var base *combo           // first clean release, reused for the additive-tag titles
 	for _, ctx := range contexts {
 		for _, a := range audio {
@@ -818,7 +818,7 @@ func unwantedTitles(base combo, tags []Unwanted, o Options) []string {
 		var title string
 		switch {
 		case u.Body != "":
-			title = o.Title + "." + o.Year + "." + u.Body
+			title = o.Title + "." + o.Year + "." + u.Body + "-NoTier" // a group, so No-RlsGroup does not match
 		case u.Codec != "":
 			bc := base
 			bc.vcodec = u.Codec // e.g. AV1 replaces the codec rather than appending
