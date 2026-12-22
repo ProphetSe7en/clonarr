@@ -337,9 +337,9 @@ func TestGenerate_QualityContextsWithTiers(t *testing.T) {
 	if !has("720p.HDTV") {
 		t.Error("expected an HDTV-720p title")
 	}
-	// HDTV has no tier CFs, so its titles must not carry tier placeholders.
+	// HDTV has no tier CFs, so its titles carry NoTier, never a TierN.
 	for _, ti := range titles {
-		if strings.Contains(ti, "HDTV") && strings.Contains(ti, "Tier") {
+		if strings.Contains(ti, "HDTV") && !strings.HasSuffix(ti, "-NoTier") {
 			t.Errorf("HDTV title should have no tier placeholder: %q", ti)
 		}
 	}
@@ -451,6 +451,23 @@ func TestGenerate_SonarrEpisodeAndPack(t *testing.T) {
 		pack := strings.Contains(ti, ".Extras")
 		if pack != strings.HasPrefix(ti, "Series.S01.") || (!pack && !strings.HasPrefix(ti, "Series.S01E01.")) {
 			t.Errorf("wrong season part: %s", ti)
+		}
+	}
+}
+
+// A quality with no tier formats still gets a group (NoTier): a release with
+// no group is No-RlsGroup's case, made only when that unwanted is picked.
+func TestGenerate_UntieredQualityUsesNoTier(t *testing.T) {
+	titles, _ := GenerateWithStats([]CF{{Name: "HDR", Score: 500, Dim: DimHDR}}, Options{
+		Qualities: []QualityCtx{{Source: "Bluray", Resolution: "1080p"}},
+		VCodecs:   []string{"h265"},
+	})
+	if len(titles) == 0 {
+		t.Fatal("no titles")
+	}
+	for _, x := range titles {
+		if !strings.HasSuffix(x, "-NoTier") {
+			t.Errorf("%s: want the NoTier group", x)
 		}
 	}
 }

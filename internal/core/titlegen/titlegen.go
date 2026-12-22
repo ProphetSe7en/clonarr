@@ -564,7 +564,9 @@ func buildContexts(groupCFs, resolutionCFs []CF, badGroups []string, o Options) 
 	for _, p := range basePairs(labels, resolutionCFs, o) {
 		mx := maxTierFor(p, labels)
 		if mx == 0 {
-			ctxs = append(ctxs, context{source: p.source, resolution: p.resolution, group: ""})
+			// No tier formats for this quality: still a release with a group
+			// (NoTier), so only No-RlsGroup makes a group-less one.
+			ctxs = append(ctxs, context{source: p.source, resolution: p.resolution, group: "NoTier"})
 		} else {
 			ctxs = append(ctxs, context{source: p.source, resolution: p.resolution, group: "NoTier"})
 			for t := 1; t <= mx; t++ {
