@@ -121,9 +121,9 @@ func upgradePlanWithin(c UpgradeReader, appType string, s UpgradeSettings, now t
 }
 
 // upgradeScoreBudget is how long reading episode files for the score order
-// may take, kept under the server's 30 s write timeout with room for the
-// other reads.
-const upgradeScoreBudget = 20 * time.Second
+// may take for the page. The page reads the plan in the background and asks
+// again until it is done, so this is not bound by a request's timeout.
+const upgradeScoreBudget = 4 * time.Minute
 
 // upgradeRunReadBudget is the same for a run, which no request waits on.
 const upgradeRunReadBudget = 10 * time.Minute

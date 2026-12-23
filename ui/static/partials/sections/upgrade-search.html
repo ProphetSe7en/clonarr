@@ -346,7 +346,7 @@
               <div class="up-dirty" x-show="upgradeDirty()">You have unsaved changes: save them to see the next run with them and search.</div>
               <div class="up-loading" x-show="upgradePlanLoading">
                 <span class="up-spinner" aria-hidden="true"></span>
-                <span x-text="upgradeSet && upgradeSet.order === 'score-lowest' ? 'Reading the library and the score of every file. This takes a few seconds.' : 'Reading the library…'"></span>
+                <span x-text="upgradeSet && upgradeSet.order === 'score-lowest' ? 'Reading the library and the score of every file. A big library takes a while.' : 'Reading the library…'"></span>
               </div>
               <div class="rn-error" x-show="upgradePlanError" x-text="upgradePlanError"></div>
 
@@ -453,7 +453,7 @@
                 <h2 id="up-confirm-title" class="modal-title">Search now?</h2>
                 <div class="up-loading" x-show="upgradeConfirmLoading">
                   <span class="up-spinner" aria-hidden="true"></span>
-                  <span x-text="upgradeSet && upgradeSet.order === 'score-lowest' ? 'Reading the list from the instance, with the score of every file. This takes a few seconds.' : 'Reading the list from the instance…'"></span>
+                  <span x-text="upgradeSet && upgradeSet.order === 'score-lowest' ? 'Reading the list from the instance, with the score of every file. A big library takes a while.' : 'Reading the list from the instance…'"></span>
                 </div>
                 <div class="rn-error" x-show="!upgradeConfirmLoading && upgradePlanError" x-text="upgradePlanError"></div>
                 <p class="up-help" x-show="!upgradeConfirmLoading && !!upgradeElsewhere()" x-text="'Upgrade Search is running on ' + upgradeElsewhere() + '. One search runs at a time on all instances: this one waits in line and starts when that one is done.'"></p>

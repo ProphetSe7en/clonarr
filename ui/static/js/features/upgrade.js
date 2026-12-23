@@ -358,9 +358,7 @@ export default {
         if (this.instanceStatus[it.id] === 'failed') { it.state = 'error'; it.error = 'not reachable'; continue; }
         it.state = 'loading';
         try {
-          const resp = await fetch('/api/instances/' + encodeURIComponent(it.id) + '/upgrade/plan');
-          const data = await resp.json().catch(() => ({}));
-          if (!resp.ok) throw new Error(data.error || ('no answer (' + resp.status + ')'));
+          const data = await this.fetchUpgradePlan(it.id, live);
           if (!live()) return;
           it.plan = data;
           it.state = 'done';
@@ -878,6 +876,24 @@ export default {
       }
     },
 
+    // Reads the plan of an instance. The server reads a big library in the
+    // background and answers {reading: true} until it is done, so this asks
+    // again every few seconds while live() still wants the answer.
+    async fetchUpgradePlan(id, live = () => true) {
+      const url = '/api/instances/' + encodeURIComponent(id) + '/upgrade/plan';
+      for (;;) {
+        const resp = await fetch(url);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          const err = new Error(data.error || ('The instance did not answer (' + resp.status + ')'));
+          err.status = resp.status;
+          throw err;
+        }
+        if (!data || !data.reading || !live()) return data;
+        await new Promise(res => setTimeout(res, 3000));
+      }
+    },
+
     async loadUpgradePlan() {
       const id = this.upgradeFor;
       if (!id) return;
@@ -889,9 +905,7 @@ export default {
       this.upgradePlanLoading = true;
       this.upgradePlanError = '';
       try {
-        const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/plan');
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(data.error || ('The instance did not answer in time (' + resp.status + ')'));
+        const data = await this.fetchUpgradePlan(id, current);
         if (current()) {
           this.upgradePlan = data;
           this._upgradePlanAt = Date.now();

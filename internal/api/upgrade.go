@@ -181,18 +181,100 @@ func (s *Server) handleUpgradePlan(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("upgrade: read the state for %s: %v", inst.ID, err)
 	}
-	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
-	plan, err := core.UpgradePlanFor(client, inst.Type, set, time.Now().UTC(), st)
-	if err != nil {
+	j := s.upgradePlanJobFor(inst, set, st)
+	select {
+	case <-j.done:
+	case <-time.After(upgradePlanWait):
+		writeJSON(w, map[string]bool{"reading": true})
+		return
+	case <-r.Context().Done():
+		return
+	}
+	if j.err != nil {
 		var se *core.UpgradeSettingsError
-		if errors.As(err, &se) {
+		if errors.As(j.err, &se) {
 			writeError(w, http.StatusUnprocessableEntity, "Check the settings: "+se.Error())
 			return
 		}
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeError(w, http.StatusBadGateway, j.err.Error())
 		return
 	}
-	writeJSON(w, plan)
+	writeJSON(w, j.plan)
+}
+
+// upgradePlanJob is a plan being read, or just read. The read runs on its
+// own, as the Overview's does, so a big library is not cut off by the
+// server's write timeout: the page asks again until it is done.
+type upgradePlanJob struct {
+	set  string // the Arr and settings it was read for
+	key  string // set, and the state
+	done chan struct{}
+	plan *core.UpgradePlan
+	err  error
+	at   time.Time
+}
+
+var upgradePlanJobs = struct {
+	sync.Mutex
+	m map[string]*upgradePlanJob
+}{m: map[string]*upgradePlanJob{}}
+
+// upgradePlanWait is how long a request waits for the read before it
+// answers {reading: true}, well under the server's write timeout.
+var upgradePlanWait = 20 * time.Second
+
+// upgradePlanKept is how long a finished plan is served to the requests
+// that follow it, long enough for a page that asks again every few seconds.
+const upgradePlanKept = 30 * time.Second
+
+// upgradePlanJobFor returns the read in progress for these settings, or one
+// that just ended for these settings and state, or starts a new one. A read
+// in progress is not started over for a new state: a run changes the state
+// often, and a plan of a big library would then never finish.
+func (s *Server) upgradePlanJobFor(inst core.Instance, set core.UpgradeSettings, st core.UpgradeState) *upgradePlanJob {
+	sk, _ := json.Marshal(struct {
+		Arr core.LibraryIdentity
+		Set core.UpgradeSettings
+	}{core.IdentityOf(inst), set})
+	stk, _ := json.Marshal(st)
+	setKey := string(sk)
+	key := setKey + string(stk)
+	upgradePlanJobs.Lock()
+	defer upgradePlanJobs.Unlock()
+	for id, j := range upgradePlanJobs.m {
+		select {
+		case <-j.done:
+			if time.Since(j.at) > upgradePlanKept {
+				delete(upgradePlanJobs.m, id)
+			}
+		default:
+		}
+	}
+	if j := upgradePlanJobs.m[inst.ID]; j != nil && j.set == setKey {
+		select {
+		case <-j.done:
+			if j.key == key {
+				return j
+			}
+		default:
+			return j
+		}
+	}
+	j := &upgradePlanJob{set: setKey, key: key, done: make(chan struct{})}
+	upgradePlanJobs.m[inst.ID] = j
+	go func() {
+		defer close(j.done)
+		defer func() {
+			if p := recover(); p != nil {
+				j.err = errors.New("the read stopped unexpectedly")
+				log.Printf("upgrade: plan for %s panicked: %v", inst.Name, p)
+			}
+			j.at = time.Now()
+		}()
+		client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+		j.plan, j.err = core.UpgradePlanFor(client, inst.Type, set, time.Now().UTC(), st)
+	}()
+	return j
 }
 
 // --- Runs: these search through the Arr and tag what was searched ---

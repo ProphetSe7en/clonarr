@@ -389,7 +389,7 @@ export default {
       try { out.run = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/run'); } catch (e) { out.run = null; }
       const planFor = out.run ? (out.run.id || '') + '|' + (out.run.finished || '') : '';
       if (force || !cur.plan || cur.planFor !== planFor || Date.now() - cur.planAt > 1800000) {
-        try { out.plan = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/plan'); out.planError = ''; }
+        try { out.plan = await this.fetchUpgradePlan(id, () => this.ovEpoch(id) === epoch); out.planError = ''; }
         catch (e) { out.plan = null; out.planError = e.status === 409 ? 'setup' : errText(e); }
         out.planFor = planFor;
         out.planAt = Date.now();
