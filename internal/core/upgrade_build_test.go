@@ -141,7 +141,7 @@ func TestBuildUpgradePlanScoresOnlyThePool(t *testing.T) {
 // outliving the request.
 func TestUpgradeEpisodeFilesDeadline(t *testing.T) {
 	f := &fakeUpgradeReader{}
-	_, err := upgradeEpisodeFiles(f, []int{1, 2, 3}, time.Now().Add(-time.Second))
+	_, err := upgradeEpisodeFiles(f, []int{1, 2, 3}, time.Now().Add(-time.Second), nil)
 	if err == nil || f.episodeCalls != 0 {
 		t.Errorf("want an error and no reads past the deadline: %v, %d calls", err, f.episodeCalls)
 	}

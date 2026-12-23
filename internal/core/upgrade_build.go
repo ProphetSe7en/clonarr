@@ -36,12 +36,19 @@ func BuildUpgradePlan(c UpgradeReader, appType string, s UpgradeSettings, now ti
 // UpgradePlanFor is BuildUpgradePlan given what earlier runs left: what they
 // searched in part goes first.
 func UpgradePlanFor(c UpgradeReader, appType string, s UpgradeSettings, now time.Time, st UpgradeState) (*UpgradePlan, error) {
-	return upgradePlanWithin(c, appType, s, now, st, upgradeScoreBudget)
+	return UpgradePlanShowing(c, appType, s, now, st, nil)
 }
 
-// upgradePlanWithin is UpgradePlanFor with budget as the most time reading
-// episode files may take: short for the page, longer for a run.
-func upgradePlanWithin(c UpgradeReader, appType string, s UpgradeSettings, now time.Time, st UpgradeState, budget time.Duration) (*UpgradePlan, error) {
+// UpgradePlanShowing is UpgradePlanFor that keeps p up to date with how far
+// the read has come.
+func UpgradePlanShowing(c UpgradeReader, appType string, s UpgradeSettings, now time.Time, st UpgradeState, p *UpgradeProgress) (*UpgradePlan, error) {
+	return upgradePlanWithin(c, appType, s, now, st, upgradeScoreBudget, p)
+}
+
+// upgradePlanWithin is UpgradePlanShowing with budget as the most time
+// reading episode files may take: short for the page, longer for a run. p
+// may be nil.
+func upgradePlanWithin(c UpgradeReader, appType string, s UpgradeSettings, now time.Time, st UpgradeState, budget time.Duration, p *UpgradeProgress) (*UpgradePlan, error) {
 	in := UpgradeInput{AppType: appType, Now: now, Begun: st.begun(), ReadBudget: budget}
 	if u := st.Searching; u != nil && len(u.Left) == 0 {
 		in.Finishing = u.ID
@@ -49,25 +56,37 @@ func upgradePlanWithin(c UpgradeReader, appType string, s UpgradeSettings, now t
 	var err error
 	switch appType {
 	case "radarr":
+		p.Step("Reading the movies")
 		movies, err := c.ListMovies()
 		if err != nil {
 			return nil, err
 		}
 		in.Items = UpgradeItemsFromMovies(movies, now)
 		in.Files = func(ids []int) ([]UpgradePlanFile, error) {
-			files, err := c.ListMovieFiles(ids)
+			p.Count("Reading the files", "movies", len(ids))
+			files, err := upgradeMovieFiles(c, ids, p)
 			if err != nil {
 				return nil, err
 			}
 			return UpgradeFilesFromMovies(files), nil
 		}
 	case "sonarr":
+		p.Step("Reading the series")
 		series, err := c.ListSeries()
 		if err != nil {
 			return nil, err
 		}
 		in.Items = UpgradeItemsFromSeries(series, now)
-		in.Episodes = c.ListEpisodes
+		counting := false
+		in.Episodes = func(id int) ([]arr.ArrEpisode, error) {
+			if !counting {
+				counting = true
+				p.Count("Reading the episodes", "series", 0)
+			}
+			eps, err := c.ListEpisodes(id)
+			p.Add(1)
+			return eps, err
+		}
 		withFiles := map[int]bool{}
 		for _, se := range series {
 			withFiles[se.ID] = se.Statistics != nil && se.Statistics.EpisodeFileCount > 0
@@ -79,7 +98,8 @@ func upgradePlanWithin(c UpgradeReader, appType string, s UpgradeSettings, now t
 					want = append(want, id)
 				}
 			}
-			files, err := upgradeEpisodeFiles(c, want, time.Now().Add(budget))
+			p.Count("Reading the files", "series", len(want))
+			files, err := upgradeEpisodeFiles(c, want, time.Now().Add(budget), p)
 			if err != nil {
 				return nil, err
 			}
@@ -88,6 +108,7 @@ func upgradePlanWithin(c UpgradeReader, appType string, s UpgradeSettings, now t
 	default:
 		return nil, fmt.Errorf("unknown app type %q", appType)
 	}
+	p.Step("Reading the tags and quality profiles")
 	if in.Tags, err = c.ListTags(); err != nil {
 		return nil, err
 	}
@@ -99,6 +120,7 @@ func upgradePlanWithin(c UpgradeReader, appType string, s UpgradeSettings, now t
 		if s.Mode == UpgradeModeMissing {
 			list = arr.WantedMissing
 		}
+		p.Step("Reading the Wanted list")
 		var records []arr.ArrWantedRecord
 		for _, mon := range upgradeMonitoredValues(s.Monitored) {
 			r, err := c.ListWanted(list, mon)
@@ -109,6 +131,7 @@ func upgradePlanWithin(c UpgradeReader, appType string, s UpgradeSettings, now t
 		}
 		in.Wanted = UpgradeWantedFrom(appType, records)
 	}
+	p.Step("Reading the queue")
 	if in.Queue, err = c.ListQueue(); err != nil {
 		return nil, err
 	}
@@ -128,12 +151,60 @@ const upgradeScoreBudget = 4 * time.Minute
 // upgradeRunReadBudget is the same for a run, which no request waits on.
 const upgradeRunReadBudget = 10 * time.Minute
 
-// upgradeScoreWorkers is how many series' episode files are read at once.
+// upgradeFileBatch is how many movies' files are read per call, so the page
+// can count them as they come.
+const upgradeFileBatch = 100
+
+// upgradeScoreWorkers is how many reads of files run at once: series'
+// episode files, or batches of movies' files.
 const upgradeScoreWorkers = 4
+
+// upgradeMovieFiles reads the files of the given movies, a batch per call
+// and a few calls at a time.
+func upgradeMovieFiles(c UpgradeReader, ids []int, p *UpgradeProgress) ([]arr.ArrMovieFile, error) {
+	var (
+		mu    sync.Mutex
+		out   []arr.ArrMovieFile
+		first error
+		wg    sync.WaitGroup
+	)
+	jobs := make(chan []int)
+	for w := 0; w < upgradeScoreWorkers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for batch := range jobs {
+				mu.Lock()
+				stop := first != nil
+				mu.Unlock()
+				if stop {
+					continue
+				}
+				f, err := c.ListMovieFiles(batch)
+				mu.Lock()
+				if err != nil && first == nil {
+					first = err
+				}
+				out = append(out, f...)
+				mu.Unlock()
+				p.Add(len(batch))
+			}
+		}()
+	}
+	for start := 0; start < len(ids); start += upgradeFileBatch {
+		jobs <- ids[start:min(start+upgradeFileBatch, len(ids))]
+	}
+	close(jobs)
+	wg.Wait()
+	if first != nil {
+		return nil, first
+	}
+	return out, nil
+}
 
 // upgradeEpisodeFiles reads the episode files of the given series, a few at
 // a time, and gives up past deadline rather than outlive the request.
-func upgradeEpisodeFiles(c UpgradeReader, ids []int, deadline time.Time) ([]arr.ArrEpisodeFile, error) {
+func upgradeEpisodeFiles(c UpgradeReader, ids []int, deadline time.Time, p *UpgradeProgress) ([]arr.ArrEpisodeFile, error) {
 	var (
 		mu    sync.Mutex
 		out   []arr.ArrEpisodeFile
@@ -159,6 +230,7 @@ func upgradeEpisodeFiles(c UpgradeReader, ids []int, deadline time.Time) ([]arr.
 				}
 				out = append(out, f...)
 				mu.Unlock()
+				p.Add(1)
 			}
 		}()
 	}

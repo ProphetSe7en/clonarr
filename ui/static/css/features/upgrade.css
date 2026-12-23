@@ -49,6 +49,7 @@
 .up-spinner { width: 14px; height: 14px; border: 2px solid var(--border-subtle); border-top-color: var(--accent-blue-strong); border-radius: 50%; animation: up-spin 0.8s linear infinite; flex: none; }
 @keyframes up-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .up-spinner { animation: none; } }
+.up-read-bar { max-width: 420px; margin: -4px 0 10px; }
 .up-result { padding: 8px 10px; margin-top: 6px; border: 1px solid var(--border-subtle); border-left: 3px solid var(--border-subtle); border-radius: 6px; background: var(--bg-page); font-size: 13px; }
 .up-result-grabbed { border-left-color: var(--accent-green); }
 .up-result-not-done { border-left-color: var(--accent-red); }

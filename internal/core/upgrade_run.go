@@ -660,7 +660,7 @@ func (r *upgradeRunner) do() error {
 	}
 
 	// 4. The batch.
-	plan, err := upgradePlanWithin(r.w, r.appType, r.s, r.now().UTC(), r.state, upgradeRunReadBudget)
+	plan, err := upgradePlanWithin(r.w, r.appType, r.s, r.now().UTC(), r.state, upgradeRunReadBudget, nil)
 	if err != nil {
 		return err
 	}

@@ -185,7 +185,7 @@ func (s *Server) handleUpgradePlan(w http.ResponseWriter, r *http.Request) {
 	select {
 	case <-j.done:
 	case <-time.After(upgradePlanWait):
-		writeJSON(w, map[string]bool{"reading": true})
+		writeJSON(w, upgradePlanReading{Reading: true, Progress: j.progress.View(), Seconds: int(time.Since(j.started).Seconds())})
 		return
 	case <-r.Context().Done():
 		return
@@ -206,11 +206,13 @@ func (s *Server) handleUpgradePlan(w http.ResponseWriter, r *http.Request) {
 // own, as the Overview's does, so a big library is not cut off by the
 // server's write timeout: the page asks again until it is done.
 type upgradePlanJob struct {
-	set  string // the Arr and settings it was read for
-	done chan struct{}
-	plan *core.UpgradePlan
-	err  error
-	at   time.Time
+	set      string // the Arr and settings it was read for
+	started  time.Time
+	progress *core.UpgradeProgress
+	done     chan struct{}
+	plan     *core.UpgradePlan
+	err      error
+	at       time.Time
 }
 
 var upgradePlanJobs = struct {
@@ -218,9 +220,19 @@ var upgradePlanJobs = struct {
 	m map[string]*upgradePlanJob
 }{m: map[string]*upgradePlanJob{}}
 
+// upgradePlanReading is the answer while the plan is still being read: how
+// far it has come, and for how long it has been reading.
+type upgradePlanReading struct {
+	Reading  bool                     `json:"reading"`
+	Progress core.UpgradeProgressView `json:"progress"`
+	Seconds  int                      `json:"seconds"`
+}
+
 // upgradePlanWait is how long a request waits for the read before it
-// answers {reading: true}, well under the server's write timeout.
-var upgradePlanWait = 20 * time.Second
+// answers {reading: true} with how far it has come. The page asks again at
+// once, so it sees the read move every few seconds; a small library is done
+// within the first wait.
+var upgradePlanWait = 3 * time.Second
 
 // upgradePlanKept is how long a finished plan is kept for the page that
 // asked for it, which asks again every few seconds (?poll=1).
@@ -263,7 +275,7 @@ func (s *Server) upgradePlanJobFor(inst core.Instance, set core.UpgradeSettings,
 			return j
 		}
 	}
-	j := &upgradePlanJob{set: setKey, done: make(chan struct{})}
+	j := &upgradePlanJob{set: setKey, started: time.Now(), progress: &core.UpgradeProgress{}, done: make(chan struct{})}
 	upgradePlanJobs.m[inst.ID] = j
 	go func() {
 		defer close(j.done)
@@ -275,7 +287,7 @@ func (s *Server) upgradePlanJobFor(inst core.Instance, set core.UpgradeSettings,
 			j.at = time.Now()
 		}()
 		client := core.NewArrClientFor(inst, s.Core.HTTPClient)
-		j.plan, j.err = core.UpgradePlanFor(client, inst.Type, set, time.Now().UTC(), st)
+		j.plan, j.err = core.UpgradePlanShowing(client, inst.Type, set, time.Now().UTC(), st, j.progress)
 	}()
 	return j
 }

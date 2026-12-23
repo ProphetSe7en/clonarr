@@ -47,6 +47,7 @@ export default {
     // When the shown plan was read, and with which saved settings.
     _upgradePlanAt: 0,
     _upgradePlanKey: '',
+    upgradePlanRead: null, // how far the plan read has come, while it reads
     upgradeRun: null,
     upgradeConfirm: false,
     upgradeConfirmLoading: false,
@@ -345,7 +346,7 @@ export default {
     async upgradeShowNextAll() {
       const req = ++this._upgradeNextAllReq;
       const list = this.instancesOfType(this.activeAppType);
-      this.upgradeNextAll = { open: true, loading: true, items: list.map(inst => ({ id: inst.id, name: inst.name, state: 'waiting', plan: null, error: '' })) };
+      this.upgradeNextAll = { open: true, loading: true, items: list.map(inst => ({ id: inst.id, name: inst.name, state: 'waiting', plan: null, error: '', read: null })) };
       const live = () => this._upgradeNextAllReq === req && this.upgradeNextAll.open;
       // Which instances are set up comes from the summary: read it first.
       if (list.some(i => this.upgradeSum(i.id).loading)) await this.loadUpgradeSummary(this.activeAppType);
@@ -358,7 +359,7 @@ export default {
         if (this.instanceStatus[it.id] === 'failed') { it.state = 'error'; it.error = 'not reachable'; continue; }
         it.state = 'loading';
         try {
-          const data = await this.fetchUpgradePlan(it.id, live);
+          const data = await this.fetchUpgradePlan(it.id, live, d => { if (live()) it.read = d; });
           if (!live()) return;
           it.plan = data;
           it.state = 'done';
@@ -877,9 +878,11 @@ export default {
     },
 
     // Reads the plan of an instance. The server reads a big library in the
-    // background and answers {reading: true} until it is done, so this asks
-    // again every few seconds while live() still wants the answer.
-    async fetchUpgradePlan(id, live = () => true) {
+    // background: each request waits a few seconds and then answers
+    // {reading: true, progress, seconds} until it is done, so this asks again
+    // while live() still wants the answer, and hands each answer to
+    // onProgress.
+    async fetchUpgradePlan(id, live = () => true, onProgress = null) {
       const url = '/api/instances/' + encodeURIComponent(id) + '/upgrade/plan';
       for (let poll = false; ; poll = true) {
         const resp = await fetch(poll ? url + '?poll=1' : url);
@@ -890,8 +893,35 @@ export default {
           throw err;
         }
         if (!data || !data.reading || !live()) return data;
-        await new Promise(res => setTimeout(res, 3000));
+        if (onProgress) onProgress(data);
+        await new Promise(res => setTimeout(res, 250));
       }
+    },
+
+    // The line under the spinner while a plan is read: the step and how long
+    // it has been reading, or fallback before the first answer.
+    upgradeReadText(r, fallback) {
+      if (!r || !r.progress || !r.progress.step) return fallback;
+      const p = r.progress;
+      let t = p.step;
+      if (!p.total && p.done) t += ': ' + p.done.toLocaleString() + ' ' + p.unit;
+      t += '…';
+      const s = r.seconds || 0;
+      if (s >= 3) t += ' ' + (s >= 60 ? Math.floor(s / 60) + ' min ' + (s % 60) + ' s' : s + ' s');
+      return t;
+    },
+
+    // Percent done when the step has a known count, else null.
+    upgradeReadPct(r) {
+      const p = r && r.progress;
+      if (!p || !p.total) return null;
+      return Math.min(100, Math.floor(((p.done || 0) / p.total) * 100));
+    },
+
+    upgradeReadCount(r) {
+      const p = r && r.progress;
+      if (!p || !p.total) return '';
+      return (p.done || 0).toLocaleString() + ' of ' + p.total.toLocaleString() + ' ' + p.unit + ' · ' + this.upgradeReadPct(r) + '%';
     },
 
     async loadUpgradePlan() {
@@ -903,9 +933,10 @@ export default {
       const current = () => this._upgradePlanReq === req && this.upgradeFor === id;
       const key = id + '|' + this._upgradeSaved;
       this.upgradePlanLoading = true;
+      this.upgradePlanRead = null;
       this.upgradePlanError = '';
       try {
-        const data = await this.fetchUpgradePlan(id, current);
+        const data = await this.fetchUpgradePlan(id, current, d => { if (current()) this.upgradePlanRead = d; });
         if (current()) {
           this.upgradePlan = data;
           this._upgradePlanAt = Date.now();
@@ -917,7 +948,7 @@ export default {
           this.upgradePlanError = e.message;
         }
       } finally {
-        if (current()) this.upgradePlanLoading = false;
+        if (current()) { this.upgradePlanLoading = false; this.upgradePlanRead = null; }
       }
     },
 

@@ -67,9 +67,14 @@ func TestUpgradePlanReadsInBackground(t *testing.T) {
 	if code, out := get(""); code != 200 || out["reading"] != true {
 		t.Fatalf("first request = %d %v, want 200 reading", code, out)
 	}
-	// A new request while the read is in progress joins it.
-	if code, out := get(""); code != 200 || out["reading"] != true {
+	// A new request while the read is in progress joins it, and says how
+	// far it has come: at the files, none of the one movie read yet.
+	code, out := get("")
+	if code != 200 || out["reading"] != true {
 		t.Fatalf("second request = %d %v, want 200 reading", code, out)
+	}
+	if pr, _ := out["progress"].(map[string]any); pr["step"] != "Reading the files" || pr["total"] != 1.0 || pr["unit"] != "movies" || pr["done"] != nil {
+		t.Fatalf("progress = %v, want the files step with 0 of 1 movies", out["progress"])
 	}
 	release <- struct{}{}
 	// The read ends between two polls: the next poll gets it.
@@ -89,7 +94,7 @@ func TestUpgradePlanReadsInBackground(t *testing.T) {
 		}
 		break
 	}
-	code, out := get("?poll=1")
+	code, out = get("?poll=1")
 	if code != 200 || out["reading"] == true || out["pool"] == nil {
 		t.Fatalf("poll after the read = %d %v, want the plan", code, out)
 	}

@@ -346,8 +346,9 @@
               <div class="up-dirty" x-show="upgradeDirty()">You have unsaved changes: save them to see the next run with them and search.</div>
               <div class="up-loading" x-show="upgradePlanLoading">
                 <span class="up-spinner" aria-hidden="true"></span>
-                <span x-text="upgradeSet && upgradeSet.order === 'score-lowest' ? 'Reading the library and the score of every file. A big library takes a while.' : 'Reading the library…'"></span>
+                <span x-text="upgradeReadText(upgradePlanRead, upgradeSet && upgradeSet.order === 'score-lowest' ? 'Reading the library and the score of every file. A big library takes a while.' : 'Reading the library…')"></span>
               </div>
+              <div class="rn-progress up-read-bar" x-show="upgradePlanLoading && upgradeReadPct(upgradePlanRead) !== null"><div class="rn-progress-bar" :style="{ width: (upgradeReadPct(upgradePlanRead) || 0) + '%' }"></div><span class="rn-progress-text" x-text="upgradeReadCount(upgradePlanRead)"></span></div>
               <div class="rn-error" x-show="upgradePlanError" x-text="upgradePlanError"></div>
 
               <template x-if="upgradePlan && !upgradePlanLoading">
@@ -453,8 +454,9 @@
                 <h2 id="up-confirm-title" class="modal-title">Search now?</h2>
                 <div class="up-loading" x-show="upgradeConfirmLoading">
                   <span class="up-spinner" aria-hidden="true"></span>
-                  <span x-text="upgradeSet && upgradeSet.order === 'score-lowest' ? 'Reading the list from the instance, with the score of every file. A big library takes a while.' : 'Reading the list from the instance…'"></span>
+                  <span x-text="upgradeReadText(upgradePlanRead, upgradeSet && upgradeSet.order === 'score-lowest' ? 'Reading the list from the instance, with the score of every file. A big library takes a while.' : 'Reading the list from the instance…')"></span>
                 </div>
+                <div class="rn-progress up-read-bar" x-show="upgradeConfirmLoading && upgradeReadPct(upgradePlanRead) !== null"><div class="rn-progress-bar" :style="{ width: (upgradeReadPct(upgradePlanRead) || 0) + '%' }"></div><span class="rn-progress-text" x-text="upgradeReadCount(upgradePlanRead)"></span></div>
                 <div class="rn-error" x-show="!upgradeConfirmLoading && upgradePlanError" x-text="upgradePlanError"></div>
                 <p class="up-help" x-show="!upgradeConfirmLoading && !!upgradeElsewhere()" x-text="'Upgrade Search is running on ' + upgradeElsewhere() + '. One search runs at a time on all instances: this one waits in line and starts when that one is done.'"></p>
                 <p class="up-help" x-show="!upgradeConfirmLoading && !upgradePlanError && upgradePlan && (upgradePlan.skipped || !(upgradePlan.searching || upgradePlan.tagging))"
@@ -515,7 +517,8 @@
               <div class="up-next-all-item">
                 <div class="up-next-all-name" x-text="it.name"></div>
                 <div class="rn-muted" x-show="it.state === 'waiting'">Waiting…</div>
-                <div class="up-loading" x-show="it.state === 'loading'"><span class="up-spinner" aria-hidden="true"></span><span>Reading the library…</span></div>
+                <div class="up-loading" x-show="it.state === 'loading'"><span class="up-spinner" aria-hidden="true"></span><span x-text="upgradeReadText(it.read, 'Reading the library…')"></span></div>
+                <div class="rn-progress up-read-bar" x-show="it.state === 'loading' && upgradeReadPct(it.read) !== null"><div class="rn-progress-bar" :style="{ width: (upgradeReadPct(it.read) || 0) + '%' }"></div><span class="rn-progress-text" x-text="upgradeReadCount(it.read)"></span></div>
                 <div class="rn-muted" x-show="it.state === 'unset'">Not set up.</div>
                 <div class="rn-error" x-show="it.state === 'error'" x-text="'Could not read it: ' + it.error"></div>
                 <template x-if="it.state === 'done' && it.plan">
