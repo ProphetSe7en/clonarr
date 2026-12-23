@@ -385,6 +385,15 @@ export default {
       const cur = this.ovUp[id] || {};
       this.ovUp = { ...this.ovUp, [id]: { ...cur, loading: true } };
       const out = { ...cur, loading: false };
+      // An instance without Upgrade Search set up has no plan to read. The
+      // summary (clonarr's own files, no Arr) says which are set up.
+      await this.loadUpgradeSummary(this.ovApp());
+      if (this.ovEpoch(id) !== epoch) return;
+      const sum = this.ovUpSum(id);
+      if (sum && !sum.configured && !sum.error) {
+        this.ovUp = { ...this.ovUp, [id]: { loading: false, state: null, run: null, plan: null, planError: 'setup' } };
+        return;
+      }
       try { out.state = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/state'); } catch (e) { out.state = null; }
       try { out.run = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/run'); } catch (e) { out.run = null; }
       const planFor = out.run ? (out.run.id || '') + '|' + (out.run.finished || '') : '';
@@ -860,6 +869,21 @@ export default {
 
     // --- Upgrade Search card: a ring of how far this turn has come ---
     ovUpFor() { return this.ovScopeInstances().map(i => ({ inst: i, d: this.ovUp[i.id] || {} })); },
+    // The Upgrade Search summary entry of an instance, or null while unknown.
+    ovUpSum(id) {
+      const list = this.upgradeSummary[this.ovApp()];
+      return list ? (list.find(e => e.instanceId === id) || null) : null;
+    },
+    // Which instances the card counts, when it looks at more than one: the
+    // ones with Upgrade Search set up.
+    ovUpWhich() {
+      const scope = this.ovScopeInstances();
+      if (scope.length < 2 || !this.upgradeSummary[this.ovApp()]) return '';
+      const set = scope.filter(i => { const e = this.ovUpSum(i.id); return e && e.configured; });
+      if (!set.length) return '';
+      const names = set.length <= 3 ? set.map(i => i.name).join(', ') : set.length + ' instances';
+      return set.length === scope.length ? names : names + ' (' + set.length + ' of ' + scope.length + ' set up)';
+    },
     ovUpRunning() {
       return this.ovUpFor().find(x => x.d.run && x.d.run.running) || null;
     },
