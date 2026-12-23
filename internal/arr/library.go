@@ -11,6 +11,7 @@ package arr
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -24,12 +25,17 @@ func (c *ArrClient) getJSON(path, what string, out any) error {
 }
 
 // getListJSON is getJSON for the full-library lists, which can be large.
+// On a WithLongReads client they also get the longer listTimeout.
 func (c *ArrClient) getListJSON(path, what string, out any) error {
-	return c.getJSONLimit(path, what, out, maxListResponse)
+	return c.getJSONOn(c.listClient(), path, what, out, maxListResponse)
 }
 
 func (c *ArrClient) getJSONLimit(path, what string, out any, limit int64) error {
-	data, status, err := c.doRequest("GET", path, nil, limit)
+	return c.getJSONOn(c.client, path, what, out, limit)
+}
+
+func (c *ArrClient) getJSONOn(client *http.Client, path, what string, out any, limit int64) error {
+	data, status, err := c.doRequestOn(client, "GET", path, nil, limit)
 	if err != nil {
 		return err
 	}

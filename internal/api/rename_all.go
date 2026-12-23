@@ -259,7 +259,7 @@ func (s *Server) renameAllStep(ctx context.Context, kind, app string, t renameAl
 			return "nothing safe to rename"
 		}
 	}
-	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+	client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
 	if _, err := client.TestConnection(); err != nil {
 		return "not reachable"
 	}

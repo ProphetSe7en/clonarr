@@ -209,7 +209,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 		log.Printf("rename: automatic run on %s put off an hour: a check was run there a moment ago", inst.Name)
 		return
 	}
-	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+	client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
 	if _, err := client.TestConnection(); err != nil {
 		res.Error = "the instance does not answer: " + err.Error()
 		log.Printf("rename: automatic run on %s: %s", inst.Name, res.Error)

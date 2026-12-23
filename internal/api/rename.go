@@ -58,7 +58,7 @@ func (s *Server) handleRenameScanStart(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
-	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+	client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
 	scan, err := s.Core.RenameScans.Start(ctx, inst.ID, inst.Type, client, opt, func() {
 		cancel()
 		if sc := s.Core.RenameScans.Get(inst.ID); sc != nil {
@@ -156,7 +156,7 @@ func (s *Server) handleRenameRunStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid request")
 		return
 	}
-	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+	client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
 	// Renaming changes the library: only on an instance that answers now.
 	if _, err := client.TestConnection(); err != nil {
 		writeError(w, http.StatusBadGateway, "The instance does not answer: "+err.Error())

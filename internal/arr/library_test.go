@@ -377,3 +377,37 @@ func TestTooLargeAnswerIsNamed(t *testing.T) {
 		t.Error("the list limit must be higher than the default")
 	}
 }
+
+// A big Sonarr can take longer than the shared client's timeout to start
+// answering /series. On a WithLongReads client, full-library reads get the
+// longer listTimeout; a single item still gives up at the shared timeout, and
+// so does every read on a plain client.
+func TestFullLibraryReadOutlastsTheSharedTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v3/series" {
+			_, _ = w.Write([]byte(`[{"id":1,"title":"A"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(srv.Close)
+	shared := NewHTTPClient(100 * time.Millisecond)
+	short := NewArrClient(srv.URL, "k", "", "", shared)
+	if _, err := short.ListSeries(); err == nil {
+		t.Fatal("without WithLongReads a list read should keep the shared timeout")
+	}
+	c := short.WithLongReads()
+
+	series, err := c.ListSeries()
+	if err != nil || len(series) != 1 {
+		t.Fatalf("ListSeries: got %d series, err %v", len(series), err)
+	}
+	if _, _, err := c.DoRequest("GET", "/system/status", nil); err == nil {
+		t.Fatal("a single request should still give up at the shared timeout")
+	}
+	if shared.Timeout != 100*time.Millisecond {
+		t.Fatalf("the shared client was changed: %v", shared.Timeout)
+	}
+}

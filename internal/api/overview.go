@@ -97,7 +97,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 				}
 				j.at = time.Now()
 			}()
-			client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+			client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
 			j.data, j.err = core.ReadOverview(client, inst, synced, time.Now().Add(overviewBudget))
 			if j.err != nil {
 				log.Printf("overview: read %s: %v", inst.Name, j.err)

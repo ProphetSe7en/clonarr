@@ -286,7 +286,7 @@ func (s *Server) upgradePlanJobFor(inst core.Instance, set core.UpgradeSettings,
 			}
 			j.at = time.Now()
 		}()
-		client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+		client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
 		j.plan, j.err = core.UpgradePlanShowing(client, inst.Type, set, time.Now().UTC(), st, j.progress)
 	}()
 	return j
@@ -335,7 +335,7 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 	if other := s.Core.UpgradeRuns.RunningElsewhere(inst.ID); other != "" {
 		return nil, http.StatusConflict, s.upgradeOtherBusy(other)
 	}
-	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+	client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
 	// Searching changes the library: only on an instance that answers now.
 	if _, err := client.TestConnection(); err != nil {
 		return nil, http.StatusBadGateway, errors.New("the instance does not answer: " + err.Error())
@@ -666,7 +666,7 @@ func (s *Server) RunUpgradeFollow() {
 		if !ok {
 			continue
 		}
-		client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+		client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
 		err = s.Core.UpgradeRuns.FollowGrabs(inst.ID, core.IdentityOf(inst), client, core.UpgradeRunDeps{
 			Store: s.Core.Library, Record: s.upgradeRecord(inst), Alive: s.upgradeAlive(inst),
 		})
