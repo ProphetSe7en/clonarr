@@ -881,8 +881,8 @@ export default {
     // again every few seconds while live() still wants the answer.
     async fetchUpgradePlan(id, live = () => true) {
       const url = '/api/instances/' + encodeURIComponent(id) + '/upgrade/plan';
-      for (;;) {
-        const resp = await fetch(url);
+      for (let poll = false; ; poll = true) {
+        const resp = await fetch(poll ? url + '?poll=1' : url);
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
           const err = new Error(data.error || ('The instance did not answer (' + resp.status + ')'));

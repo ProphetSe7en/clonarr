@@ -54,9 +54,9 @@ func TestUpgradePlanReadsInBackground(t *testing.T) {
 	if err := app.Library.SetUpgradeSettings(inst.ID, set); err != nil {
 		t.Fatal(err)
 	}
-	get := func() (int, map[string]any) {
+	get := func(query string) (int, map[string]any) {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/instances/"+inst.ID+"/upgrade/plan", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/instances/"+inst.ID+"/upgrade/plan"+query, nil)
 		req.SetPathValue("id", inst.ID)
 		s.handleUpgradePlan(rec, req)
 		var out map[string]any
@@ -64,19 +64,45 @@ func TestUpgradePlanReadsInBackground(t *testing.T) {
 		return rec.Code, out
 	}
 
-	if code, out := get(); code != 200 || out["reading"] != true {
+	if code, out := get(""); code != 200 || out["reading"] != true {
 		t.Fatalf("first request = %d %v, want 200 reading", code, out)
 	}
-	if code, out := get(); code != 200 || out["reading"] != true {
+	// A new request while the read is in progress joins it.
+	if code, out := get(""); code != 200 || out["reading"] != true {
 		t.Fatalf("second request = %d %v, want 200 reading", code, out)
 	}
 	release <- struct{}{}
-	upgradePlanWait = 5 * time.Second
-	code, out := get()
+	// The read ends between two polls: the next poll gets it.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		upgradePlanJobs.Lock()
+		j := upgradePlanJobs.m[inst.ID]
+		upgradePlanJobs.Unlock()
+		select {
+		case <-j.done:
+		default:
+			if time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+				continue
+			}
+			t.Fatal("the read did not end")
+		}
+		break
+	}
+	code, out := get("?poll=1")
 	if code != 200 || out["reading"] == true || out["pool"] == nil {
-		t.Fatalf("after the read = %d %v, want the plan", code, out)
+		t.Fatalf("poll after the read = %d %v, want the plan", code, out)
 	}
 	if n := movieReads.Load(); n != 1 {
 		t.Fatalf("the Arr was read %d times, want 1", n)
+	}
+	// A new request (Refresh) reads the library again.
+	upgradePlanWait = 5 * time.Second
+	go func() { release <- struct{}{} }()
+	if code, out := get(""); code != 200 || out["pool"] == nil {
+		t.Fatalf("refresh = %d %v, want the plan", code, out)
+	}
+	if n := movieReads.Load(); n != 2 {
+		t.Fatalf("after refresh the Arr was read %d times, want 2", n)
 	}
 }

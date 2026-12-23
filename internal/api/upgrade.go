@@ -181,7 +181,7 @@ func (s *Server) handleUpgradePlan(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("upgrade: read the state for %s: %v", inst.ID, err)
 	}
-	j := s.upgradePlanJobFor(inst, set, st)
+	j := s.upgradePlanJobFor(inst, set, st, r.URL.Query().Get("poll") == "1")
 	select {
 	case <-j.done:
 	case <-time.After(upgradePlanWait):
@@ -207,7 +207,6 @@ func (s *Server) handleUpgradePlan(w http.ResponseWriter, r *http.Request) {
 // server's write timeout: the page asks again until it is done.
 type upgradePlanJob struct {
 	set  string // the Arr and settings it was read for
-	key  string // set, and the state
 	done chan struct{}
 	plan *core.UpgradePlan
 	err  error
@@ -223,25 +222,29 @@ var upgradePlanJobs = struct {
 // answers {reading: true}, well under the server's write timeout.
 var upgradePlanWait = 20 * time.Second
 
-// upgradePlanKept is how long a finished plan is served to the requests
-// that follow it, long enough for a page that asks again every few seconds.
+// upgradePlanKept is how long a finished plan is kept for the page that
+// asked for it, which asks again every few seconds (?poll=1).
 const upgradePlanKept = 30 * time.Second
 
-// upgradePlanJobFor returns the read in progress for these settings, or one
-// that just ended for these settings and state, or starts a new one. A read
-// in progress is not started over for a new state: a run changes the state
-// often, and a plan of a big library would then never finish.
-func (s *Server) upgradePlanJobFor(inst core.Instance, set core.UpgradeSettings, st core.UpgradeState) *upgradePlanJob {
+// upgradePlanJobFor returns the read in progress for these settings, or
+// starts a new one. A read in progress is not started over for a new state:
+// a run changes the state often, and a plan of a big library would then
+// never finish. A poll (the page asking again for a read it started) also
+// gets a read that has ended; a new request never does, so Refresh and the
+// read after a run see the library as it is now.
+func (s *Server) upgradePlanJobFor(inst core.Instance, set core.UpgradeSettings, st core.UpgradeState, poll bool) *upgradePlanJob {
 	sk, _ := json.Marshal(struct {
 		Arr core.LibraryIdentity
 		Set core.UpgradeSettings
 	}{core.IdentityOf(inst), set})
-	stk, _ := json.Marshal(st)
 	setKey := string(sk)
-	key := setKey + string(stk)
 	upgradePlanJobs.Lock()
 	defer upgradePlanJobs.Unlock()
 	for id, j := range upgradePlanJobs.m {
+		if _, ok := s.Core.Config.GetInstance(id); !ok {
+			delete(upgradePlanJobs.m, id)
+			continue
+		}
 		select {
 		case <-j.done:
 			if time.Since(j.at) > upgradePlanKept {
@@ -253,14 +256,14 @@ func (s *Server) upgradePlanJobFor(inst core.Instance, set core.UpgradeSettings,
 	if j := upgradePlanJobs.m[inst.ID]; j != nil && j.set == setKey {
 		select {
 		case <-j.done:
-			if j.key == key {
+			if poll {
 				return j
 			}
 		default:
 			return j
 		}
 	}
-	j := &upgradePlanJob{set: setKey, key: key, done: make(chan struct{})}
+	j := &upgradePlanJob{set: setKey, done: make(chan struct{})}
 	upgradePlanJobs.m[inst.ID] = j
 	go func() {
 		defer close(j.done)
