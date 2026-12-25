@@ -518,7 +518,7 @@
                                 <span class="v3-hist-event-chev" :class="{ open: historyDetailIdx === ei }">&#9654;</span>
                                 <span class="v3-hist-event-status v3-hist-event-status-ok" aria-hidden="true">&#10003;</span>
                                 <span class="v3-hist-event-time"
-                                      x-text="new Date(entry.appliedAt || entry.lastSync).toLocaleString(undefined, {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})"></span>
+                                      x-text="new Date(entry.appliedAt || entry.lastSync).toLocaleString(undefined, {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:clockHour12(false)})"></span>
                                 <!-- Trigger-type chip: explains WHY this sync ran
                                      (TRaSH update / Arr drift / manual click /
                                      delayed apply / restore / rollback). Empty

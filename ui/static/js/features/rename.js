@@ -89,7 +89,7 @@ export default {
 
     renameAutoWhen(a) {
       const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-      const at = a.at || '04:00';
+      const at = this.clockText(a.at || '04:00');
       if (a.every === 'daily') return 'Daily at ' + at;
       if (a.every === 'weekly') return 'Every ' + days[a.weekday || 0] + ' at ' + at;
       if (a.every === 'monthly') return 'Monthly on day ' + (a.day || 1) + ' at ' + at;
@@ -120,7 +120,7 @@ export default {
       const a = this.renameAuto;
       if (!a || !a.every) return 'Off: files are only renamed when you start it.';
       return this.renameAutoWhen(a) + ', at most ' + a.max + ' per run' + this.renameWhatNote(a.what) + (a.titleFilter ? ', titles containing "' + a.titleFilter + '"' : '') + (a.ignoreTag ? ', not tagged ' + a.ignoreTag : '')
-        + this.renameIgnoreNote(a) + (a.next ? '. Next: ' + new Date(a.next).toLocaleString() : '') + '.';
+        + this.renameIgnoreNote(a) + (a.next ? '. Next: ' + this.fmtDateTime(a.next) : '') + '.';
     },
 
     async saveRenameAuto(id) {
@@ -454,7 +454,7 @@ export default {
     renameFinishedText() {
       const s = this.renameScan;
       if (!s || !s.finished) return '';
-      return new Date(s.finished).toLocaleString();
+      return this.fmtDateTime(s.finished);
     },
     // --- Picking what to rename ---
 

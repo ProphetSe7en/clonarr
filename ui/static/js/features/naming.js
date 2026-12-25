@@ -951,7 +951,7 @@ export default {
     // Locale-aware timestamp (server stores UTC/ISO; format client-side).
     namingSnapshotTime(ts) {
       if (!ts) return '';
-      try { return new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); }
+      try { return this.fmtDateTime(ts, { dateStyle: 'medium', timeStyle: 'short' }); }
       catch (e) { return ts; }
     },
 

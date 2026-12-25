@@ -185,7 +185,7 @@ export default {
     _upgradeTime(t) {
       const d = new Date(t);
       const today = new Date();
-      const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const time = this.fmtTime(d, { hour: '2-digit', minute: '2-digit' });
       if (d.toDateString() === today.toDateString()) return time;
       const y = new Date(today); y.setDate(today.getDate() - 1);
       const t2 = new Date(today); t2.setDate(today.getDate() + 1);
@@ -239,7 +239,7 @@ export default {
       const tf = e.titleFilter ? 'titles containing "' + short(e.titleFilter) + '"' : '';
       if (!e.auto) return ['Search now only', tf];
       const h = e.everyHours === 1 ? 'hour' : e.everyHours + ' hours';
-      const line = 'Every ' + h + (e.startAt ? ' from ' + e.startAt : '') + (e.quietFrom && e.quietTo ? ', not ' + e.quietFrom + '-' + e.quietTo : '');
+      const line = 'Every ' + h + (e.startAt ? ' from ' + this.clockText(e.startAt) : '') + (e.quietFrom && e.quietTo ? ', not ' + this.clockText(e.quietFrom) + '-' + this.clockText(e.quietTo) : '');
       const sub = (s) => [s, tf].filter(Boolean).join(' · ');
       if (!e.nextAuto) return [line, sub('')];
       if (Date.parse(e.nextAuto) <= Date.now() && !e.running) {
@@ -593,7 +593,7 @@ export default {
     upgradeQuietText() {
       const f = this.upgradeSet;
       if (!f || !f.auto || !f.quietFrom || !f.quietTo) return 'For example the evening, when Plex is busy. Search now is not held back.';
-      return 'No automatic run starts between ' + f.quietFrom + ' and ' + f.quietTo + ' (clonarr\'s time); one still going stops before its next search and the rest waits for the next run. Search now is not held back.';
+      return 'No automatic run starts between ' + this.clockText(f.quietFrom) + ' and ' + this.clockText(f.quietTo) + ' (clonarr\'s time); one still going stops before its next search and the rest waits for the next run. Search now is not held back.';
     },
 
     // The fixed start times of a day, HH:MM, or [] without a start time.
@@ -620,6 +620,7 @@ export default {
       if (!times.length) return '';
       if (!this.upgradeQuietProblem()) times = times.filter(t => !this._upgradeInQuiet(f, t));
       if (!times.length) return '';
+      times = times.map(t => this.clockText(t));
       if (times.length === 1) return 'Runs every day at ' + times[0] + ' (clonarr\'s time).';
       if (times.length > 6) return 'Runs every ' + hours + ' from ' + times[0] + (f.quietFrom && f.quietTo && !this.upgradeQuietProblem() ? '' : ', round the clock') + ' (clonarr\'s time).';
       return 'Runs at ' + times.slice(0, -1).join(', ') + ' and ' + times[times.length - 1] + ' (clonarr\'s time).';
@@ -632,7 +633,7 @@ export default {
         return other ? 'Next automatic run: due, waiting for the search on ' + other + ' to finish.'
           : 'Next automatic run: due, starts within a minute.';
       }
-      return 'Next automatic run: ' + new Date(this.upgradeNextAuto).toLocaleString() + '.';
+      return 'Next automatic run: ' + this.fmtDateTime(this.upgradeNextAuto) + '.';
     },
 
     async startUpgradeRun() {
@@ -1203,7 +1204,7 @@ export default {
       if ((f.excludeTags || []).length) parts.push('not: ' + f.excludeTags.join(', '));
       if ((f.qualityProfiles || []).length) parts.push(f.qualityProfiles.length + (f.qualityProfiles.length === 1 ? ' profile' : ' profiles'));
       if (parseInt(f.maxGrabs, 10) > 0) parts.push('stop after ' + f.maxGrabs + ' grabs');
-      parts.push(f.auto ? 'automatic every ' + f.everyHours + (parseInt(f.everyHours, 10) === 1 ? ' hour' : ' hours') + (f.startAt ? ' from ' + f.startAt : '') + (f.quietFrom && f.quietTo ? ', not between ' + f.quietFrom + ' and ' + f.quietTo : '') : 'manual only');
+      parts.push(f.auto ? 'automatic every ' + f.everyHours + (parseInt(f.everyHours, 10) === 1 ? ' hour' : ' hours') + (f.startAt ? ' from ' + this.clockText(f.startAt) : '') + (f.quietFrom && f.quietTo ? ', not between ' + this.clockText(f.quietFrom) + ' and ' + this.clockText(f.quietTo) : '') : 'manual only');
       return parts.join(' · ');
     },
 

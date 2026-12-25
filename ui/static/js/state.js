@@ -587,6 +587,8 @@ export default function baseState() {
     settingsSection: 'instances',
     uiScale: localStorage.getItem('clonarr-ui-scale') || '1',
     theme: localStorage.getItem('clonarr-theme') || 'system',
+    // Clock: 'auto' follows the browser language, '24' or '12' sets it.
+    timeFormat: ['24', '12'].includes(localStorage.getItem('clonarr-time-format')) ? localStorage.getItem('clonarr-time-format') : 'auto',
     // v3 sidebar collapse state - persists per-browser. Default expanded.
     sidebarCollapsed: localStorage.getItem('clonarr-sidebar-collapsed') === '1',
     // Phones (PHONE_QUERY in features/navigation.js): the sidebar is a

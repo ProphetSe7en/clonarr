@@ -522,6 +522,18 @@
               </template>
             </div>
           </div>
+          <div class="setting-row">
+            <div class="setting-label">Time format</div>
+            <div class="setting-value" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+              <template x-for="opt in [{label:'Automatic',value:'auto'},{label:'24-hour',value:'24'},{label:'12-hour',value:'12'}]" :key="opt.value">
+                <label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-size:13px">
+                  <input type="radio" name="timeFormat" :value="opt.value" :checked="timeFormat === opt.value" @change="setTimeFormat(opt.value)" style="accent-color:var(--accent-blue)">
+                  <span x-text="opt.label" :style="timeFormat === opt.value ? 'color:var(--text-primary)' : 'color:var(--text-muted)'"></span>
+                </label>
+              </template>
+              <div class="setting-help" style="flex-basis:100%;margin-top:4px">How times are shown and picked, for example in Upgrade Search and automatic rename. Automatic follows your browser's language. Saved in this browser.</div>
+            </div>
+          </div>
           <div class="setting-row wide-screens-only">
             <div class="setting-label">UI Scale</div>
             <div class="setting-value" style="display:flex;align-items:center;gap:12px">

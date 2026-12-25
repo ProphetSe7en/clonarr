@@ -182,18 +182,18 @@
                   </div>
                   <div class="up-row">
                     <span class="up-row-label">Starting at <span class="up-help-icon" tabindex="0" role="img" aria-label="About Starting at" x-tt="'Keeps the automatic runs on fixed times of day: this time, then every interval round the clock. Needs an interval that fits a day: 1, 2, 3, 4, 6, 8, 12 or 24 hours. Empty: the first run is one interval after saving.'">?</span></span>
-                    <div class="up-row-ctl"><input type="time" class="input up-time" x-model="upgradeSet.startAt" :disabled="!upgradeSet.auto" aria-label="Start time of the automatic runs">
+                    <div class="up-row-ctl"><span class="clock-pick"><select class="input clock-sel" @change="upgradeSet.startAt = clockWith(upgradeSet.startAt, 'h', $event.target.value)" :disabled="!upgradeSet.auto" aria-label="Start time of the automatic runs, hour"><option value="">--</option><template x-for="o in pullScheduleHourOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="String(o.value) === String(clockPart(upgradeSet.startAt, 'h'))"></option></template></select><span class="clock-colon">:</span><select class="input clock-sel" @change="upgradeSet.startAt = clockWith(upgradeSet.startAt, 'm', $event.target.value)" :disabled="!upgradeSet.auto" aria-label="Start time of the automatic runs, minute"><option value="">--</option><template x-for="o in pullScheduleMinuteOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="String(o.value) === String(clockPart(upgradeSet.startAt, 'm'))"></option></template></select><select class="input clock-sel" x-show="pullScheduleUses12Hour()" @change="upgradeSet.startAt = clockWith(upgradeSet.startAt, 'p', $event.target.value)" :disabled="!upgradeSet.auto" aria-label="Start time of the automatic runs, AM or PM"><template x-for="o in pullSchedulePeriodOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="o.value === clockPart(upgradeSet.startAt, 'p')"></option></template></select></span>
                       <button type="button" class="btn btn-sm" x-show="!!upgradeSet.startAt" :disabled="!upgradeSet.auto" @click="upgradeSet.startAt = ''">Clear</button></div>
                   </div>
                   <div class="up-row">
                     <span class="up-row-label">Don't run <span class="up-help-icon" tabindex="0" role="img" aria-label="About the hours automatic runs pause" x-tt="upgradeQuietText()">?</span></span>
                     <div class="up-row-ctl"><span class="rn-muted">from</span>
-                      <input type="time" class="input up-time" x-model="upgradeSet.quietFrom" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause from">
+                      <span class="clock-pick"><select class="input clock-sel" @change="upgradeSet.quietFrom = clockWith(upgradeSet.quietFrom, 'h', $event.target.value)" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause from, hour"><option value="">--</option><template x-for="o in pullScheduleHourOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="String(o.value) === String(clockPart(upgradeSet.quietFrom, 'h'))"></option></template></select><span class="clock-colon">:</span><select class="input clock-sel" @change="upgradeSet.quietFrom = clockWith(upgradeSet.quietFrom, 'm', $event.target.value)" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause from, minute"><option value="">--</option><template x-for="o in pullScheduleMinuteOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="String(o.value) === String(clockPart(upgradeSet.quietFrom, 'm'))"></option></template></select><select class="input clock-sel" x-show="pullScheduleUses12Hour()" @change="upgradeSet.quietFrom = clockWith(upgradeSet.quietFrom, 'p', $event.target.value)" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause from, AM or PM"><template x-for="o in pullSchedulePeriodOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="o.value === clockPart(upgradeSet.quietFrom, 'p')"></option></template></select></span>
                       <span class="rn-muted">to</span>
-                      <input type="time" class="input up-time" x-model="upgradeSet.quietTo" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause until">
+                      <span class="clock-pick"><select class="input clock-sel" @change="upgradeSet.quietTo = clockWith(upgradeSet.quietTo, 'h', $event.target.value)" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause until, hour"><option value="">--</option><template x-for="o in pullScheduleHourOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="String(o.value) === String(clockPart(upgradeSet.quietTo, 'h'))"></option></template></select><span class="clock-colon">:</span><select class="input clock-sel" @change="upgradeSet.quietTo = clockWith(upgradeSet.quietTo, 'm', $event.target.value)" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause until, minute"><option value="">--</option><template x-for="o in pullScheduleMinuteOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="String(o.value) === String(clockPart(upgradeSet.quietTo, 'm'))"></option></template></select><select class="input clock-sel" x-show="pullScheduleUses12Hour()" @change="upgradeSet.quietTo = clockWith(upgradeSet.quietTo, 'p', $event.target.value)" :disabled="!upgradeSet.auto" aria-label="Automatic runs pause until, AM or PM"><template x-for="o in pullSchedulePeriodOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="o.value === clockPart(upgradeSet.quietTo, 'p')"></option></template></select></span>
                       <button type="button" class="btn btn-sm" x-show="!!(upgradeSet.quietFrom || upgradeSet.quietTo)" :disabled="!upgradeSet.auto" @click="upgradeSet.quietFrom = ''; upgradeSet.quietTo = ''">Clear</button></div>
                   </div>
-                <div class="up-when-line" x-show="!upgradeStartAtProblem() && !upgradeQuietProblem() && upgradeScheduleText()" x-text="upgradeScheduleText() + (upgradeSet.auto && upgradeSet.quietFrom && upgradeSet.quietTo ? ' None between ' + upgradeSet.quietFrom + ' and ' + upgradeSet.quietTo + '.' : '')"></div>
+                <div class="up-when-line" x-show="!upgradeStartAtProblem() && !upgradeQuietProblem() && upgradeScheduleText()" x-text="upgradeScheduleText() + (upgradeSet.auto && upgradeSet.quietFrom && upgradeSet.quietTo ? ' None between ' + clockText(upgradeSet.quietFrom) + ' and ' + clockText(upgradeSet.quietTo) + '.' : '')"></div>
                 <div class="rn-error" x-show="upgradeStartAtProblem()" x-text="upgradeStartAtProblem()"></div>
                 <div class="rn-error" x-show="upgradeQuietProblem()" x-text="upgradeQuietProblem()"></div>
               </div>
@@ -289,7 +289,7 @@
                               <button type="button" class="up-res-line" :disabled="!row.grabs.length" @click="upgradeToggleRow(row.i)"
                                       :aria-expanded="row.grabs.length ? (upgradeRowOpen[row.i] ? 'true' : 'false') : null">
                                 <svg class="up-fold-chev" :class="{ open: upgradeRowOpen[row.i], hide: !row.grabs.length }" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
-                                <span class="up-res-time" x-text="row.res.at ? new Date(row.res.at).toLocaleTimeString() : ''"></span>
+                                <span class="up-res-time" x-text="row.res.at ? fmtTime(row.res.at) : ''"></span>
                                 <span class="up-res-title" x-text="row.res.title"></span>
                                 <span class="up-res-score" x-text="upgradeResultScore(row.res, row.grabs)"></span>
                                 <span class="up-res-state" x-text="upgradeResultState(row.res).text"></span>
@@ -320,7 +320,7 @@
                   <template x-if="upgradeRun && !upgradeRun.running">
                     <div class="up-last">
                       <div class="up-last-line">
-                        <span x-text="(upgradeRun.auto ? 'Last run (automatic) ' : 'Last run ') + new Date(upgradeRun.finished || upgradeRun.started).toLocaleString() + ': ' + upgradeRunSummary(upgradeRun)
+                        <span x-text="(upgradeRun.auto ? 'Last run (automatic) ' : 'Last run ') + fmtDateTime(upgradeRun.finished || upgradeRun.started) + ': ' + upgradeRunSummary(upgradeRun)
                           + (!upgradeRun.turnDone && !upgradeRun.skipped && upgradeRun.pool ? ' ' + upgradeRun.remaining.toLocaleString() + ' of ' + upgradeRun.pool.toLocaleString() + ' left in this turn.' : '')"></span>
                         <button type="button" class="up-link" x-show="upgradeLastRunRows() > 0" @click="upgradeShowLastRun()">Show in History</button>
                       </div>
@@ -419,7 +419,7 @@
                     <button type="button" class="up-history-row" :disabled="!upgradeHistoryHasDetail(r)" @click="upgradeHistoryToggle(r)"
                             :aria-expanded="upgradeHistoryHasDetail(r) ? (upgradeHistoryIsOpen(r) ? 'true' : 'false') : null">
                       <svg class="up-fold-chev" :class="{ open: upgradeHistoryIsOpen(r), hide: !upgradeHistoryHasDetail(r) }" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
-                      <span class="up-history-time" x-text="new Date(r.t).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })" :title="new Date(r.t).toLocaleString()"></span>
+                      <span class="up-history-time" x-text="fmtDateTime(r.t, { dateStyle: 'short', timeStyle: 'short' })" :title="fmtDateTime(r.t)"></span>
                       <span class="up-history-kind" :class="'up-kind-' + r.status" x-text="upgradeHistoryKind({ k: r.status })"></span>
                       <span class="up-history-title" x-text="r.title"></span>
                       <span class="up-history-score" x-text="r.score"></span>
@@ -428,7 +428,7 @@
                     <div class="up-history-detail" x-show="upgradeHistoryIsOpen(r)">
                       <template x-for="(e, si) in r.events" :key="si">
                         <div class="up-step">
-                          <span class="up-step-time" x-text="new Date(e.t).toLocaleString()"></span>
+                          <span class="up-step-time" x-text="fmtDateTime(e.t)"></span>
                           <span class="up-step-kind" :class="'up-kind-' + e.k" x-text="upgradeHistoryKind(e)"></span>
                           <div class="up-step-body">
                             <div x-text="upgradeStepText(e, r)"></div>

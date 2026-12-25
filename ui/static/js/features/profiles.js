@@ -539,6 +539,11 @@ export default {
       root.style.setProperty('--ui-scale', String(enlargement || 1));
     },
 
+    setTimeFormat(value) {
+      this.timeFormat = ['24', '12'].includes(value) ? value : 'auto';
+      localStorage.setItem('clonarr-time-format', this.timeFormat);
+    },
+
     setTheme(value) {
       this.theme = value;
       localStorage.setItem('clonarr-theme', value);
@@ -5019,8 +5024,8 @@ export default {
         this.showToast('No previous state to rollback to - this is the earliest recorded sync.', 'warning', 6000);
         return;
       }
-      const date = new Date(entry.appliedAt || entry.lastSync).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
-      const prevDate = new Date(prevEntry.appliedAt || prevEntry.lastSync).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+      const date = new Date(entry.appliedAt || entry.lastSync).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: this.clockHour12(false) });
+      const prevDate = new Date(prevEntry.appliedAt || prevEntry.lastSync).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: this.clockHour12(false) });
       // Full list of changes to be reversed, grouped by category so the
       // user sees the real magnitude of the rollback. Rendered in the
       // confirm modal's scrollable details box (no truncation).
@@ -7613,7 +7618,7 @@ export default {
       try {
         const d = new Date(isoString);
         return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' ' +
-               d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+               d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: this.clockHour12(false) });
       } catch { return isoString; }
     },
 

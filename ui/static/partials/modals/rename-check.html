@@ -75,7 +75,7 @@
                   <template x-for="c in [renameRunCounts()]" :key="'runcounts'">
                     <div class="rn-run-head">
                       <b x-text="renameRun.stopped ? 'The rename run stopped' : (renameRun.cancelled ? 'The rename run was stopped' : 'Rename run finished')"></b>
-                      <span class="rn-muted" x-text="renameRunSummary(c) + (renameRun.finished ? ', ' + new Date(renameRun.finished).toLocaleString() : '')"></span>
+                      <span class="rn-muted" x-text="renameRunSummary(c) + (renameRun.finished ? ', ' + fmtDateTime(renameRun.finished) : '')"></span>
                       <button type="button" class="btn btn-sm rn-run-close" @click="renameRun = null" aria-label="Hide the run result">Hide</button>
                     </div>
                   </template>

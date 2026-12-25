@@ -982,7 +982,7 @@ export default {
     },
     ovWhen(ms) {
       const d = new Date(ms), now = new Date(this.ovNow);
-      const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const time = this.fmtTime(d, { hour: '2-digit', minute: '2-digit' });
       if (d.toDateString() === now.toDateString()) return time;
       const tomorrow = new Date(now); tomorrow.setDate(now.getDate() + 1);
       if (d.toDateString() === tomorrow.toDateString()) return 'tomorrow ' + time;
