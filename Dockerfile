@@ -34,6 +34,15 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X main.Version=${VERSION}" -o clonarr .
 
+# Build the small getrandom() fallback library for git (see
+# build/getrandom-fallback.c). It must match the runtime's musl, so it is built
+# on the same Alpine release as the runtime image.
+FROM alpine:3.25 AS getrandom-fallback
+
+RUN apk add --no-cache gcc musl-dev
+COPY build/getrandom-fallback.c /src/getrandom-fallback.c
+RUN gcc -O2 -Wall -shared -fPIC -o /getrandom-fallback.so /src/getrandom-fallback.c
+
 FROM alpine:3.25
 
 ARG VERSION=3.5.1
@@ -58,6 +67,9 @@ RUN apk upgrade --no-cache && \
 
 # Copy the compiled binary from the builder stage
 COPY --from=builder /build/clonarr /usr/local/bin/clonarr
+
+# git on kernels without getrandom(); clonarr only loads it when needed
+COPY --from=getrandom-fallback /getrandom-fallback.so /usr/local/lib/clonarr/getrandom-fallback.so
 
 # Copy the startup script (using --chmod to avoid an extra RUN layer setting permissions)
 COPY --chmod=755 entrypoint.sh /entrypoint.sh
