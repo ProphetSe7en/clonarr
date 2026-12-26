@@ -27,6 +27,8 @@ import (
 var Version = "dev" // overridden at build time via ldflags
 
 func main() {
+	useGetrandomFallback()
+
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "6060"
