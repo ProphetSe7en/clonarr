@@ -391,3 +391,44 @@ func TestRenameScanHoldsForTheUser(t *testing.T) {
 		t.Errorf("automatic picks %+v, look %d", picks, look)
 	}
 }
+
+// The title filter checks only the items whose title contains it, capitals
+// aside, while the other items still count for folder clashes. A filter no
+// title matches fails the check instead of reporting nothing to rename.
+func TestRenameScanTitleFilter(t *testing.T) {
+	f := &fakeRenameReader{
+		movies: []arr.ArrMovie{
+			{ID: 1, Title: "Alien", Path: "/m/Alien", RootFolderPath: "/m"},
+			{ID: 2, Title: "Aliens", Path: "/m/Aliens", RootFolderPath: "/m"},
+			{ID: 3, Title: "Heat", Path: "/m/Heat (1995)", RootFolderPath: "/m"},
+		},
+		// Alien would take the folder Heat has: a clash, though Heat is
+		// not checked.
+		folders: map[int]string{1: "Heat (1995)", 2: "Aliens (1986)", 3: "Heat (1995)"},
+	}
+	rs := NewRenameScanner()
+	if _, err := rs.Start(context.Background(), "p", "radarr", f, RenameScanOptions{TitleFilter: "  ALIEN "}, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := waitScan(t, rs, "p")
+	if s.Error != "" || s.Total != 2 || s.Unmatched != 1 || itemByID(s, 3) != nil {
+		t.Fatalf("filtered scan: total %d unmatched %d error %q", s.Total, s.Unmatched, s.Error)
+	}
+	if a := itemByID(s, 1); a == nil || len(a.Folder.Blockers) == 0 {
+		t.Errorf("clash with an unchecked item: %+v", a)
+	}
+	if _, err := rs.Start(context.Background(), "q", "radarr", f, RenameScanOptions{TitleFilter: "matrix"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s := waitScan(t, rs, "q"); !strings.Contains(s.Error, `no title contains "matrix"`) {
+		t.Errorf("no match should fail the scan: %+v", s)
+	}
+	for _, c := range []struct {
+		title, filter string
+		want          bool
+	}{{"Alien", "", true}, {"Alien", " ", true}, {"Alien", "ali", true}, {"Alien", "LIEN", true}, {"Alien", "Aliens", false}} {
+		if TitleMatches(c.title, c.filter) != c.want {
+			t.Errorf("TitleMatches(%q, %q)", c.title, c.filter)
+		}
+	}
+}

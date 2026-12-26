@@ -16,6 +16,8 @@
           <div style="font-size:13px;color:var(--text-body);line-height:1.5;margin-bottom:18px">
             <strong x-text="(genModal.total || 0).toLocaleString()"></strong><span x-text="genModal.total === 1 ? ' title' : ' titles'"></span>
             will be generated and scored against the selected instance. Larger profiles take longer to score.
+            <div x-show="sandbox[genModal.appType]?.genReplace && (sandbox[genModal.appType]?.results || []).length > 0" style="margin-top:8px;color:var(--accent-orange)"
+                 x-text="(n => 'They replace the ' + (n === 1 ? 'release' : n.toLocaleString() + ' releases') + ' in the list now.')((sandbox[genModal.appType]?.results || []).length) + ((sandbox[genModal.appType]?.scoreSets || []).length ? ' Score sets keep only the releases that are generated again.' : '')"></div>
           </div>
           <div style="display:flex;gap:8px;justify-content:flex-end">
             <button class="btn btn-sm" @click="genModalCancel()">Cancel</button>

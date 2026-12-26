@@ -55,6 +55,7 @@ export default {
         this._doSwitchAppType(appType);
         return;
       }
+      if (this.pageLeaveGuard(() => this._doSwitchAppType(appType))) return;
       // Issue #52 — profile editor unsaved-changes guard. Reuses the
       // same Stay/Discard pattern as closeProfileEditor so the user
       // gets consistent treatment whether they Cancel or app-switch.
@@ -114,6 +115,55 @@ export default {
         if (this.advancedTab === 'group-builder') this.cfgbLoad(appType);
         else if (this.advancedTab === 'scoring') this.loadSandbox(appType);
       }
+    },
+
+    // Upgrade Search and Rename keep the open instance's settings in one
+    // form. Which of them has changes that are not saved, if any.
+    pageUnsaved() {
+      if (this.upgradeOnPage() && this.upgradeDirty()) return 'upgrade';
+      if (this.renameOnPage() && this.renameAutoFor && this.renameAutoDirty()) return 'rename';
+      return '';
+    },
+
+    // Leaving Upgrade Search or Rename with changes that are not saved asks
+    // first. Returns true when it asked; go() runs if the user leaves them.
+    pageLeaveGuard(go) {
+      const page = this.pageUnsaved();
+      if (!page) return false;
+      const id = page === 'upgrade' ? this.upgradeFor : this.renameAutoFor;
+      const name = (this.instances.find(i => i.id === id) || {}).name || 'the open instance';
+      const what = page === 'upgrade'
+        ? 'The Upgrade Search settings of ' + name + ' have'
+        : 'The automatic rename of ' + name + ' has';
+      this.confirmModal = {
+        show: true, title: 'Unsaved changes',
+        message: what + ' changes that are not saved. Leave the page and lose them?',
+        confirmLabel: 'Leave them', cancelLabel: 'Stay',
+        onConfirm: () => {
+          if (page === 'upgrade') {
+            this._upgradeSaved = this._upgradeFormKey(); this.upgradeFor = '';
+            this.upgradeCopyFrom = ''; this.upgradeCopyNote = '';
+          }
+          else { this.renameAutoForm = this._renameAutoFormOf(this.renameAuto); this.renameAutoFor = ''; }
+          go();
+        },
+        onCancel: () => {},
+      };
+      return true;
+    },
+
+    // Back / Forward (or an edited address) has already moved the URL when
+    // this runs, while the page still shows the old route. With unsaved
+    // changes, put the old route back as a new entry and ask; leaving steps
+    // back onto the route the user went to.
+    pageLeaveGuardHistory() {
+      const here = this.buildNavHash();
+      // Only routes count; an in-page link such as the skip link is not leaving.
+      if (!/^#(radarr|sonarr|settings|about)(\/|$)/.test(location.hash)) return false;
+      if (location.hash === here || !this.pageUnsaved()) return false;
+      history.pushState(null, '', here);
+      this.pageLeaveGuard(() => history.back());
+      return true;
     },
 
     // --- v3 sidebar collapse ---
@@ -290,7 +340,7 @@ export default {
       // during hash restore below.
       const validProfileTabs = ['trash-profiles','sync-rules','history','compare','trash-sync'];
       const validCustomFormatsTabs = ['browse','in-use'];
-      const validMediaTabs = ['quality','naming','upgrade'];
+      const validMediaTabs = ['quality','naming','upgrade','rename'];
       const validMaintenanceTabs = ['backup','cleanup'];
       // 'generator' (Calculator) only routable while dark-launched flag is on.
       const validAdvancedTabs = ['builder','group-builder','scoring','import'];
@@ -439,7 +489,7 @@ export default {
       if (this.currentSection === 'media-management') {
         const tab = this.getMediaTab(this.activeAppType);
         const namingLabel = this.activeAppType === 'sonarr' ? 'Episode Naming' : 'Movie Naming';
-        const tabLabel = { 'quality': 'Quality Definitions', 'naming': namingLabel, 'upgrade': 'Upgrade Search' }[tab] || '';
+        const tabLabel = { 'quality': 'Quality Definitions', 'naming': namingLabel, 'upgrade': 'Upgrade Search', 'rename': 'Rename' }[tab] || '';
         return tabLabel ? `${section} / ${tabLabel}` : section;
       }
       if (this.currentSection === 'maintenance') {

@@ -3,6 +3,7 @@
 // preview asks the Arr, nothing is searched or tagged.
 
 const UPGRADE_LEFT_OUT = [
+  ['title', 'not matching the title filter'],
   ['monitored', 'not matching the monitored setting'],
   ['notWanted', 'not on the Wanted list'],
   ['notOut', 'not released yet'],
@@ -17,6 +18,10 @@ const UPGRADE_LEFT_OUT = [
 
 // How long a shown plan is reused by the Search now confirm.
 const UPGRADE_PLAN_FRESH = 2 * 60 * 1000;
+
+// The summary read in flight per app, outside Alpine's reactive state (a
+// promise kept there would be wrapped in a proxy).
+const upgradeSummaryReads = {};
 
 // History rows shown before "Show all".
 const UPGRADE_HISTORY_FIRST = 20;
@@ -42,6 +47,7 @@ export default {
     // When the shown plan was read, and with which saved settings.
     _upgradePlanAt: 0,
     _upgradePlanKey: '',
+    upgradePlanRead: null, // how far the plan read has come, while it reads
     upgradeRun: null,
     upgradeConfirm: false,
     upgradeConfirmLoading: false,
@@ -60,21 +66,370 @@ export default {
     upgradeRunFilter: 'all',
     upgradeRowOpen: {},
     upgradeHistoryFirst: UPGRADE_HISTORY_FIRST,
-    upgradeTagsOpen: false,
+    // Which picker is open: 'tags', 'exclude', 'profiles' or ''.
+    upgradePick: '',
     _upgradeSaved: '',
+    // Every instance of an app, as /api/upgrade/summary lists them.
+    upgradeSummary: { radarr: null, sonarr: null },
+    // The instance card open on the page, per app ('' = all folded).
+    upgradeOpenCard: { radarr: '', sonarr: '' },
+    // Search all: the confirm, and the list it would start.
+    upgradeAllConfirm: false,
+    upgradeAllBusy: false,
+    // Show all next runs: one entry per instance, read one after another.
+    upgradeNextAll: { open: false, loading: false, items: [] },
+    _upgradeNextAllReq: 0,
+    // Copy settings from another instance of the same app.
+    upgradeCopyFrom: '',
+    upgradeCopying: false,
+    upgradeCopyNote: '',
   },
   methods: {
-    // Loads the settings when the tab shows a different instance.
-    upgradeEnsure(id) {
-      if (!id || id === this.upgradeFor) return;
-      // After Alpine's own round: what it sets during one is missed by the
-      // parts of the page already drawn in it (Loading, the error).
-      queueMicrotask(() => {
-        if (id !== this.upgradeFor && id === this.mediaInstanceId[this.activeAppType]) this.loadUpgrade(id);
+    // --- Every instance on one page ---
+
+    // The page shows: read the summary and open the card that was open last,
+    // or the only one there is.
+    upgradePageEnter(app) {
+      // Outside the page's x-effect: what this reads and sets must not make
+      // the effect run again.
+      queueMicrotask(() => this._upgradePageEnter(app));
+    },
+
+    _upgradePageEnter(app) {
+      if (!this.upgradeOnPage() || this.activeAppType !== app) return;
+      this.loadUpgradeSummary(app);
+      const list = this.instancesOfType(app);
+      let open = this.upgradeOpenCard[app];
+      if (!open) {
+        try { open = localStorage.getItem('clonarr-upgrade-open-' + app) || ''; } catch (e) { open = ''; }
+        if (!open && list.length === 1) open = list[0].id;
+      }
+      if (open && !list.some(i => i.id === open)) open = '';
+      if (open !== this.upgradeOpenCard[app]) this.upgradeOpenCard = { ...this.upgradeOpenCard, [app]: open };
+      if (open) this._upgradeShow(app, open);
+    },
+
+    _upgradeShow(app, id) {
+      if (this.mediaInstanceId[app] !== id) this.selectMediaInstance(app, id);
+      if (this.upgradeFor !== id) return this.loadUpgrade(id);
+      return Promise.resolve();
+    },
+
+    _upgradeRemember(app, id) {
+      this.upgradeOpenCard = { ...this.upgradeOpenCard, [app]: id };
+      try { localStorage.setItem('clonarr-upgrade-open-' + app, id); } catch (e) { /* no storage */ }
+    },
+
+    // Opens a card, or folds the open one. Opening another while the open
+    // one has unsaved changes asks first.
+    upgradeToggleCard(inst) {
+      const app = this.activeAppType;
+      if (this.upgradeOpenCard[app] === inst.id) { this._upgradeRemember(app, ''); return Promise.resolve(false); }
+      return this._upgradeOpenCard(inst);
+    },
+
+    _upgradeOpenCard(inst) {
+      const app = this.activeAppType;
+      const go = () => {
+        this.upgradeCopyFrom = '';
+        this.upgradeCopyNote = '';
+        this._upgradeRemember(app, inst.id);
+        return this._upgradeShow(app, inst.id).then(() => true);
+      };
+      if (this.upgradeFor && this.upgradeFor !== inst.id && this.upgradeDirty()) {
+        const name = (this.instances.find(i => i.id === this.upgradeFor) || {}).name || 'the open instance';
+        return new Promise(resolve => {
+          this.confirmModal = {
+            show: true, title: 'Unsaved changes',
+            message: 'The settings of ' + name + ' have changes that are not saved. Open ' + inst.name + ' and leave them?',
+            confirmLabel: 'Leave them', cancelLabel: 'Stay',
+            onConfirm: () => { this._upgradeSaved = this._upgradeFormKey(); this.upgradeFor = ''; go().then(resolve); },
+            onCancel: () => resolve(false),
+          };
+        });
+      }
+      return go();
+    },
+
+    async loadUpgradeSummary(app) {
+      app = app || this.activeAppType;
+      const busy = upgradeSummaryReads;
+      if (busy[app]) return busy[app];
+      busy[app] = (async () => {
+        try {
+          const resp = await fetch('/api/upgrade/summary?type=' + encodeURIComponent(app));
+          if (resp.ok) this.upgradeSummary = { ...this.upgradeSummary, [app]: (await resp.json()) || [] };
+        } catch (e) { /* next poll */ } finally { busy[app] = null; }
+      })();
+      return busy[app];
+    },
+
+    upgradeOnPage() {
+      return this.currentSection === 'media-management' && this.getMediaTab(this.activeAppType) === 'upgrade';
+    },
+
+    // The summary entry of an instance, or a stand-in until it is read.
+    upgradeSum(id) {
+      const list = this.upgradeSummary[this.activeAppType] || [];
+      return list.find(e => e.instanceId === id) || { instanceId: id, loading: true };
+    },
+
+    upgradeBarText() {
+      const list = this.instancesOfType(this.activeAppType);
+      const sums = list.map(i => this.upgradeSum(i.id));
+      const auto = sums.filter(e => e.configured && e.auto).length;
+      const n = list.length;
+      return n + (n === 1 ? ' instance' : ' instances') + (auto ? ' · ' + auto + ' searching automatically' : '');
+    },
+
+    _upgradeTime(t) {
+      const d = new Date(t);
+      const today = new Date();
+      const time = this.fmtTime(d, { hour: '2-digit', minute: '2-digit' });
+      if (d.toDateString() === today.toDateString()) return time;
+      const y = new Date(today); y.setDate(today.getDate() - 1);
+      const t2 = new Date(today); t2.setDate(today.getDate() + 1);
+      if (d.toDateString() === y.toDateString()) return 'yesterday ' + time;
+      if (d.toDateString() === t2.toDateString()) return 'tomorrow ' + time;
+      return d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + time;
+    },
+
+    // The state pill of a card: [label, class].
+    upgradeRowPill(e) {
+      if (e.loading) return ['…', 'off'];
+      if (e.running) return ['Searching', 'busy'];
+      if (e.queued) return ['In line', 'busy'];
+      if (!e.configured) return ['Not set up', 'unset'];
+      if (this.instanceStatus[e.instanceId] === 'failed') return ['Not reachable', 'bad'];
+      return e.auto ? ['On', 'on'] : ['Off', 'off'];
+    },
+
+    // What it is doing or last did: [line, second line, is an error].
+    upgradeRowNow(e) {
+      if (e.loading) return ['', '', false];
+      if (e.error) return ['Could not read: ' + e.error, '', true];
+      const noun = this.upgradeNoun(true);
+      if (e.running) {
+        const r = e.running;
+        return [r.done + ' of ' + r.total + ' searched · ' + r.grabbed + ' grabbed',
+          (r.auto ? 'automatic run, started ' : 'started ') + this._upgradeTime(r.started) + (r.current ? ' · ' + r.current : ''), false];
+      }
+      if (e.queued) {
+        const other = this.upgradeActive.find(x => x.instanceId !== e.instanceId);
+        return ['In line' + (e.queued > 1 ? ', number ' + e.queued : ''),
+          other ? 'starts when ' + this.upgradeActiveName(other) + ' is done' : 'starts in a moment', false];
+      }
+      if (e.queueError) return ['Could not start: ' + e.queueError, '', true];
+      if (!e.configured) return ['Nothing is searched until it is set up', '', false];
+      const l = e.last;
+      if (!l) return ['No runs yet', '', false];
+      const when = 'Last ' + this._upgradeTime(l.finished || l.started) + (l.auto ? '' : ', by hand');
+      if (l.skipped) return [when + ': skipped', l.skipped, false];
+      let what = l.searched + ' searched, ' + l.grabbed + ' grabbed' + (l.failed ? ', ' + l.failed + ' failed' : '');
+      let sub = '';
+      if (l.stopped) sub = 'Stopped: ' + l.stopped;
+      else if (l.cancelled) sub = 'Stopped by you';
+      return [when + ': ' + what, sub, !!(l.failed || l.stopped)];
+    },
+
+    // When it runs: [line, second line].
+    upgradeRowWhen(e) {
+      if (e.loading || !e.configured) return ['', ''];
+      const short = (t) => [...t].length > 40 ? [...t].slice(0, 40).join('') + '…' : t;
+      const tf = e.titleFilter ? 'titles containing "' + short(e.titleFilter) + '"' : '';
+      if (!e.auto) return ['Search now only', tf];
+      const h = e.everyHours === 1 ? 'hour' : e.everyHours + ' hours';
+      const line = 'Every ' + h + (e.startAt ? ' from ' + this.clockText(e.startAt) : '') + (e.quietFrom && e.quietTo ? ', not ' + this.clockText(e.quietFrom) + '-' + this.clockText(e.quietTo) : '');
+      const sub = (s) => [s, tf].filter(Boolean).join(' · ');
+      if (!e.nextAuto) return [line, sub('')];
+      if (Date.parse(e.nextAuto) <= Date.now() && !e.running) {
+        const other = this.upgradeActive.find(x => x.instanceId !== e.instanceId);
+        return [line, sub(other ? 'due, waits for ' + this.upgradeActiveName(other) : 'due, starts within a minute')];
+      }
+      return [line, sub('next ' + this._upgradeTime(e.nextAuto))];
+    },
+
+    // How far the turn is, from the run going or the last one: null when unknown.
+    upgradeRowTurn(e) {
+      const src = e.running && e.running.pool ? e.running : e.last;
+      if (!src || !src.pool) return null;
+      const done = src.turnDone ? src.pool : Math.max(src.pool - src.remaining, 0);
+      return { text: done.toLocaleString() + ' of ' + src.pool.toLocaleString(), pct: Math.floor(done / src.pool * 100) };
+    },
+
+    // The one button on a folded card: [label, what it does].
+    upgradeRowAction(e, inst) {
+      if (e.loading) return null;
+      if (e.running) return ['Stop', () => this.upgradeStopOn(inst.id)];
+      if (e.queued) return ['Leave the line', () => this.upgradeUnqueue(inst.id)];
+      if (!e.configured) return ['Set up', () => this._upgradeOpenCard(inst)];
+      return ['Search now', () => this.upgradeRowSearch(inst)];
+    },
+
+    async upgradeRowSearch(inst) {
+      const ok = await this._upgradeOpenCard(inst);
+      if (ok && this.upgradeFor === inst.id) this.upgradeOpenConfirm();
+    },
+
+    async upgradeStopOn(id) {
+      await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/run/stop', { method: 'POST' }).catch(() => {});
+      this.loadUpgradeSummary();
+    },
+
+    async upgradeUnqueue(id) {
+      await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/queue', { method: 'DELETE' }).catch(() => {});
+      this.loadUpgradeSummary();
+    },
+
+    // Puts searches in line; the first starts when nothing is searching.
+    async upgradeQueue(ids) {
+      const resp = await fetch('/api/upgrade/queue', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }),
       });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || resp.statusText);
+      this.loadUpgradeSummary();
+      this.loadUpgradeActive();
+      return data;
+    },
+
+    // --- Search all ---
+
+    // What Search all would do: the instances it starts and those it leaves out.
+    upgradeAllPlan() {
+      const go = [], skip = [];
+      for (const inst of this.instancesOfType(this.activeAppType)) {
+        const e = this.upgradeSum(inst.id);
+        let why = '';
+        if (e.loading) why = 'not read yet';
+        else if (!e.configured) why = 'not set up';
+        else if (e.running) why = 'searching now';
+        else if (e.queued) why = 'already in line';
+        else if (this.instanceStatus[inst.id] === 'failed') why = 'not reachable';
+        if (why) skip.push({ inst, why });
+        else go.push({ inst, count: e.count });
+      }
+      return { go, skip, total: go.reduce((a, x) => a + (x.count || 0), 0) };
+    },
+
+    upgradeOpenAll() {
+      if (this.upgradeDirty()) {
+        this.showToast('Save or leave the changes on the open instance first.', 'error', 6000);
+        return;
+      }
+      this.loadUpgradeSummary();
+      this.upgradeAllConfirm = true;
+    },
+
+    async upgradeStartAll() {
+      const plan = this.upgradeAllPlan();
+      if (!plan.go.length || this.upgradeAllBusy) return;
+      this.upgradeAllBusy = true;
+      try {
+        const out = await this.upgradeQueue(plan.go.map(x => x.inst.id));
+        this.upgradeAllConfirm = false;
+        const n = out.queued.length;
+        this.showToast(n + (n === 1 ? ' search is' : ' searches are') + ' in line. One runs at a time; the next starts when the one before is done.', 'success', 7000);
+        if (out.skipped.length) this.showToast('Left out: ' + out.skipped.map(x => (x.name || x.instanceId) + ' (' + x.why + ')').join(', '), 'error', 9000);
+        if (this.upgradeFor) this.loadUpgradeRun(this.upgradeFor);
+      } catch (e) {
+        this.showToast('Could not start the searches: ' + e.message, 'error', 8000);
+      } finally {
+        this.upgradeAllBusy = false;
+      }
+    },
+
+    // --- Show all next runs ---
+
+    // Reads each set-up instance's next run, one after another, so the Arrs
+    // are not all asked at once. Reads only.
+    async upgradeShowNextAll() {
+      const req = ++this._upgradeNextAllReq;
+      const list = this.instancesOfType(this.activeAppType);
+      this.upgradeNextAll = { open: true, loading: true, items: list.map(inst => ({ id: inst.id, name: inst.name, state: 'waiting', plan: null, error: '', read: null })) };
+      const live = () => this._upgradeNextAllReq === req && this.upgradeNextAll.open;
+      // Which instances are set up comes from the summary: read it first.
+      if (list.some(i => this.upgradeSum(i.id).loading)) await this.loadUpgradeSummary(this.activeAppType);
+      for (let k = 0; k < list.length; k++) {
+        if (!live()) return;
+        // Through the page's own copy, so the dialog follows each change.
+        const it = this.upgradeNextAll.items[k];
+        const e = this.upgradeSum(it.id);
+        if (!e.configured) { it.state = 'unset'; continue; }
+        if (this.instanceStatus[it.id] === 'failed') { it.state = 'error'; it.error = 'not reachable'; continue; }
+        it.state = 'loading';
+        try {
+          const data = await this.fetchUpgradePlan(it.id, live, d => { if (live()) it.read = d; });
+          if (!live()) return;
+          it.plan = data;
+          it.state = 'done';
+        } catch (err) {
+          if (!live()) return;
+          it.state = 'error';
+          it.error = err.message;
+        }
+      }
+      if (live()) this.upgradeNextAll.loading = false;
+    },
+
+    upgradeCloseNextAll() {
+      this._upgradeNextAllReq++;
+      this.upgradeNextAll = { open: false, loading: false, items: [] };
+    },
+
+    // --- Copy settings ---
+
+    upgradeCopySources() {
+      return this.instancesOfType(this.activeAppType).filter(i => i.id !== this.upgradeFor && this.upgradeSum(i.id).configured);
+    },
+
+    // Fills the open form from another instance of the same app. Tags are
+    // matched by name and quality profiles by name; what this instance does
+    // not have is left out and named. Nothing is saved.
+    async upgradeCopySettings() {
+      const src = this.upgradeCopyFrom, id = this.upgradeFor;
+      if (!src || !id || !this.upgradeSet || this.upgradeCopying) return;
+      this.upgradeCopying = true;
+      this.upgradeCopyNote = '';
+      try {
+        const resp = await fetch('/api/instances/' + encodeURIComponent(src) + '/upgrade/settings');
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || resp.statusText);
+        if (this.upgradeFor !== id) return;
+        const from = data.settings || {};
+        const srcName = (this.instances.find(i => i.id === src) || {}).name || 'the other instance';
+        const missing = [];
+        const tagsHere = new Set(this.upgradeTags);
+        const keepTags = (list) => (list || []).filter(t => { if (tagsHere.has(t)) return true; missing.push('tag ' + t); return false; });
+        const srcProfiles = new Map((data.profiles || []).map(p => [p.id, p.name]));
+        const hereByName = new Map(this.upgradeProfiles.map(p => [p.name, p.id]));
+        const profiles = [];
+        for (const pid of from.qualityProfiles || []) {
+          const name = srcProfiles.get(pid);
+          if (name !== undefined && hereByName.has(name)) profiles.push(hereByName.get(name));
+          else missing.push('quality profile ' + (name || '#' + pid));
+        }
+        if ((from.qualityProfiles || []).length && data.arrError) missing.push('(the quality profiles of ' + srcName + ' could not be read)');
+        this.upgradeSet = {
+          ...this.upgradeSet,
+          mode: from.mode, order: from.order, monitored: from.monitored, ageDays: from.ageDays || 0,
+          maxGrabs: from.maxGrabs || 0, delaySeconds: from.delaySeconds, searchBy: from.searchBy, airing: from.airing, seasonThreshold: from.seasonThreshold || 0,
+          auto: !!from.auto, everyHours: from.everyHours, startAt: from.startAt || '', quietFrom: from.quietFrom || '', quietTo: from.quietTo || '',
+          searchTag: from.searchTag, ignoreTag: from.ignoreTag || '', titleFilter: from.titleFilter || '', notAllowedFirst: !!from.notAllowedFirst,
+          tags: keepTags(from.tags), excludeTags: keepTags(from.excludeTags), qualityProfiles: profiles,
+        };
+        if (data.configured) this.upgradeCountInput = String(from.count);
+        this.upgradeSettingsOpen = true;
+        this.upgradeCopyNote = 'Copied from ' + srcName + '. Check them and save.' + (missing.length ? ' Not on this instance, so left out: ' + missing.join(', ') + '.' : '');
+      } catch (e) {
+        this.showToast('Could not copy the settings: ' + e.message, 'error', 8000);
+      } finally {
+        this.upgradeCopying = false;
+      }
     },
 
     async loadUpgrade(id) {
+      this.upgradePick = '';
       this.upgradeFor = id;
       this.upgradeLoading = true;
       // Nothing of the last instance stays, so it cannot be saved here.
@@ -95,7 +450,6 @@ export default {
         const data = await resp.json();
         if (this._upgradeLoadReq !== req) return;
         this.upgradeSet = { ...data.settings, tags: data.settings.tags || [], excludeTags: data.settings.excludeTags || [], qualityProfiles: data.settings.qualityProfiles || [] };
-        this.upgradeTagsOpen = this.upgradeSet.tags.length > 0 || this.upgradeSet.excludeTags.length > 0;
         this.upgradeHistoryAll = false;
         this.upgradeHistoryFilter = 'all';
         this.upgradeHistoryOpen = {};
@@ -133,7 +487,7 @@ export default {
       return JSON.stringify([String(this.upgradeCountInput || '').trim(), f.mode, f.order, f.monitored, n(f.ageDays),
         n(f.maxGrabs), n(f.delaySeconds), (f.searchTag || '').trim().toLowerCase(), (f.ignoreTag || '').trim().toLowerCase(),
         [...(f.tags || [])].sort(), [...(f.excludeTags || [])].sort(), [...(f.qualityProfiles || [])].sort((a, b) => a - b),
-        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours), f.startAt || '']);
+        f.searchBy || 'seasons', f.airing || 'skip', !!f.auto, n(f.everyHours), f.startAt || '', (f.titleFilter || '').trim(), !!f.notAllowedFirst, n(f.seasonThreshold), f.quietFrom || '', f.quietTo || '']);
     },
 
     upgradeDirty() {
@@ -200,7 +554,7 @@ export default {
 
     upgradeCanSearch() {
       const p = this.upgradePlan;
-      return !this.upgradeConfirmLoading && !this.upgradePlanLoading && !this.upgradeActiveHere() && !this.upgradeElsewhere() && !this.upgradePlanError && !!p && !p.skipped && p.searching > 0;
+      return !this.upgradeConfirmLoading && !this.upgradePlanLoading && !this.upgradeActiveHere() && !this.upgradeSum(this.upgradeFor).queued && !this.upgradePlanError && !!p && !p.skipped && (p.searching > 0 || p.tagging > 0);
     },
 
     // The name of another instance searching now, or ''. One search runs at
@@ -219,6 +573,41 @@ export default {
       return '';
     },
 
+    // Whether HH:MM falls in the hours automatic runs pause.
+    _upgradeInQuiet(f, hhmm) {
+      if (!f.quietFrom || !f.quietTo || f.quietFrom === f.quietTo) return false;
+      return f.quietFrom < f.quietTo ? hhmm >= f.quietFrom && hhmm < f.quietTo : hhmm >= f.quietFrom || hhmm < f.quietTo;
+    },
+
+    // Why the hours automatic runs pause cannot be saved as they stand, or ''.
+    upgradeQuietProblem() {
+      const f = this.upgradeSet;
+      if (!f || !f.auto || (!f.quietFrom && !f.quietTo)) return '';
+      if (!f.quietFrom || !f.quietTo) return 'Set both times, or Clear.';
+      if (f.quietFrom === f.quietTo) return 'Set two different times.';
+      const slots = this._upgradeSlots(f);
+      if (slots.length && slots.every(t => this._upgradeInQuiet(f, t))) return 'Every start time falls in these hours, so no automatic run would start.';
+      return '';
+    },
+
+    upgradeQuietText() {
+      const f = this.upgradeSet;
+      if (!f || !f.auto || !f.quietFrom || !f.quietTo) return 'For example the evening, when Plex is busy. Search now is not held back.';
+      return 'No automatic run starts between ' + this.clockText(f.quietFrom) + ' and ' + this.clockText(f.quietTo) + ' (clonarr\'s time); one still going stops before its next search and the rest waits for the next run. Search now is not held back.';
+    },
+
+    // The fixed start times of a day, HH:MM, or [] without a start time.
+    _upgradeSlots(f) {
+      const h = parseInt(f.everyHours, 10) || 0;
+      if (!f.startAt || h < 1 || 24 % h !== 0) return [];
+      const [hh, mm] = f.startAt.split(':').map(x => parseInt(x, 10));
+      if (isNaN(hh) || isNaN(mm)) return [];
+      const pad = (n) => String(n).padStart(2, '0');
+      const times = [];
+      for (let k = 0; k < 24 / h; k++) times.push(pad((hh + k * h) % 24) + ':' + pad(mm));
+      return times;
+    },
+
     // What the automatic-run fields add up to, in one line.
     upgradeScheduleText() {
       const f = this.upgradeSet;
@@ -227,13 +616,13 @@ export default {
       if (h < 1) return '';
       const hours = h === 1 ? 'hour' : h + ' hours';
       if (!f.startAt) return 'Runs every ' + hours + ', the first ' + (h === 1 ? 'an hour' : hours) + ' after saving.';
-      const [hh, mm] = f.startAt.split(':').map(x => parseInt(x, 10));
-      if (isNaN(hh) || isNaN(mm)) return '';
-      const pad = (n) => String(n).padStart(2, '0');
-      const times = [];
-      for (let k = 0; k < 24 / h; k++) times.push(pad((hh + k * h) % 24) + ':' + pad(mm));
+      let times = this._upgradeSlots(f);
+      if (!times.length) return '';
+      if (!this.upgradeQuietProblem()) times = times.filter(t => !this._upgradeInQuiet(f, t));
+      if (!times.length) return '';
+      times = times.map(t => this.clockText(t));
       if (times.length === 1) return 'Runs every day at ' + times[0] + ' (clonarr\'s time).';
-      if (times.length > 6) return 'Runs every ' + hours + ' from ' + times[0] + ', round the clock (clonarr\'s time).';
+      if (times.length > 6) return 'Runs every ' + hours + ' from ' + times[0] + (f.quietFrom && f.quietTo && !this.upgradeQuietProblem() ? '' : ', round the clock') + ' (clonarr\'s time).';
       return 'Runs at ' + times.slice(0, -1).join(', ') + ' and ' + times[times.length - 1] + ' (clonarr\'s time).';
     },
 
@@ -244,13 +633,28 @@ export default {
         return other ? 'Next automatic run: due, waiting for the search on ' + other + ' to finish.'
           : 'Next automatic run: due, starts within a minute.';
       }
-      return 'Next automatic run: ' + new Date(this.upgradeNextAuto).toLocaleString() + '.';
+      return 'Next automatic run: ' + this.fmtDateTime(this.upgradeNextAuto) + '.';
     },
 
     async startUpgradeRun() {
       const id = this.upgradeFor;
       if (!id || this.upgradeStarting) return;
       this.upgradeStarting = true;
+      // Another instance is searching: this one waits in line.
+      if (this.upgradeElsewhere()) {
+        try {
+          const out = await this.upgradeQueue([id]);
+          if (out.skipped.length) throw new Error(out.skipped[0].why);
+          this.upgradeConfirm = false;
+          this.showToast(out.started ? 'Searching.' : 'In line: it starts when ' + this.upgradeElsewhere() + ' is done.', 'success', 6000);
+          if (out.started) this.loadUpgradeRun(id);
+        } catch (e) {
+          this.showToast('Could not put the search in line: ' + e.message, 'error', 8000);
+        } finally {
+          this.upgradeStarting = false;
+        }
+        return;
+      }
       try {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/run', { method: 'POST' });
         const data = await resp.json().catch(() => ({}));
@@ -307,6 +711,7 @@ export default {
             this.loadUpgradeHistory(id);
             this.loadUpgradePlan();
             this.loadUpgradeActive();
+            this.loadUpgradeSummary();
           }
         } catch (e) { /* next tick */ } finally { busy = false; }
       };
@@ -332,6 +737,7 @@ export default {
           const elsewhere = l => l.some(r => r.instanceId !== this.upgradeFor);
           if (this.upgradeFor && elsewhere(this.upgradeActive) && !elsewhere(now)) this.loadUpgradeState(this.upgradeFor);
           this.upgradeActive = now;
+          if (this.upgradeOnPage()) this.loadUpgradeSummary();
           // A run on the shown instance started elsewhere (another tab):
           // read it so the card shows it and follows it to the end.
           if (this.upgradeFor && !this.upgradeRunningHere() && !this._upgradeRunPoll && now.some(r => r.instanceId === this.upgradeFor)) {
@@ -373,7 +779,16 @@ export default {
     openUpgradeActive() {
       const r = this.upgradeActive[0];
       if (!r) return;
+      // Already on the page: open that card here, asking first about
+      // unsaved changes on the open one.
+      const inst = (this.instances || []).find(i => i.id === r.instanceId);
+      if (inst && this.upgradeOnPage() && this.activeAppType === r.appType) {
+        if (this.upgradeOpenCard[r.appType] !== inst.id) this._upgradeOpenCard(inst);
+        return;
+      }
+      if (this.pageLeaveGuard(() => this.openUpgradeActive())) return;
       this.selectMediaInstance(r.appType, r.instanceId);
+      this._upgradeRemember(r.appType, r.instanceId);
       this.navigateHash(this.navHref('media-management', { appType: r.appType, mediaTab: 'upgrade' }));
     },
 
@@ -428,6 +843,10 @@ export default {
         delaySeconds: parseInt(this.upgradeSet.delaySeconds, 10) || 0,
         everyHours: parseInt(this.upgradeSet.everyHours, 10) || 0,
         startAt: (this.upgradeSet.startAt || '').trim(),
+        quietFrom: (this.upgradeSet.quietFrom || '').trim(),
+        quietTo: (this.upgradeSet.quietTo || '').trim(),
+        titleFilter: (this.upgradeSet.titleFilter || '').trim(),
+        seasonThreshold: parseInt(this.upgradeSet.seasonThreshold, 10) || 0,
       };
       delete body.nextAuto;
       this.upgradeSaving = true;
@@ -449,12 +868,61 @@ export default {
         this.ovStale(id);
         this.upgradeSettingsOpen = false;
         this.showToast('Upgrade search settings saved.', 'success', 3000);
+        this.upgradeCopyNote = '';
+        this.loadUpgradeSummary();
         this.loadUpgradePlan();
       } catch (e) {
         this.showToast('Could not save: ' + e.message, 'error', 8000);
       } finally {
         this.upgradeSaving = false;
       }
+    },
+
+    // Reads the plan of an instance. The server reads a big library in the
+    // background: each request waits a few seconds and then answers
+    // {reading: true, progress, seconds} until it is done, so this asks again
+    // while live() still wants the answer, and hands each answer to
+    // onProgress.
+    async fetchUpgradePlan(id, live = () => true, onProgress = null) {
+      const url = '/api/instances/' + encodeURIComponent(id) + '/upgrade/plan';
+      for (let poll = false; ; poll = true) {
+        const resp = await fetch(poll ? url + '?poll=1' : url);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          const err = new Error(data.error || ('The instance did not answer (' + resp.status + ')'));
+          err.status = resp.status;
+          throw err;
+        }
+        if (!data || !data.reading || !live()) return data;
+        if (onProgress) onProgress(data);
+        await new Promise(res => setTimeout(res, 250));
+      }
+    },
+
+    // The line under the spinner while a plan is read: the step and how long
+    // it has been reading, or fallback before the first answer.
+    upgradeReadText(r, fallback) {
+      if (!r || !r.progress || !r.progress.step) return fallback;
+      const p = r.progress;
+      let t = p.step;
+      if (!p.total && p.done) t += ': ' + p.done.toLocaleString() + ' ' + p.unit;
+      t += '…';
+      const s = r.seconds || 0;
+      if (s >= 3) t += ' ' + (s >= 60 ? Math.floor(s / 60) + ' min ' + (s % 60) + ' s' : s + ' s');
+      return t;
+    },
+
+    // Percent done when the step has a known count, else null.
+    upgradeReadPct(r) {
+      const p = r && r.progress;
+      if (!p || !p.total) return null;
+      return Math.min(100, Math.floor(((p.done || 0) / p.total) * 100));
+    },
+
+    upgradeReadCount(r) {
+      const p = r && r.progress;
+      if (!p || !p.total) return '';
+      return (p.done || 0).toLocaleString() + ' of ' + p.total.toLocaleString() + ' ' + p.unit + ' · ' + this.upgradeReadPct(r) + '%';
     },
 
     async loadUpgradePlan() {
@@ -466,11 +934,10 @@ export default {
       const current = () => this._upgradePlanReq === req && this.upgradeFor === id;
       const key = id + '|' + this._upgradeSaved;
       this.upgradePlanLoading = true;
+      this.upgradePlanRead = null;
       this.upgradePlanError = '';
       try {
-        const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/upgrade/plan');
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(data.error || ('The instance did not answer in time (' + resp.status + ')'));
+        const data = await this.fetchUpgradePlan(id, current, d => { if (current()) this.upgradePlanRead = d; });
         if (current()) {
           this.upgradePlan = data;
           this._upgradePlanAt = Date.now();
@@ -482,7 +949,7 @@ export default {
           this.upgradePlanError = e.message;
         }
       } finally {
-        if (current()) this.upgradePlanLoading = false;
+        if (current()) { this.upgradePlanLoading = false; this.upgradePlanRead = null; }
       }
     },
 
@@ -504,13 +971,12 @@ export default {
       return 'Already searched this turn: ' + g.searched.toLocaleString() + ' of ' + g.pool.toLocaleString() + ' (' + pct + ')';
     },
 
-    // The tag filter, folded: "all", or what is picked.
-    upgradeTagsSummary() {
-      const s = this.upgradeSet || {};
-      const parts = [];
-      if ((s.tags || []).length) parts.push('only ' + s.tags.join(', '));
-      if ((s.excludeTags || []).length) parts.push('not ' + s.excludeTags.join(', '));
-      return parts.length ? parts.join('; ') : 'any tag';
+    // The quality profile filter in one line.
+    upgradeProfilesSummary() {
+      const ids = (this.upgradeSet || {}).qualityProfiles || [];
+      if (!ids.length) return 'any profile';
+      const names = ids.map(id => (this.upgradeProfiles.find(p => p.id === id) || {}).name || '#' + id);
+      return names.join(', ');
     },
 
     // History as shown: one row per search, carrying what came of it (the
@@ -729,15 +1195,27 @@ export default {
       const sonarr = this.activeAppType === 'sonarr';
       const mode = { all: sonarr ? 'all series' : 'all movies', cutoff: 'below cutoff', missing: 'missing' }[f.mode] || f.mode;
       const order = { title: 'by name', 'added-oldest': 'oldest added first', 'added-newest': 'newest added first', 'score-lowest': 'lowest score first' }[f.order] || f.order;
-      const parts = [this.upgradeCountInput + ' per run', mode, order];
+      const parts = [this.upgradeCountInput + ' per run', mode, order + (f.notAllowedFirst ? ', files not allowed first' : '')];
+      if ((f.titleFilter || '').trim()) parts.push('titles containing "' + f.titleFilter.trim() + '"');
       if (sonarr && f.mode !== 'all') parts.push(f.searchBy === 'episodes' ? "like Sonarr's Wanted search" : 'whole seasons');
       if (sonarr && f.mode !== 'missing') parts.push(f.airing === 'search' ? 'airing seasons searched' : 'airing seasons left out');
+      if (sonarr && f.mode === 'all' && parseInt(f.seasonThreshold, 10) > 0) parts.push('seasons with ' + parseInt(f.seasonThreshold, 10) + '% monitored');
       if ((f.tags || []).length) parts.push('tags: ' + f.tags.join(', '));
       if ((f.excludeTags || []).length) parts.push('not: ' + f.excludeTags.join(', '));
       if ((f.qualityProfiles || []).length) parts.push(f.qualityProfiles.length + (f.qualityProfiles.length === 1 ? ' profile' : ' profiles'));
       if (parseInt(f.maxGrabs, 10) > 0) parts.push('stop after ' + f.maxGrabs + ' grabs');
-      parts.push(f.auto ? 'automatic every ' + f.everyHours + (parseInt(f.everyHours, 10) === 1 ? ' hour' : ' hours') + (f.startAt ? ' from ' + f.startAt : '') : 'manual only');
+      parts.push(f.auto ? 'automatic every ' + f.everyHours + (parseInt(f.everyHours, 10) === 1 ? ' hour' : ' hours') + (f.startAt ? ' from ' + this.clockText(f.startAt) : '') + (f.quietFrom && f.quietTo ? ', not between ' + this.clockText(f.quietFrom) + ' and ' + this.clockText(f.quietTo) : '') : 'manual only');
       return parts.join(' · ');
+    },
+
+    // Find for the title filter of the open instance.
+    upgradeFindTitle() {
+      const inst = this.instances.find(i => i.id === this.upgradeFor);
+      if (!inst || !this.upgradeSet) return;
+      const id = inst.id;
+      this.openTitleFind(inst, this.upgradeSet.titleFilter || '', text => {
+        if (this.upgradeFor === id && this.upgradeSet) this.upgradeSet = { ...this.upgradeSet, titleFilter: text };
+      });
     },
 
     upgradeAiringNote(b) {

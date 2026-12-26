@@ -52,6 +52,10 @@ func (s *Server) handleRenameAutoPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !core.ValidRenameWhat(in.What, inst.Type) {
+		writeError(w, http.StatusBadRequest, "TBA titles only is for Sonarr")
+		return
+	}
 	renameSchedMu.Lock()
 	defer renameSchedMu.Unlock()
 	// From here the saved setting belongs to the Arr configured now.
@@ -165,6 +169,9 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	res := core.RenameAutoResult{AppType: inst.Type}
 	report := func() {
 		if s.stillArr(inst) && ctx.Err() == nil {
+			if err := s.Core.Library.SetRenameLast(inst.ID, core.RenameLastOf(res, time.Now())); err != nil {
+				log.Printf("rename: could not save the last automatic run of %s: %v", inst.Name, err)
+			}
 			s.Core.NotifyRenameAuto(res, inst.Name)
 		}
 	}
@@ -202,7 +209,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 		log.Printf("rename: automatic run on %s put off an hour: a check was run there a moment ago", inst.Name)
 		return
 	}
-	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+	client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
 	if _, err := client.TestConnection(); err != nil {
 		res.Error = "the instance does not answer: " + err.Error()
 		log.Printf("rename: automatic run on %s: %s", inst.Name, res.Error)
@@ -212,7 +219,8 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	log.Printf("rename: automatic run on %s: checking the files", inst.Name)
 	scanCtx, scanCancel := context.WithCancel(ctx)
 	scan, err := s.Core.RenameScans.Start(scanCtx, inst.ID, inst.Type, client,
-		core.RenameScanOptions{CheckParse: true, IgnoreTag: a.IgnoreTag}, scanCancel)
+		core.RenameScanOptions{CheckParse: true, IgnoreTag: a.IgnoreTag, TitleFilter: a.TitleFilter,
+			IgnoreCase: a.IgnoreCase, IgnorePunctuation: a.IgnorePunctuation}, scanCancel)
 	if err != nil {
 		scanCancel()
 		if errors.Is(err, core.ErrScanRunning) || errors.Is(err, core.ErrRenameBusy) {
@@ -257,7 +265,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 			res.Errors++
 		}
 	}
-	picks, later, look := core.RenameAutoPicks(scan, a.Max, a.Failed)
+	picks, later, look := core.RenameAutoPicksWhat(scan, a.Max, a.Failed, a.What)
 	res.Later, res.Look = later, look
 	if len(picks) == 0 {
 		log.Printf("rename: automatic run on %s: nothing safe to rename (%d to look at)", inst.Name, look)
@@ -266,7 +274,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	}
 	// The check can take a while: the setting may have been turned off, or the
 	// instance edited, since it started.
-	if cur, err := s.Core.Library.RenameAutoFor(inst.ID); err != nil || cur.Interval() == 0 || cur.IgnoreTag != a.IgnoreTag || !s.stillArr(inst) {
+	if cur, err := s.Core.Library.RenameAutoFor(inst.ID); err != nil || cur.Interval() == 0 || cur.IgnoreTag != a.IgnoreTag || cur.What != a.What || cur.TitleFilter != a.TitleFilter || cur.IgnoreCase != a.IgnoreCase || cur.IgnorePunctuation != a.IgnorePunctuation || !s.stillArr(inst) {
 		log.Printf("rename: automatic run on %s left out: the setting changed during the check", inst.Name)
 		return
 	}

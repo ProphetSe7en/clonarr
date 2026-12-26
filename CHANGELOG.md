@@ -1,5 +1,61 @@
 # Changelog
 
+## v3.8.0
+
+Upgrade Search and rename now show every Radarr or Sonarr instance on one page, with Search all now, Rename all and copying settings between instances. Upgrade Search gets a title filter, a Sonarr season threshold, hours to leave alone and a way to search files the profile does not allow first. The one-page layout and several of these options follow dweagle's [Posterflow](https://github.com/dweagle/posterflow). Thanks @dweagle.
+
+### New: Every instance on one page
+
+The **Upgrade Search** tab lists each instance of the app as a row: whether it is on, searching or waiting its turn, the last run, when it runs next and how far it has come. Open a row for its settings, next run and history.
+
+- **Search all now** starts every instance that is set up, one after the other. The confirm says how many searches go to your indexers.
+- **Show all next runs** lists what each instance will search next.
+- **Copy settings from** another instance fills the form. Tags and quality profiles are matched by name, and any this instance does not have are left out and named. Nothing is saved until you press Save.
+- **Search now** while another instance is searching puts this one in line, so only one instance searches at a time.
+
+### New: Rename tab
+
+Rename has its own tab under Media Management, next to Upgrade Search, with every instance as a row showing automatic rename, the last check or rename, and when it runs next.
+
+- **Check all** checks the files of every instance and changes nothing. **Rename all** renames what the latest checks found safe, one instance at a time. You can untick instances, and either can be stopped from the page.
+- **Choose what to rename:** folders and files, files only, folders only, or on Sonarr only episode files whose title was TBA.
+- **Title filter with Find** limits a check or an automatic rename to the titles you pick.
+- Automatic rename can **ignore capitals and punctuation** in folder names, the same choices Check files already had.
+
+### New: More Upgrade Search options
+
+- **Title filter with Find:** search only the movies or series you pick. The filtered titles get their own turn.
+- **Files the profile does not allow first:** search first what has a file in a quality the profile does not allow, or with a custom format scored -10000 or lower. The next-run list says why each one went first.
+- **Season threshold (Sonarr):** instead of one search for the whole series, search each season where at least this share of the episodes is monitored. Specials and seasons with nothing aired are left out.
+- **Don't run between:** keep automatic runs out of part of the day, for example the evening when Plex is busy. A run still going when it starts stops before its next search. Search now is not held back.
+- **Manage** next to the ignore tag (and next to "Skip items tagged" for automatic rename) lists your titles with a tick for each one that has the tag. Ticking or unticking adds or removes the tag in Radarr or Sonarr.
+- **Read progress.** On a big library, the next run and the confirm before a search show how far the library read has come, for example "1,600 of 7,000 movies, 22%".
+
+### New: Time format
+
+**Settings > Display > Time format** chooses Automatic (follows your browser language, as before), 24-hour or 12-hour. Times in Upgrade Search, rename, Overview, naming and sync history follow it, and the time pickers in Upgrade Search and automatic rename show hours the same way.
+
+### Improved
+
+- **Calmer settings** for Upgrade Search and automatic rename: labels on the left, help behind a **?**, picked tags and profiles shown on one line, and the schedule in its own block with the times of the next runs under it.
+- **Unsaved changes are kept.** Leaving Upgrade Search or Rename with unsaved settings, by switching app, clicking a menu link, Back or reload, now asks first.
+- **RLS Title Generator (Sonarr):** a **Season packs** option also makes each title as a season pack, for profiles that score packs and episodes differently.
+- **RLS Title Generator:** **Replace the list** starts from an empty list, so titles from an earlier run with other choices do not mix in.
+
+### Changed
+
+- Rename moved from the Naming page to the new **Rename** tab. The Naming page keeps the naming formats and still offers to check your files after a naming change.
+
+### Fixed
+
+- **Big libraries: Upgrade Search and Overview no longer fail with "Failed to fetch" or "Client.Timeout exceeded".** Reading a library of a few thousand series could take longer than 30 seconds. These reads now run in the background and may take up to 5 minutes.
+- **After an update, the browser loads the new version of the page.** An open tab or a caching proxy could keep using old scripts and styles.
+- **RLS Title Generator on Sonarr makes episode titles.** It made movie titles, which Sonarr read as season 20 episode 26.
+- **RLS Title Generator: tags match their format.** Some formats got a word that does not match on its own, so for example Retags never scored.
+- **RLS Title Generator: qualities with no tier formats use the NoTier group,** and No-RlsGroup starts off. Before, these titles had no release group and also matched No-RlsGroup.
+- **Scoring Sandbox: changing "Parse with" parses the list again** with the new instance, and the choice is remembered. Before, the list kept the matches from the first instance, so for example HDR formats could be missing.
+- **Overview: the Upgrade Search card counts only instances that are set up,** and names them when there is more than one.
+
 ## v3.7.0
 
 Clonarr now works on your library, not only on Radarr and Sonarr settings. It can rename your files to match your naming scheme, search your library for better releases a few at a time, and show what your library holds on a new Overview page. The rename and upgrade search logic is based on riyu963's scripts, used with permission. Thanks @riyu963.

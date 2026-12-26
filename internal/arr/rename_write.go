@@ -115,7 +115,8 @@ func (c *ArrClient) MediaFilesOnDisk(dir string) ([]string, error) {
 	var files []struct {
 		RelativePath string `json:"relativePath"`
 	}
-	if err := c.getListJSON("/filesystem/mediafiles?path="+url.QueryEscape(dir), "media files", &files); err != nil {
+	// One folder per call: the size limit of a list, but the shared timeout.
+	if err := c.getJSONOn(c.client, "/filesystem/mediafiles?path="+url.QueryEscape(dir), "media files", &files, maxListResponse); err != nil {
 		return nil, err
 	}
 	out := make([]string, 0, len(files))

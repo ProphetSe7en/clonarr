@@ -18,6 +18,8 @@ type ArrClient struct {
 	username string
 	password string
 	client   *http.Client
+	// longReads gives the full-library lists listTimeout; see WithLongReads.
+	longReads bool
 }
 
 func NewArrClient(url, apiKey, username, password string, client *http.Client) *ArrClient {
@@ -52,6 +54,40 @@ func (c *ArrClient) DoRequest(method, path string, body any) ([]byte, int, error
 }
 
 func (c *ArrClient) doRequest(method, path string, body any, limit int64) ([]byte, int, error) {
+	return c.doRequestOn(c.client, method, path, body, limit)
+}
+
+// listTimeout is how long one full-library read may take. The shared client
+// gives up after 30 seconds, which is plenty for one item but not for a big
+// library: Sonarr builds /series with statistics for every series before it
+// sends a byte, and with a few thousand series that alone can pass 30 seconds.
+const listTimeout = 5 * time.Minute
+
+// WithLongReads returns a copy of the client whose full-library reads wait up
+// to listTimeout. Only for work that runs in the background (Overview, the
+// Upgrade Search plan and run, rename checks and runs). A handler that reads
+// while the browser waits keeps the shared timeout: the server stops waiting
+// for it after 30 seconds anyway, and a slow read must fail there rather than
+// carry on with a change the browser was already told had failed.
+func (c *ArrClient) WithLongReads() *ArrClient {
+	cp := *c
+	cp.longReads = true
+	return &cp
+}
+
+// listClient is the client for full-library reads: with WithLongReads, the
+// shared one with the longer timeout. It shares the transport, so connections
+// are still reused.
+func (c *ArrClient) listClient() *http.Client {
+	if !c.longReads || c.client == nil || c.client.Timeout == 0 || c.client.Timeout >= listTimeout {
+		return c.client
+	}
+	cl := *c.client
+	cl.Timeout = listTimeout
+	return &cl
+}
+
+func (c *ArrClient) doRequestOn(client *http.Client, method, path string, body any, limit int64) ([]byte, int, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -74,7 +110,7 @@ func (c *ArrClient) doRequest(method, path string, body any, limit int64) ([]byt
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	resp, err := c.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("request failed: %w", err)
 	}

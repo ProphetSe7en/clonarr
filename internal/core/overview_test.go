@@ -51,7 +51,7 @@ func TestReadOverviewRadarr(t *testing.T) {
 			{MovieID: 1, Size: 50, CustomFormatScore: 2000, Quality: q("Remux-2160p", "bluray", "remux", 2160)},
 			{MovieID: 2, Size: 5, CustomFormatScore: 50, Quality: q("WEBDL-1080p", "webdl", "none", 1080)},
 		}}
-	d, err := ReadOverview(f, Instance{ID: "x", Type: "radarr"}, map[int]bool{1: true}, time.Now().Add(time.Minute))
+	d, err := ReadOverview(f, Instance{ID: "x", Type: "radarr"}, map[int]bool{1: true}, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestReadOverviewSonarr(t *testing.T) {
 			{Size: 2, CustomFormatScore: 20, Quality: q("WEBDL-1080p", "web", "", 1080)},
 			{Size: 3, CustomFormatScore: 20000, QualityCutoffNotMet: true, Quality: q("Bluray-2160p Remux", "blurayRaw", "", 2160)},
 		}}}
-	d, err := ReadOverview(f, Instance{ID: "x", Type: "sonarr"}, nil, time.Now().Add(time.Minute))
+	d, err := ReadOverview(f, Instance{ID: "x", Type: "sonarr"}, nil, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

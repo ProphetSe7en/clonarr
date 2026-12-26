@@ -3,7 +3,7 @@
 // user can then pick what to rename and start a rename run, which renames
 // through the Arr. Both run in the backend; this module polls them.
 
-const RENAME_DEFAULTS = { ignoreCase: false, ignorePunctuation: false, checkParse: true, ignoreTag: '' };
+const RENAME_DEFAULTS = { ignoreCase: false, ignorePunctuation: false, checkParse: true, ignoreTag: '', titleFilter: '' };
 
 export default {
   state: {
@@ -72,7 +72,8 @@ export default {
     },
 
     _renameAutoFormOf(a) {
-      return { every: a.every || '', max: String(a.max || 50), ignoreTag: a.ignoreTag || '',
+      return { every: a.every || '', max: String(a.max || 50), ignoreTag: a.ignoreTag || '', what: a.what || '', titleFilter: a.titleFilter || '',
+        ignoreCase: !!a.ignoreCase, ignorePunctuation: !!a.ignorePunctuation,
         at: a.at || '04:00', weekday: String(a.weekday || 0), day: String(a.day || 1) };
     },
 
@@ -81,24 +82,45 @@ export default {
       if (!a || !f) return false;
       if ((a.every || '') !== f.every) return true;
       if (!f.every) return false;
-      return String(a.max) !== String(f.max).trim() || (a.ignoreTag || '') !== f.ignoreTag.trim().toLowerCase()
+      return String(a.max) !== String(f.max).trim() || (a.ignoreTag || '') !== f.ignoreTag.trim().toLowerCase() || (a.what || '') !== f.what || (a.titleFilter || '') !== f.titleFilter.trim()
+        || !!a.ignoreCase !== f.ignoreCase || !!a.ignorePunctuation !== f.ignorePunctuation
         || (a.at || '04:00') !== f.at || String(a.weekday || 0) !== f.weekday || String(a.day || 1) !== String(f.day).trim();
     },
 
     renameAutoWhen(a) {
       const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-      const at = a.at || '04:00';
+      const at = this.clockText(a.at || '04:00');
       if (a.every === 'daily') return 'Daily at ' + at;
       if (a.every === 'weekly') return 'Every ' + days[a.weekday || 0] + ' at ' + at;
       if (a.every === 'monthly') return 'Monthly on day ' + (a.day || 1) + ' at ' + at;
       return '';
     },
 
+    // ", files only" and so on; nothing for folders and files.
+    renameWhatNote(what) {
+      return { files: ', files only', folders: ', folders only', tba: ', TBA titles only' }[what || ''] || '';
+    },
+
+    // ", folder capitals ignored" and so on.
+    renameIgnoreNote(a) {
+      const what = [a.ignoreCase ? 'capitals' : '', a.ignorePunctuation ? 'punctuation' : ''].filter(Boolean).join(' and ');
+      return what ? ', folder ' + what + ' ignored' : '';
+    },
+
+    // Find for the check window's title filter.
+    renameCheckFindTitle() {
+      const inst = this.instances.find(i => i.id === this.renameInstanceId);
+      if (!inst) return;
+      this.openTitleFind(inst, this.renameOpts.titleFilter, text => {
+        if (this.renameInstanceId === inst.id) this.renameOpts = { ...this.renameOpts, titleFilter: text };
+      });
+    },
+
     renameAutoSummary() {
       const a = this.renameAuto;
       if (!a || !a.every) return 'Off: files are only renamed when you start it.';
-      return this.renameAutoWhen(a) + ', at most ' + a.max + ' per run' + (a.ignoreTag ? ', not tagged ' + a.ignoreTag : '')
-        + (a.next ? '. Next: ' + new Date(a.next).toLocaleString() : '') + '.';
+      return this.renameAutoWhen(a) + ', at most ' + a.max + ' per run' + this.renameWhatNote(a.what) + (a.titleFilter ? ', titles containing "' + a.titleFilter + '"' : '') + (a.ignoreTag ? ', not tagged ' + a.ignoreTag : '')
+        + this.renameIgnoreNote(a) + (a.next ? '. Next: ' + this.fmtDateTime(a.next) : '') + '.';
     },
 
     async saveRenameAuto(id) {
@@ -115,7 +137,7 @@ export default {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/rename/auto', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ every: f.every, max, ignoreTag: f.ignoreTag, at: f.at,
+          body: JSON.stringify({ every: f.every, max, ignoreTag: f.ignoreTag, what: f.what, titleFilter: f.titleFilter, ignoreCase: f.ignoreCase, ignorePunctuation: f.ignorePunctuation, at: f.at,
             weekday: parseInt(f.weekday, 10) || 0, day: f.every === 'monthly' ? (parseInt(f.day, 10) || -1) : 1 }),
         });
         const data = await resp.json().catch(() => ({}));
@@ -432,7 +454,7 @@ export default {
     renameFinishedText() {
       const s = this.renameScan;
       if (!s || !s.finished) return '';
-      return new Date(s.finished).toLocaleString();
+      return this.fmtDateTime(s.finished);
     },
     // --- Picking what to rename ---
 

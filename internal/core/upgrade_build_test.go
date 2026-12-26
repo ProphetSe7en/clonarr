@@ -31,6 +31,7 @@ func (f *fakeUpgradeReader) ListHealth() ([]arr.ArrHealth, error)           { re
 func (f *fakeUpgradeReader) ListMovieFiles(ids []int) ([]arr.ArrMovieFile, error) {
 	return f.movieFiles, nil
 }
+func (f *fakeUpgradeReader) ListEpisodes(id int) ([]arr.ArrEpisode, error) { return nil, nil }
 func (f *fakeUpgradeReader) ListEpisodeFiles(id int) ([]arr.ArrEpisodeFile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -140,7 +141,7 @@ func TestBuildUpgradePlanScoresOnlyThePool(t *testing.T) {
 // outliving the request.
 func TestUpgradeEpisodeFilesDeadline(t *testing.T) {
 	f := &fakeUpgradeReader{}
-	_, err := upgradeEpisodeFiles(f, []int{1, 2, 3}, time.Now().Add(-time.Second))
+	_, err := upgradeEpisodeFiles(f, []int{1, 2, 3}, time.Now().Add(-time.Second), nil)
 	if err == nil || f.episodeCalls != 0 {
 		t.Errorf("want an error and no reads past the deadline: %v, %d calls", err, f.episodeCalls)
 	}

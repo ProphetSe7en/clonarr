@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"clonarr/internal/arr"
 )
@@ -67,6 +68,12 @@ var upgradeSearchCommands = map[string]bool{
 // tagLabelRe is what the Arr accepts as a tag label.
 var tagLabelRe = regexp.MustCompile(`^[a-z0-9-]+$`)
 
+// ValidTagLabel reports whether label is a lower-case tag label the Arr
+// accepts, at most 100 characters.
+func ValidTagLabel(label string) bool {
+	return len(label) <= 100 && tagLabelRe.MatchString(label)
+}
+
 // UpgradeSettings are one instance's Upgrade Search settings.
 type UpgradeSettings struct {
 	// Count is how many items one run searches, 1 to UpgradeMaxCount.
@@ -83,6 +90,9 @@ type UpgradeSettings struct {
 	QualityProfiles []int `json:"qualityProfiles,omitempty"`
 	// IgnoreTag: items with this Arr tag are never searched.
 	IgnoreTag string `json:"ignoreTag,omitempty"`
+	// TitleFilter: only items whose title contains it, capitals aside.
+	// Empty: all.
+	TitleFilter string `json:"titleFilter,omitempty"`
 	// SearchTag marks an item searched in the current turn.
 	SearchTag string `json:"searchTag,omitempty"`
 	// AgeDays: only items released at least this many days ago. 0: off.
@@ -93,6 +103,11 @@ type UpgradeSettings struct {
 	// Order is the order untagged items are searched in. The rotation still
 	// covers every item each turn; the order only decides which go first.
 	Order string `json:"order,omitempty"`
+	// NotAllowedFirst puts the items whose file their quality profile does
+	// not allow first, the chosen Order still sorting within each part: a
+	// quality the profile does not allow, or a custom format scored
+	// UpgradeUnwantedScore or lower.
+	NotAllowedFirst bool `json:"notAllowedFirst,omitempty"`
 	// DelaySeconds is the pause between searches, at least UpgradeMinDelay.
 	DelaySeconds int `json:"delaySeconds,omitempty"`
 	// SearchBy (Sonarr, listed episodes): seasons gives each season with a
@@ -103,6 +118,12 @@ type UpgradeSettings struct {
 	// Airing (Sonarr, modes all and cutoff): skip leaves out seasons with an
 	// episode still to air; search searches them too. Empty: skip.
 	Airing string `json:"airing,omitempty"`
+	// SeasonThreshold (Sonarr, mode all), 1 to 100: search season by season,
+	// only the seasons with at least this percent of their episodes
+	// monitored. Specials and seasons with nothing aired are left out, and a
+	// series with no season left is tagged without a search. 0: off, one
+	// series search as before.
+	SeasonThreshold int `json:"seasonThreshold,omitempty"`
 	// Auto runs the search on its own every EveryHours hours.
 	Auto       bool `json:"auto,omitempty"`
 	EveryHours int  `json:"everyHours,omitempty"`
@@ -111,7 +132,17 @@ type UpgradeSettings struct {
 	// first run is one interval after saving. Needs an interval that fits a
 	// day (1, 2, 3, 4, 6, 8, 12 or 24 hours).
 	StartAt string `json:"startAt,omitempty"`
+	// QuietFrom and QuietTo (HH:MM, local time) are quiet hours: no
+	// automatic run starts between them, and one still going stops before
+	// its next search. The span may pass midnight. Both empty: off. Search
+	// now is not held back.
+	QuietFrom string `json:"quietFrom,omitempty"`
+	QuietTo   string `json:"quietTo,omitempty"`
 }
+
+// UpgradeUnwantedScore: a custom format scored this or lower marks a file
+// its profile does not allow (TRaSH's unwanted level).
+const UpgradeUnwantedScore = -10000
 
 // Automatic runs: every 1 to 168 hours, 6 by default.
 const (
@@ -140,6 +171,7 @@ func (s UpgradeSettings) Normalize() UpgradeSettings {
 		s.SearchTag = UpgradeDefaultSearchTag
 	}
 	s.IgnoreTag = strings.ToLower(strings.TrimSpace(s.IgnoreTag))
+	s.TitleFilter = strings.TrimSpace(s.TitleFilter)
 	s.Tags = normalizeTagLabels(s.Tags)
 	s.ExcludeTags = normalizeTagLabels(s.ExcludeTags)
 	if s.DelaySeconds == 0 {
@@ -158,7 +190,50 @@ func (s UpgradeSettings) Normalize() UpgradeSettings {
 		s.EveryHours = UpgradeDefaultEveryHours
 	}
 	s.StartAt = strings.TrimSpace(s.StartAt)
+	s.QuietFrom = strings.TrimSpace(s.QuietFrom)
+	s.QuietTo = strings.TrimSpace(s.QuietTo)
 	return s
+}
+
+// quietSpan returns the quiet hours as minutes of the day; ok false when
+// they are off or not valid.
+func (s UpgradeSettings) quietSpan() (from, to int, ok bool) {
+	if s.QuietFrom == "" || s.QuietTo == "" {
+		return 0, 0, false
+	}
+	f, err1 := time.Parse("15:04", s.QuietFrom)
+	t, err2 := time.Parse("15:04", s.QuietTo)
+	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	from, to = f.Hour()*60+f.Minute(), t.Hour()*60+t.Minute()
+	return from, to, from != to
+}
+
+// UpgradeInQuiet says whether t falls in the quiet hours, by the wall
+// clock in loc.
+func UpgradeInQuiet(s UpgradeSettings, t time.Time, loc *time.Location) bool {
+	from, to, ok := s.quietSpan()
+	if !ok {
+		return false
+	}
+	lt := t.In(loc)
+	m := lt.Hour()*60 + lt.Minute()
+	if from < to {
+		return m >= from && m < to
+	}
+	return m >= from || m < to
+}
+
+// upgradeQuietEnd is when the quiet hours around t end.
+func upgradeQuietEnd(s UpgradeSettings, t time.Time, loc *time.Location) time.Time {
+	_, to, _ := s.quietSpan()
+	lt := t.In(loc)
+	end := time.Date(lt.Year(), lt.Month(), lt.Day(), to/60, to%60, 0, 0, loc)
+	if !end.After(lt) {
+		end = time.Date(lt.Year(), lt.Month(), lt.Day()+1, to/60, to%60, 0, 0, loc)
+	}
+	return end
 }
 
 // startClock parses StartAt; ok false when it is empty or not HH:MM.
@@ -175,7 +250,23 @@ func (s UpgradeSettings) startClock() (h, m int, ok bool) {
 
 // UpgradeNextFrom is when the next automatic run comes after now: the next
 // fixed time of day when StartAt is set, otherwise one interval from now.
+// A time in the quiet hours moves on: to the first start time after them,
+// or to when they end.
 func UpgradeNextFrom(s UpgradeSettings, now time.Time, loc *time.Location) time.Time {
+	next := upgradeNextSlot(s, now, loc)
+	for i := 0; i < 48 && UpgradeInQuiet(s, next, loc); i++ {
+		if _, _, ok := s.startClock(); !ok || 24%max(s.EveryHours, 1) != 0 {
+			return upgradeQuietEnd(s, next, loc).UTC()
+		}
+		next = upgradeNextSlot(s, next, loc)
+	}
+	if UpgradeInQuiet(s, next, loc) {
+		return upgradeQuietEnd(s, next, loc).UTC()
+	}
+	return next
+}
+
+func upgradeNextSlot(s UpgradeSettings, now time.Time, loc *time.Location) time.Time {
 	every := s.EveryHours
 	if every < 1 {
 		every = UpgradeDefaultEveryHours
@@ -263,6 +354,12 @@ func (s UpgradeSettings) Validate() error {
 			}
 		}
 	}
+	if utf8.RuneCountInString(s.TitleFilter) > TitleFilterMax {
+		return fmt.Errorf("the title filter can be at most %d characters", TitleFilterMax)
+	}
+	if s.SeasonThreshold < 0 || s.SeasonThreshold > 100 {
+		return fmt.Errorf("the season threshold must be 0 to 100 percent")
+	}
 	if s.AgeDays < 0 || s.MaxGrabs < 0 {
 		return fmt.Errorf("age and max grabs cannot be negative")
 	}
@@ -275,6 +372,29 @@ func (s UpgradeSettings) Validate() error {
 		}
 		if s.Auto && 24%s.EveryHours != 0 {
 			return fmt.Errorf("a start time needs an interval that fits a day: 1, 2, 3, 4, 6, 8, 12 or 24 hours")
+		}
+	}
+	if s.Auto && (s.QuietFrom != "" || s.QuietTo != "") {
+		_, errF := time.Parse("15:04", s.QuietFrom)
+		_, errT := time.Parse("15:04", s.QuietTo)
+		if errF != nil || errT != nil {
+			return fmt.Errorf("\"Don't run between\" needs both times, HH:MM, e.g. 17:00 and 23:00")
+		}
+		if s.QuietFrom == s.QuietTo {
+			return fmt.Errorf("\"Don't run between\" needs two different times")
+		}
+		if h, m, ok := s.startClock(); ok && s.Auto {
+			all := true
+			for k := 0; k < 24/s.EveryHours; k++ {
+				c := time.Date(2000, 1, 1, h+k*s.EveryHours, m, 0, 0, time.UTC)
+				if !UpgradeInQuiet(s, c, time.UTC) {
+					all = false
+					break
+				}
+			}
+			if all {
+				return fmt.Errorf("every start time falls in the hours it should not run, so no automatic run would start")
+			}
 		}
 	}
 	if s.DelaySeconds < UpgradeMinDelay {
@@ -304,6 +424,9 @@ type UpgradeItem struct {
 	// Score is the custom format score of its file (Radarr) or the lowest of
 	// its episode files (Sonarr); nil when it has no file or it was not read.
 	Score *int
+	// NotAllowed says why its profile does not allow its file (or one of
+	// its episode files); empty when it does or it was not read.
+	NotAllowed string
 	// Seasons (Sonarr): each season, monitored and whether an episode of it
 	// is still to air.
 	Seasons []UpgradeSeason
@@ -419,10 +542,15 @@ type UpgradeInput struct {
 	Queue    []arr.ArrQueueRecord
 	Commands []arr.ArrCommand
 	Now      time.Time
-	// Scores, for the score-lowest order, returns the score of each of the
-	// given item ids (see UpgradeItem.Score). Called once, with only the
-	// items that pass every filter.
-	Scores func(ids []int) (map[int]int, error)
+	// Files, for the score-lowest order and NotAllowedFirst, returns the
+	// files of the given item ids. Called once, with only the items that
+	// pass every filter.
+	Files func(ids []int) ([]UpgradePlanFile, error)
+	// Episodes reads one series' episodes, for SeasonThreshold. Called only
+	// for the series the run would search, until ReadBudget has passed
+	// (0: no time limit); the rest wait for the next run.
+	Episodes   func(seriesID int) ([]arr.ArrEpisode, error)
+	ReadBudget time.Duration
 	// Health is the Arr's health check messages; nil when not read.
 	Health []arr.ArrHealth
 }
@@ -455,6 +583,7 @@ func upgradeHealthBlock(health []arr.ArrHealth) string {
 // UpgradeLeftOut counts the items each filter left out, in the order the
 // filters run: an item is counted once, by the first filter it fails.
 type UpgradeLeftOut struct {
+	Title       int `json:"title"`
 	Monitored   int `json:"monitored"`
 	NotWanted   int `json:"notWanted"`
 	NotOut      int `json:"notOut"`
@@ -488,9 +617,17 @@ type UpgradePlanItem struct {
 	// Profile is the item's quality profile id: the run reads which custom
 	// formats gave a release its score from it.
 	Profile int `json:"profile,omitempty"`
+	// NotAllowed says why its profile does not allow its file, when
+	// NotAllowedFirst put it first.
+	NotAllowed string `json:"notAllowed,omitempty"`
 	// Wanted are the listed episodes a cutoff or missing search covers
 	// (Sonarr); empty for a whole-series or movie search.
 	Units []UpgradeSearch `json:"-"`
+	// Below: seasons the season threshold left out, each with why.
+	Below []string `json:"below,omitempty"`
+	// NoSeason: the season threshold left no season to search. The run tags
+	// it without a search, so the turn moves on.
+	NoSeason bool `json:"noSeason,omitempty"`
 	// AiringSkipped: seasons left out because they are still airing.
 	AiringSkipped []int `json:"airingSkipped,omitempty"`
 }
@@ -509,6 +646,12 @@ type UpgradePlan struct {
 	// StartsOver is true when every item in the pool is already searched:
 	// the run takes the search tag off them all and starts a new turn.
 	StartsOver bool `json:"startsOver"`
+	// Tagging is how many series in the batch the season threshold left no
+	// season of: the run tags them without a search.
+	Tagging int `json:"tagging,omitempty"`
+	// NotAllowed is how many of those not yet searched this turn have a file
+	// their profile does not allow, when NotAllowedFirst is on.
+	NotAllowed int `json:"notAllowed,omitempty"`
 	// Batch is the next items in title order: those that would be searched,
 	// with held items among them (a held item does not take a slot).
 	Batch []UpgradePlanItem `json:"batch"`
@@ -611,6 +754,8 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 			tags[t] = true
 		}
 		switch {
+		case s.TitleFilter != "" && !TitleMatches(it.Title, s.TitleFilter):
+			plan.LeftOut.Title++
 		case s.Monitored != UpgradeMonitoredAny && it.Monitored != (s.Monitored == UpgradeMonitoredYes):
 			plan.LeftOut.Monitored++
 		case in.Wanted != nil && !hasKey(in.Wanted, it.ID):
@@ -652,18 +797,26 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 			pool = append(pool, it)
 		}
 	}
-	if s.Order == UpgradeOrderScoreLowest && in.Scores != nil && len(pool) > 0 {
+	if (s.Order == UpgradeOrderScoreLowest || s.NotAllowedFirst) && in.Files != nil && len(pool) > 0 {
 		ids := make([]int, len(pool))
 		for i, it := range pool {
 			ids[i] = it.ID
 		}
-		scores, err := in.Scores(ids)
+		files, err := in.Files(ids)
 		if err != nil {
 			return nil, err
 		}
-		UpgradeSetScores(pool, scores)
+		if s.Order == UpgradeOrderScoreLowest {
+			UpgradeSetScores(pool, upgradeLowest(files))
+		}
+		if s.NotAllowedFirst {
+			upgradeSetNotAllowed(pool, files, in.Profiles)
+		}
 	}
 	sortUpgradePool(pool, s.Order)
+	if s.NotAllowedFirst {
+		sort.SliceStable(pool, func(i, j int) bool { return pool[i].NotAllowed != "" && pool[j].NotAllowed == "" })
+	}
 	plan.Pool = len(pool)
 	plan.PoolIDs = make([]int, len(pool))
 	for i, it := range pool {
@@ -681,6 +834,11 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 		plan.StartsOver = true
 		untagged = pool
 	}
+	for _, it := range untagged {
+		if it.NotAllowed != "" {
+			plan.NotAllowed++
+		}
+	}
 
 	if len(plan.Begun) > 0 {
 		untagged = append([]UpgradeItem(nil), untagged...)
@@ -689,11 +847,15 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 		})
 	}
 	held := upgradeHeld(in.AppType, in.Queue, in.Now)
+	threshold := in.AppType == "sonarr" && s.Mode == UpgradeModeAll && s.SeasonThreshold > 0 && in.Episodes != nil
+	reads := 0
+	readUntil := time.Now().Add(in.ReadBudget)
 	for _, it := range untagged {
 		if plan.Searching == s.Count {
 			break
 		}
-		pi := UpgradePlanItem{ID: it.ID, Title: it.Title, Year: it.Year, NoUpgrades: noUpgrades[it.QualityProfileID], Profile: it.QualityProfileID}
+		pi := UpgradePlanItem{ID: it.ID, Title: it.Title, Year: it.Year, NoUpgrades: noUpgrades[it.QualityProfileID], Profile: it.QualityProfileID,
+			NotAllowed: it.NotAllowed}
 		if why, ok := held[it.ID]; ok {
 			pi.Held = why
 			pi.Searches = []string{}
@@ -703,6 +865,32 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 				eps = in.Wanted[it.ID]
 			}
 			pi.Units = searches[it.ID]
+			if threshold {
+				// Series a run cannot use are tagged without a search;
+				// past this many reads the rest wait for the next run.
+				if reads >= s.Count*2+10 || (in.ReadBudget > 0 && reads > 0 && time.Now().After(readUntil)) {
+					break
+				}
+				reads++
+				eps, err := in.Episodes(it.ID)
+				if err != nil {
+					// Left for a later run, as a held item is; it takes no slot.
+					pi.Held = "could not read its episodes (" + err.Error() + ")"
+					pi.Searches = []string{}
+					pi.Units = nil
+					plan.Batch = append(plan.Batch, pi)
+					continue
+				}
+				pi.Units, pi.Below = upgradeThresholdUnits(pi.Units, it, eps, s.SeasonThreshold, in.Now)
+				if len(pi.Units) == 0 {
+					pi.NoSeason = true
+					pi.Searches = []string{}
+					pi.AiringSkipped = skipped[it.ID]
+					plan.Tagging++
+					plan.Batch = append(plan.Batch, pi)
+					continue
+				}
+			}
 			pi.Searches = upgradeSearchLabels(pi.Units)
 			pi.AiringSkipped = skipped[it.ID]
 			for _, e := range eps {
@@ -714,7 +902,7 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 		}
 		plan.Batch = append(plan.Batch, pi)
 	}
-	plan.LeftAfter = len(untagged) - plan.Searching
+	plan.LeftAfter = len(untagged) - plan.Searching - plan.Tagging
 	if plan.LeftAfter < 0 {
 		plan.LeftAfter = 0
 	}
@@ -851,6 +1039,63 @@ func upgradeSearchesFor(s UpgradeSettings, appType string, it UpgradeItem, eps [
 	return out, left
 }
 
+// upgradeThresholdUnits turns a Sonarr series' searches into season
+// searches for the seasons that pass the threshold: at least threshold
+// percent of the season's episodes monitored, and something of it aired or
+// on disk. Specials are not searched by season. below says why each other
+// monitored season was left out.
+func upgradeThresholdUnits(units []UpgradeSearch, it UpgradeItem, eps []arr.ArrEpisode, threshold int, now time.Time) ([]UpgradeSearch, []string) {
+	want := map[int]bool{}
+	for _, u := range units {
+		switch u.Kind {
+		case "series":
+			for _, se := range it.Seasons {
+				if se.Monitored {
+					want[se.Number] = true
+				}
+			}
+		case "season":
+			want[u.Season] = true
+		}
+	}
+	bySeason := map[int][]arr.ArrEpisode{}
+	for _, e := range eps {
+		bySeason[e.SeasonNumber] = append(bySeason[e.SeasonNumber], e)
+	}
+	nums := make([]int, 0, len(want))
+	for n := range want {
+		nums = append(nums, n)
+	}
+	sort.Ints(nums)
+	var out []UpgradeSearch
+	var below []string
+	for _, n := range nums {
+		list := bySeason[n]
+		if n == 0 || len(list) == 0 {
+			continue
+		}
+		watched, out1 := 0, false
+		for _, e := range list {
+			if e.Monitored {
+				watched++
+			}
+			if e.HasFile || (e.AirDateUtc != nil && !e.AirDateUtc.After(now)) {
+				out1 = true
+			}
+		}
+		share := watched * 100 / len(list)
+		switch {
+		case watched == 0 || watched*100 < threshold*len(list):
+			below = append(below, fmt.Sprintf("season %d: %d of %d episodes monitored (%d%%)", n, watched, len(list), share))
+		case !out1:
+			below = append(below, fmt.Sprintf("season %d: nothing aired yet", n))
+		default:
+			out = append(out, UpgradeSearch{Kind: "season", Season: n})
+		}
+	}
+	return out, below
+}
+
 // upgradeSearchesLeft is upgradeSearchesFor without what is done already.
 func upgradeSearchesLeft(s UpgradeSettings, appType string, it UpgradeItem, eps []UpgradeWantedEpisode, done UpgradeDone) []UpgradeSearch {
 	var left []UpgradeWantedEpisode
@@ -929,13 +1174,116 @@ func sortUpgradePool(pool []UpgradeItem, order string) {
 // UpgradeLowestScores returns the lowest custom format score per series
 // from its episode files, for the score-lowest order.
 func UpgradeLowestScores(files []arr.ArrEpisodeFile) map[int]int {
+	return upgradeLowest(UpgradeFilesFromEpisodes(files))
+}
+
+// UpgradePlanFile is what the plan reads of one movie or episode file.
+type UpgradePlanFile struct {
+	ItemID  int
+	Score   int
+	Quality *arr.ArrQualityRef // nil when the Arr gave none
+	Formats []arr.ArrCFRef
+}
+
+// UpgradeFilesFromMovies and UpgradeFilesFromEpisodes turn the Arr's files
+// into plan files.
+func UpgradeFilesFromMovies(files []arr.ArrMovieFile) []UpgradePlanFile {
+	out := make([]UpgradePlanFile, 0, len(files))
+	for _, f := range files {
+		u := UpgradePlanFile{ItemID: f.MovieID, Score: f.CustomFormatScore, Formats: f.CustomFormats}
+		if f.Quality != nil {
+			q := f.Quality.Quality
+			u.Quality = &q
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+func UpgradeFilesFromEpisodes(files []arr.ArrEpisodeFile) []UpgradePlanFile {
+	out := make([]UpgradePlanFile, 0, len(files))
+	for _, f := range files {
+		u := UpgradePlanFile{ItemID: f.SeriesID, Score: f.CustomFormatScore, Formats: f.CustomFormats}
+		if f.Quality != nil {
+			q := f.Quality.Quality
+			u.Quality = &q
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+// upgradeLowest is the lowest score per item.
+func upgradeLowest(files []UpgradePlanFile) map[int]int {
 	out := map[int]int{}
 	for _, f := range files {
-		if cur, ok := out[f.SeriesID]; !ok || f.CustomFormatScore < cur {
-			out[f.SeriesID] = f.CustomFormatScore
+		if cur, ok := out[f.ItemID]; !ok || f.Score < cur {
+			out[f.ItemID] = f.Score
 		}
 	}
 	return out
+}
+
+// upgradeSetNotAllowed fills NotAllowed on the items with a file their
+// profile would not take today: its quality is not allowed, or it has a
+// custom format scored UpgradeUnwantedScore or lower. A file only a little
+// under the minimum score does not count.
+func upgradeSetNotAllowed(items []UpgradeItem, files []UpgradePlanFile, profiles []arr.ArrQualityProfile) {
+	type rules struct {
+		allowed  map[int]bool
+		unwanted map[int]int
+	}
+	byProfile := map[int]rules{}
+	for _, p := range profiles {
+		r := rules{allowed: map[int]bool{}, unwanted: map[int]int{}}
+		for _, q := range p.Items {
+			// A group's allowed decides for every quality in it.
+			if len(q.Items) > 0 {
+				for _, sub := range q.Items {
+					if sub.Quality != nil {
+						r.allowed[sub.Quality.ID] = q.Allowed
+					}
+				}
+			} else if q.Quality != nil {
+				r.allowed[q.Quality.ID] = q.Allowed
+			}
+		}
+		for _, fi := range p.FormatItems {
+			if fi.Score <= UpgradeUnwantedScore {
+				r.unwanted[fi.Format] = fi.Score
+			}
+		}
+		byProfile[p.ID] = r
+	}
+	byItem := map[int][]UpgradePlanFile{}
+	for _, f := range files {
+		byItem[f.ItemID] = append(byItem[f.ItemID], f)
+	}
+	why := map[int]string{}
+	for _, it := range items {
+		r, ok := byProfile[it.QualityProfileID]
+		if !ok {
+			continue
+		}
+		for _, f := range byItem[it.ID] {
+			if why[it.ID] != "" {
+				break
+			}
+			if f.Quality != nil && !r.allowed[f.Quality.ID] {
+				why[it.ID] = "quality " + f.Quality.Name
+				continue
+			}
+			for _, c := range f.Formats {
+				if sc, bad := r.unwanted[c.ID]; bad {
+					why[it.ID] = fmt.Sprintf("%s scored %d", c.Name, sc)
+					break
+				}
+			}
+		}
+	}
+	for i := range items {
+		items[i].NotAllowed = why[items[i].ID]
+	}
 }
 
 // UpgradeSetScores fills Score on the items from a map of item id to score.

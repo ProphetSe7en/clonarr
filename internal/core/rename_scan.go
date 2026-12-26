@@ -43,6 +43,9 @@ type RenameScanOptions struct {
 	IgnorePunctuation bool `json:"ignorePunctuation"`
 	// IgnoreTag is the label of an Arr tag whose items are skipped.
 	IgnoreTag string `json:"ignoreTag,omitempty"`
+	// TitleFilter: only items whose title contains it, capitals aside, are
+	// checked. Empty checks them all.
+	TitleFilter string `json:"titleFilter,omitempty"`
 	// CheckParse reads each old and new file name with the Arr's parser to
 	// find renames that would change quality, group, language, episode,
 	// edition, custom formats or score. Two parser calls per file.
@@ -113,11 +116,13 @@ type RenameScan struct {
 	FileTotal int `json:"fileTotal"`
 	// SeriesTypes lists the series types the instance has (Sonarr), for
 	// the filter.
-	SeriesTypes []string     `json:"seriesTypes,omitempty"`
-	Ignored     int          `json:"ignored"`
-	Items       []RenameItem `json:"items"`
-	Error       string       `json:"error,omitempty"`
-	Cancelled   bool         `json:"cancelled,omitempty"`
+	SeriesTypes []string `json:"seriesTypes,omitempty"`
+	Ignored     int      `json:"ignored"`
+	// Unmatched counts the items left out by the title filter.
+	Unmatched int          `json:"unmatched,omitempty"`
+	Items     []RenameItem `json:"items"`
+	Error     string       `json:"error,omitempty"`
+	Cancelled bool         `json:"cancelled,omitempty"`
 	// Stale is set when a rename run started after this check, so what it
 	// lists may already be renamed.
 	Stale bool `json:"stale,omitempty"`
@@ -253,6 +258,16 @@ func (rs *RenameScanner) update(f func()) {
 	f()
 }
 
+// TitleFilterMax is the longest title filter.
+const TitleFilterMax = 200
+
+// TitleMatches reports whether title contains filter, capitals aside. An
+// empty filter matches every title.
+func TitleMatches(title, filter string) bool {
+	f := strings.ToLower(strings.TrimSpace(filter))
+	return f == "" || strings.Contains(strings.ToLower(title), f)
+}
+
 // scanTarget is one movie or series to check, in the form the checks need.
 type scanTarget struct {
 	id         int
@@ -285,13 +300,20 @@ func (rs *RenameScanner) run(ctx context.Context, s *RenameScan, r RenameReader)
 		}
 	}
 	var keep []scanTarget
-	ignored := 0
+	ignored, unmatched := 0, 0
 	for _, t := range targets {
+		if !TitleMatches(t.title, s.Options.TitleFilter) {
+			unmatched++
+			continue
+		}
 		if ignoreID >= 0 && containsInt(t.tags, ignoreID) {
 			ignored++
 			continue
 		}
 		keep = append(keep, t)
+	}
+	if f := strings.TrimSpace(s.Options.TitleFilter); f != "" && unmatched == len(targets) && len(targets) > 0 {
+		return fmt.Errorf("no title contains %q", f)
 	}
 
 	// Two items whose folders would get the same name, or a folder name
@@ -303,7 +325,7 @@ func (rs *RenameScanner) run(ctx context.Context, s *RenameScan, r RenameReader)
 	}
 
 	rs.update(func() {
-		s.Total, s.FileTotal, s.SeriesTypes, s.Ignored = len(keep), fileTotal, types, ignored
+		s.Total, s.FileTotal, s.SeriesTypes, s.Ignored, s.Unmatched = len(keep), fileTotal, types, ignored, unmatched
 	})
 
 	sc := &scanCtx{appType: s.AppType, r: r, opt: s.Options, claimed: claimed, disk: map[string]map[string]bool{}}

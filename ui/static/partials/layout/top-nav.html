@@ -233,6 +233,8 @@
          x-text="activeAppType === 'sonarr' ? 'Episode Naming' : 'Movie Naming'"></a>
       <a class="topnav-subtab" :class="{ active: getMediaTab(activeAppType) === 'upgrade' }"
          :href="navHref('media-management', { mediaTab: 'upgrade' })">Upgrade Search</a>
+      <a class="topnav-subtab" :class="{ active: getMediaTab(activeAppType) === 'rename' }"
+         :href="navHref('media-management', { mediaTab: 'rename' })">Rename</a>
     </div>
     <div class="topnav-subnav" x-show="currentSection === 'maintenance'">
       <a class="topnav-subtab" :class="{ active: getMaintenanceTab(activeAppType) === 'backup' }"

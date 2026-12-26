@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"path"
 	"path/filepath"
 	"sort"
@@ -30,7 +31,6 @@ type UpgradeWriter interface {
 	StartSearch(cmd arr.SearchCommand) (*arr.ArrCommand, error)
 	GetCommand(id int) (*arr.ArrCommand, error)
 	ListHistorySince(since time.Time, eventType string) ([]arr.ArrHistoryRecord, error)
-	ListEpisodes(seriesID int) ([]arr.ArrEpisode, error)
 }
 
 // UpgradeTiming sets how a run waits. The defaults are the script's; tests
@@ -259,6 +259,9 @@ type UpgradeRun struct {
 	StoppedAt string `json:"stoppedAt,omitempty"`
 	// Capped is how many of the batch were left because max grabs was hit.
 	Capped int `json:"capped,omitempty"`
+	// Paused says why an automatic run stopped early: the hours it should
+	// not run began.
+	Paused string `json:"paused,omitempty"`
 	// StartedOver: every item had been searched; the run started a new turn
 	// (or ended one: TurnDone).
 	StartedOver bool `json:"startedOver,omitempty"`
@@ -497,6 +500,13 @@ func (ur *UpgradeRunner) StartRun(shutdown context.Context, instanceID, appType 
 				}
 			})
 			cancel()
+			if deps.Alive == nil || deps.Alive() {
+				var last UpgradeLast
+				ur.update(func() { last = UpgradeLastOf(run) })
+				if err := deps.Store.SetUpgradeLast(instanceID, last); err != nil {
+					log.Printf("upgrade: could not save the last run of %s: %v", instanceID, err)
+				}
+			}
 			if deps.Done != nil {
 				deps.Done()
 			}
@@ -650,7 +660,7 @@ func (r *upgradeRunner) do() error {
 	}
 
 	// 4. The batch.
-	plan, err := UpgradePlanFor(r.w, r.appType, r.s, r.now().UTC(), r.state)
+	plan, err := upgradePlanWithin(r.w, r.appType, r.s, r.now().UTC(), r.state, upgradeRunReadBudget, nil)
 	if err != nil {
 		return err
 	}
@@ -719,6 +729,31 @@ func (r *upgradeRunner) do() error {
 			r.ur.update(func() { r.run.Held = append(r.run.Held, name+": "+b.Held) })
 			continue
 		}
+		if b.NoSeason {
+			if r.ctx.Err() != nil {
+				break
+			}
+			tag, err := r.searchTag()
+			if err == nil {
+				err = r.w.EditTag(r.appType, []int{b.ID}, tag, true)
+			}
+			why := "no season passes the season threshold; tagged without a search"
+			if err != nil {
+				why = "no season passes the season threshold, and it could not be tagged (" + err.Error() + ")"
+			} else {
+				delete(r.state.Begun, b.ID)
+				delete(r.state.Fails, b.ID)
+				if err := r.save(); err != nil {
+					return err
+				}
+				tagged++
+			}
+			r.ur.update(func() {
+				r.run.Notes = append(r.run.Notes, name+": "+why+".")
+				r.run.Remaining = max(untagged-tagged, 0)
+			})
+			continue
+		}
 		if b.ID == r.skipID {
 			plan.Searching--
 			r.ur.update(func() { r.run.Total = plan.Searching })
@@ -733,6 +768,14 @@ func (r *upgradeRunner) do() error {
 			break
 		}
 		if started > 0 && !r.t.NoPause && !r.sleep(time.Duration(r.s.DelaySeconds)*time.Second) {
+			break
+		}
+		if r.run.Auto && UpgradeInQuiet(r.s, r.now(), time.Local) {
+			left := plan.Searching - started
+			r.ur.update(func() {
+				r.run.Paused = fmt.Sprintf("Stopped: automatic runs pause from %s to %s. %d left for the next run.", r.s.QuietFrom, r.s.QuietTo, left)
+				r.run.Notes = append(r.run.Notes, r.run.Paused)
+			})
 			break
 		}
 		started++

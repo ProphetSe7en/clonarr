@@ -791,7 +791,6 @@ export default {
       const instId = this.mediaInstanceId[appType], pick = this.mediaPick(appType);
       if (!instId) { this.namingChanges = { ...this.namingChanges, [appType]: {} }; return; }
       this.loadRenameOffer(instId);
-      this.loadRenameAuto(instId);
       try {
         const r = await fetch(`/api/instances/${instId}/naming/changes`);
         if (r.ok) {
@@ -952,7 +951,7 @@ export default {
     // Locale-aware timestamp (server stores UTC/ISO; format client-side).
     namingSnapshotTime(ts) {
       if (!ts) return '';
-      try { return new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); }
+      try { return this.fmtDateTime(ts, { dateStyle: 'medium', timeStyle: 'short' }); }
       catch (e) { return ts; }
     },
 

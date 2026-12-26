@@ -114,6 +114,37 @@ func TestUnwantedDecoration(t *testing.T) {
 		t.Errorf("Retags should be ' [rarbg]', got %+v ok=%v", u, ok)
 	}
 
+	// Sonarr's Retags lists [eztv] first, whose only group is optional and
+	// wrapped in brackets: "io" alone never matches, so [rarbg] is used.
+	if u, ok := unwantedDecoration(&core.TrashCF{Name: "Retags", Specifications: []core.CFSpecification{
+		spec("ReleaseTitleSpecification", false, `[.]heb\b`),
+		spec("ReleaseTitleSpecification", false, `\[eztvx?[ ._-]?(io|re|to)?\]`),
+		spec("ReleaseTitleSpecification", false, `\[rarbg\]`),
+	}}); !ok || u.Suffix != " [rarbg]" {
+		t.Errorf("Sonarr Retags should be ' [rarbg]', got %+v ok=%v", u, ok)
+	}
+
+	// A literal its regex only matches next to other text is not used.
+	if _, ok := unwantedDecoration(&core.TrashCF{Name: "MAX", Specifications: []core.CFSpecification{
+		spec("ReleaseTitleSpecification", false, `\b((?<!hbo[ ._-])max)\b(?=[ ._-]web[ ._-]?(dl|rip)\b)`),
+	}}); ok {
+		t.Error("MAX needs WEB right after it, so a bare .MAX tag should be skipped")
+	}
+
+	// A positive lookahead is checked: JA alone is not enough, DUAL is.
+	if u, ok := unwantedDecoration(&core.TrashCF{Name: "Anime Dual Audio", Specifications: []core.CFSpecification{
+		spec("ReleaseTitleSpecification", false, `\b(JA|ZH|KO)(?= ?\+ ?.*?\b(EN))|\b(\d{3,4}(p|i)|4K|U(ltra)?HD)\b.*\b(DUAL)\b(?!.*\(|\))`),
+	}}); !ok || u.Suffix != ".DUAL" {
+		t.Errorf("Anime Dual Audio should be .DUAL, got %+v ok=%v", u, ok)
+	}
+
+	// Sonarr's Extras keeps its literal (the season lookbehind) and is a pack.
+	if u, ok := unwantedDecoration(&core.TrashCF{Name: "Extras", Specifications: []core.CFSpecification{
+		spec("ReleaseTitleSpecification", false, `(?<=\bS\d+\b).*\b(Extras|Bonus|Extended[ ._-]Clip)\b`),
+	}}); !ok || u.Suffix != ".Extras" || !u.Pack {
+		t.Errorf("Extras should be a .Extras pack tag, got %+v ok=%v", u, ok)
+	}
+
 	// Mixed group + context-gated title specs (Generated Dynamic HDR shape):
 	// title-based with no clean literal -> skipped, so we don't emit a false
 	// bare group token like "-BiTOR".

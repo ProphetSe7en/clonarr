@@ -1,0 +1,181 @@
+{{define "sections/rename"}}
+      <!-- ===== Rename sub-tab (under Media Management). Every instance of the
+           app as a card: check the files, automatic rename, latest outcome. ===== -->
+      <div class="page" x-show="currentSection === 'media-management' && getMediaTab(activeAppType) === 'rename'"
+           x-effect="if (currentSection === 'media-management' && getMediaTab(activeAppType) === 'rename') renamePageEnter(activeAppType)">
+        <div style="font-size:18px;font-weight:600;margin-bottom:4px">Rename</div>
+        <div class="up-intro">Checks your <span x-text="activeAppType === 'sonarr' ? 'episode files and series folders' : 'movie files and folders'"></span> against the naming formats set on each instance, and renames them through <span x-text="activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span>. Check files only reads; nothing is renamed until you pick what to rename. Automatic rename does the same on a schedule, for the files that are safe to rename.</div>
+
+        <div class="upi-bar">
+          <span class="media-mgmt-app-tag" x-text="activeAppType === 'sonarr' ? 'SONARR' : 'RADARR'"></span>
+          <span class="rn-muted" x-text="renameBarText()"></span>
+          <span class="upi-space"></span>
+          <template x-if="renameAllGoing()">
+            <span class="rnp-all-going"><span class="up-spinner" aria-hidden="true"></span><span x-text="renameAllText()"></span></span>
+          </template>
+          <button type="button" class="btn btn-sm" x-show="renameAllGoing()" @click="renameStopAll()">Stop</button>
+          <button type="button" class="btn btn-sm" x-show="!renameAllGoing() && instancesOfType(activeAppType).length > 1"
+                  :disabled="!!renameAllBusy" @click="renameCheckAll()">Check all</button>
+          <button type="button" class="btn btn-sm" x-show="!renameAllGoing() && instancesOfType(activeAppType).length > 1"
+                  :disabled="!!renameAllBusy" @click="renameOpenAll()">Rename all</button>
+        </div>
+        <div class="card up-card rn-muted" x-show="!instancesOfType(activeAppType).length"
+             x-text="'No ' + (activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr') + ' instances yet. Add one under Settings.'"></div>
+
+        <template x-for="inst in instancesOfType(activeAppType)" :key="inst.id">
+        <div class="upi-card" :class="{ open: renameOpenCard[activeAppType] === inst.id }">
+          <div class="upi-row">
+            <button type="button" class="upi-head" @click="renameToggleCard(inst)" :aria-expanded="renameOpenCard[activeAppType] === inst.id ? 'true' : 'false'">
+              <svg class="up-fold-chev" :class="{ open: renameOpenCard[activeAppType] === inst.id }" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+              <span class="upi-name" x-text="inst.name"></span>
+              <span class="upi-pill" :class="'upi-' + renameRowPill(renameSum(inst.id))[1]" x-text="renameRowPill(renameSum(inst.id))[0]"></span>
+              <span class="upi-cell upi-now">
+                <span :class="{ 'upi-err': renameRowNow(renameSum(inst.id))[2] === 'err', 'rnp-offer': renameRowNow(renameSum(inst.id))[2] === 'offer' }" x-text="renameRowNow(renameSum(inst.id))[0]"></span>
+                <span class="upi-sub" x-show="renameRowNow(renameSum(inst.id))[1]" x-text="renameRowNow(renameSum(inst.id))[1]"></span>
+              </span>
+              <span class="upi-cell upi-when">
+                <span x-text="renameRowWhen(renameSum(inst.id))[0]"></span>
+                <span class="upi-sub" x-show="renameRowWhen(renameSum(inst.id))[1]" x-text="renameRowWhen(renameSum(inst.id))[1]"></span>
+              </span>
+              <span class="upi-cell upi-turn">
+                <template x-if="renameRowProgress(renameSum(inst.id))">
+                  <span>
+                    <span x-text="renameRowProgress(renameSum(inst.id)).text"></span>
+                    <span class="upi-prog"><i :style="{ width: renameRowProgress(renameSum(inst.id)).pct + '%' }"></i></span>
+                  </span>
+                </template>
+              </span>
+              <span class="up-dirty upi-dirty" x-show="renameAutoFor === inst.id && renameOpenCard[activeAppType] !== inst.id && renameAutoDirty()">Unsaved changes</span>
+            </button>
+            <template x-if="renameRowAction(renameSum(inst.id), inst)">
+              <button type="button" class="btn btn-sm upi-action" @click="renameRowAction(renameSum(inst.id), inst)[1]()" x-text="renameRowAction(renameSum(inst.id), inst)[0]"></button>
+            </template>
+          </div>
+          <template x-if="renameOpenCard[activeAppType] === inst.id">
+          <div class="upi-body">
+            <template x-if="renameSum(inst.id).offer && (renameSum(inst.id).offer.formats || []).length">
+              <div class="rn-entry rn-entry-offer rnp-entry">
+                <div class="rn-entry-text">
+                  <div class="rn-entry-title">The naming changed: see which files now get a new name?</div>
+                  <div class="rn-entry-sub" x-text="renameOfferText(renameSum(inst.id).offer)"></div>
+                </div>
+                <button type="button" class="btn btn-sm" @click="renamePageDismissOffer(inst.id)">Not now</button>
+              </div>
+            </template>
+            <div class="card up-card">
+              <div class="up-card-title">Automatic rename</div>
+              <template x-if="renameAuto && renameAutoForm && renameAutoFor === inst.id">
+                <div>
+                <div class="up-cols rnp-form">
+                  <div class="up-col">
+                    <div class="up-row">
+                      <span class="up-row-label">Run <span class="up-help-icon" tabindex="0" role="img" aria-label="About automatic rename" x-tt="'Each run checks the files as Check files does and renames only what is safe: anything marked to look at first is left alone and counted, such as a folder with another id or year, a name that gives another episode, or a title that would become TBA. Times are in clonarr\'s time zone; a run missed while clonarr was down runs once when it is back.'">?</span></span>
+                      <div class="up-row-ctl"><select class="input up-select" x-model="renameAutoForm.every" aria-label="Run">
+                        <option value="">Off</option>
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                      </select></div>
+                    </div>
+                    <div class="up-row" x-show="renameAutoForm.every === 'weekly'">
+                      <span class="up-row-label">On</span>
+                      <div class="up-row-ctl"><select class="input up-select" x-model="renameAutoForm.weekday" aria-label="Weekday">
+                        <option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option>
+                        <option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option>
+                      </select></div>
+                    </div>
+                    <div class="up-row" x-show="renameAutoForm.every === 'monthly'">
+                      <span class="up-row-label">Day of the month</span>
+                      <div class="up-row-ctl"><input type="number" class="input up-num" min="1" max="28" x-model="renameAutoForm.day" aria-label="Day of the month"></div>
+                    </div>
+                    <div class="up-row" x-show="renameAutoForm.every">
+                      <span class="up-row-label">At</span>
+                      <div class="up-row-ctl"><span class="clock-pick"><select class="input clock-sel" @change="renameAutoForm.at = clockWith(renameAutoForm.at, 'h', $event.target.value)" aria-label="Time of the run, hour"><template x-for="o in pullScheduleHourOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="String(o.value) === String(clockPart(renameAutoForm.at, 'h'))"></option></template></select><span class="clock-colon">:</span><select class="input clock-sel" @change="renameAutoForm.at = clockWith(renameAutoForm.at, 'm', $event.target.value)" aria-label="Time of the run, minute"><template x-for="o in pullScheduleMinuteOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="String(o.value) === String(clockPart(renameAutoForm.at, 'm'))"></option></template></select><select class="input clock-sel" x-show="pullScheduleUses12Hour()" @change="renameAutoForm.at = clockWith(renameAutoForm.at, 'p', $event.target.value)" aria-label="Time of the run, AM or PM"><template x-for="o in pullSchedulePeriodOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="o.value === clockPart(renameAutoForm.at, 'p')"></option></template></select></span></div>
+                    </div>
+                    <div class="up-row" x-show="renameAutoForm.every">
+                      <span class="up-row-label">Rename <span class="up-help-icon" tabindex="0" role="img" aria-label="About what to rename" x-tt="'Files only and Folders only leave the other alone; TBA titles only renames just the episode files whose new name fills in a title that was TBA. Sonarr renames the subtitles and other extra files of the whole series along with any episode file; clonarr\'s log keeps their old names too.'">?</span></span>
+                      <div class="up-row-ctl"><select class="input up-select" x-model="renameAutoForm.what" aria-label="What to rename">
+                        <option value="">Folders and files</option>
+                        <option value="files">Files only</option>
+                        <option value="folders">Folders only</option>
+                        <option value="tba" x-show="activeAppType === 'sonarr'" :disabled="activeAppType !== 'sonarr'">TBA titles only</option>
+                      </select></div>
+                    </div>
+                    <div class="up-row">
+                      <span class="up-row-label">Per run <span class="up-help-icon" tabindex="0" role="img" aria-label="About the limit per run" x-tt="'At most this many renamed in one run. The rest waits for the next run.'">?</span></span>
+                      <div class="up-row-ctl"><input type="number" class="input up-num" min="1" :max="renameAuto.maxLimit" x-model="renameAutoForm.max" aria-label="At most, per run"></div>
+                    </div>
+                  </div>
+                  <div class="up-col">
+                    <div class="up-row" x-show="renameAutoForm.every">
+                      <span class="up-row-label">Title filter <span class="up-help-icon" tabindex="0" role="img" aria-label="About Title filter" x-tt="'Checks only the items whose title contains this, capitals aside; handy to try one first. Check all uses it too while automatic rename is on. Find shows which titles match.'">?</span></span>
+                      <div class="up-row-ctl"><input type="text" class="input up-text" maxlength="200" x-model="renameAutoForm.titleFilter" placeholder="all titles" aria-label="Title filter">
+                        <button type="button" class="btn btn-sm" @click="renameFindTitle(inst)">Find</button></div>
+                    </div>
+                    <div class="up-row">
+                      <span class="up-row-label">Skip tagged <span class="up-help-icon" tabindex="0" role="img" aria-label="About skipping tagged items" x-tt="'Items with this tag are never renamed. Manage shows and changes which titles carry it.'">?</span></span>
+                      <div class="up-row-ctl"><input type="text" class="input up-text" maxlength="100" x-model="renameAutoForm.ignoreTag" placeholder="none" aria-label="Skip items tagged">
+                        <button type="button" class="btn btn-sm" :disabled="!(renameAutoForm.ignoreTag || '').trim()" @click="openTagManage(inst, renameAutoForm.ignoreTag)">Manage</button></div>
+                    </div>
+                    <div class="up-row" x-show="renameAutoForm.every">
+                      <span class="up-row-label">Folder names <span class="up-help-icon" tabindex="0" role="img" aria-label="About Folder names" x-tt="'Leaves a folder alone when its name only differs in capitals or punctuation, as in Check files. Does nothing with Files only or TBA titles only. Check all uses these too while automatic rename is on.'">?</span></span>
+                      <div class="up-row-ctl"><label class="up-check"><input type="checkbox" x-model="renameAutoForm.ignoreCase"> <span>Ignore capitals</span></label>
+                        <label class="up-check"><input type="checkbox" x-model="renameAutoForm.ignorePunctuation"> <span>Ignore punctuation</span></label></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="rn-auto-form rnp-form">
+                  <div class="rn-auto-warn" x-show="renameAutoForm.every && !(renameAuto.every)">Renaming goes through the Arr and cannot be undone by it: a file name that came with the release is not given back. clonarr's log keeps every old name.</div>
+                  <div class="rn-auto-actions">
+                    <button type="button" class="btn btn-sm btn-primary" :disabled="!!renameAutoSaving || !renameAutoDirty() || (!!renameAutoForm.every && !renameAutoForm.at)" @click="renamePageSave(inst.id)">Save</button>
+                  </div>
+                </div>
+
+                </div>
+              </template>
+              <div class="rn-muted" x-show="!(renameAuto && renameAutoForm && renameAutoFor === inst.id)">Loading…</div>
+            </div>
+          </div>
+          </template>
+        </div>
+        </template>
+        <!-- Rename all: what each instance's latest check found safe. -->
+        <div class="modal-overlay" x-show="renameAllConfirm" x-cloak @keydown.escape.window="renameAllConfirm = false">
+          <div class="modal up-confirm" role="dialog" aria-modal="true" aria-labelledby="rn-all-title" x-trap.noscroll.inert="renameAllConfirm">
+            <h2 id="rn-all-title" class="modal-title">Rename all?</h2>
+            <template x-if="renameAllConfirm">
+              <div>
+                <label class="rn-auto-field rnp-all-what"><span>Rename</span>
+                  <select class="input" :value="renameAllWhat" @change="renameAllSetWhat($event.target.value)">
+                    <option value="">Folders and files</option>
+                    <option value="files">Files only</option>
+                    <option value="folders">Folders only</option>
+                    <option value="tba" x-show="activeAppType === 'sonarr'" :disabled="activeAppType !== 'sonarr'">TBA titles only</option>
+                  </select></label>
+                <p class="up-help" x-show="renameAllPlan().go.length"
+                   x-text="'Renames what the latest check of each instance found safe, one instance after the other, through ' + (activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr') + '. What has something to look at first stays as it is; open Check files on that instance for those. Each file is checked again just before it is renamed.'"></p>
+                <ul class="up-confirm-list rnp-all-list">
+                  <template x-for="x in renameAllPlan().go" :key="x.inst.id">
+                    <li>
+                      <label class="rnp-all-tick">
+                        <input type="checkbox" :checked="!!renameAllTick[x.inst.id]" @change="renameAllTick = { ...renameAllTick, [x.inst.id]: $event.target.checked }">
+                        <span x-text="x.inst.name"></span>
+                      </label>
+                      <span class="rn-muted" x-text="renameAllLine(x)"></span>
+                    </li>
+                  </template>
+                </ul>
+                <p class="up-help" x-show="!renameAllPlan().go.length">Nothing to rename. Run Check all first to see what each instance has.</p>
+                <p class="up-help" x-show="renameAllPlan().skip.length"
+                   x-text="'Left out: ' + renameAllPlan().skip.map(x => x.inst.name + ' (' + x.why + ')').join(', ') + '.'"></p>
+              </div>
+            </template>
+            <div class="modal-actions">
+              <button type="button" class="btn btn-sm" @click="renameAllConfirm = false">Cancel</button>
+              <button type="button" class="btn btn-sm btn-primary" :disabled="!!renameAllBusy || !renameAllTicked().length" @click="renameStartAll()"
+                      x-text="'Rename ' + _renameItems(renameAllTicked().reduce((a, x) => a + x.n, 0))"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+{{end}}

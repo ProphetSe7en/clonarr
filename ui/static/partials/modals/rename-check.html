@@ -2,7 +2,7 @@
   <!-- Rename check: read-only list of the files and folders Radarr/Sonarr
        would name differently. Opened from the Naming page. -->
   <template x-if="renameOpen">
-    <div class="modal-overlay" @keydown.escape.window="renameConfirm ? (renameConfirm = false) : closeRenameCheck()">
+    <div class="modal-overlay" @keydown.escape.window="if (titleFind.open) return; renameConfirm ? (renameConfirm = false) : closeRenameCheck()">
       <div class="modal rn-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title-rename-check" x-trap.noscroll.inert="renameOpen">
         <div class="modal-header">
           <h2 id="modal-title-rename-check" class="modal-title" x-text="'Do my files need renaming? - ' + renameInstanceName()"></h2>
@@ -31,6 +31,11 @@
               Skip items tagged
               <input type="text" class="input rn-tag" maxlength="100" placeholder="tag name" x-model="renameOpts.ignoreTag" :disabled="!!renameScan?.running">
             </label>
+            <span class="rn-opt rn-opt-tag" x-tt="'Only items whose title contains this text are checked. Handy to try one item first. Blank checks them all.'">
+              Only titles containing
+              <input type="text" class="input rn-tag" maxlength="200" placeholder="all titles" x-model="renameOpts.titleFilter" :disabled="!!renameScan?.running" aria-label="Title filter">
+              <button type="button" class="btn btn-sm" :disabled="!!renameScan?.running" @click="renameCheckFindTitle()">Find</button>
+            </span>
           </div>
 
           <div class="rn-actions">
@@ -70,7 +75,7 @@
                   <template x-for="c in [renameRunCounts()]" :key="'runcounts'">
                     <div class="rn-run-head">
                       <b x-text="renameRun.stopped ? 'The rename run stopped' : (renameRun.cancelled ? 'The rename run was stopped' : 'Rename run finished')"></b>
-                      <span class="rn-muted" x-text="renameRunSummary(c) + (renameRun.finished ? ', ' + new Date(renameRun.finished).toLocaleString() : '')"></span>
+                      <span class="rn-muted" x-text="renameRunSummary(c) + (renameRun.finished ? ', ' + fmtDateTime(renameRun.finished) : '')"></span>
                       <button type="button" class="btn btn-sm rn-run-close" @click="renameRun = null" aria-label="Hide the run result">Hide</button>
                     </div>
                   </template>
@@ -127,6 +132,7 @@
                 <div class="rn-count rn-blocked"><b x-text="c.blocked"></b><span>folders that cannot be renamed</span></div>
                 <template x-if="c.errors"><div class="rn-count rn-blocked"><b x-text="c.errors"></b><span>could not be checked</span></div></template>
                 <template x-if="renameScan.ignored"><div class="rn-count"><b x-text="renameScan.ignored"></b><span>skipped by tag</span></div></template>
+                <template x-if="renameScan.unmatched"><div class="rn-count"><b x-text="renameScan.unmatched"></b><span x-text="'not titles containing &quot;' + (renameScan.options || {}).titleFilter + '&quot;'"></span></div></template>
               </div>
               </template>
 

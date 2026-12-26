@@ -87,9 +87,11 @@ type OverviewReader interface {
 const overviewWorkers = 6
 
 // ReadOverview reads one instance. synced holds the Arr profile ids a
-// clonarr sync rule keeps. Past deadline the Sonarr series not read yet
-// are counted as failed.
-func ReadOverview(c OverviewReader, inst Instance, synced map[int]bool, deadline time.Time) (*OverviewData, error) {
+// clonarr sync rule keeps. budget is how long Sonarr's episode files may
+// take, counted from when the series list has been read: that list alone can
+// take minutes on a big library. Past it the series not read yet are counted
+// as failed.
+func ReadOverview(c OverviewReader, inst Instance, synced map[int]bool, budget time.Duration) (*OverviewData, error) {
 	tags, err := c.ListTags()
 	if err != nil {
 		return nil, fmt.Errorf("tags: %w", err)
@@ -116,7 +118,7 @@ func ReadOverview(c OverviewReader, inst Instance, synced map[int]bool, deadline
 	case "radarr":
 		out.Rows, err = overviewMovies(c, labels, byID)
 	case "sonarr":
-		out.Rows, out.Failed, err = overviewSeries(c, labels, byID, deadline)
+		out.Rows, out.Failed, err = overviewSeries(c, labels, byID, budget)
 	default:
 		err = fmt.Errorf("unknown app type %q", inst.Type)
 	}
@@ -305,11 +307,12 @@ func overviewMissing(se arr.ArrSeries) int {
 	return max(se.Statistics.EpisodeCount-se.Statistics.EpisodeFileCount, 0)
 }
 
-func overviewSeries(c OverviewReader, labels map[int]string, profiles map[int]arr.ArrQualityProfile, deadline time.Time) ([]OverviewRow, int, error) {
+func overviewSeries(c OverviewReader, labels map[int]string, profiles map[int]arr.ArrQualityProfile, budget time.Duration) ([]OverviewRow, int, error) {
 	series, err := c.ListSeries()
 	if err != nil {
 		return nil, 0, fmt.Errorf("series: %w", err)
 	}
+	deadline := time.Now().Add(budget)
 	files := make([][]arr.ArrEpisodeFile, len(series))
 	errs := make([]error, len(series))
 	sem := make(chan struct{}, overviewWorkers)

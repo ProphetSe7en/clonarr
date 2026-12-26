@@ -80,24 +80,30 @@ Changing the naming scheme affects how Radarr and Sonarr name files from then on
 
 ## Rename your files
 
-At the top of the Naming page, **Do my files need renaming?** has a **Check files** button. Clonarr asks Radarr or Sonarr which files and folders would get a new name under your current scheme and lists them, old name next to new. The check renames nothing.
+**Media Management > Rename** shows every Radarr or Sonarr instance on one page, one row each, with its last check and when automatic rename runs next. Click a row to open it.
+
+**Check files** asks Radarr or Sonarr which files and folders would get a new name under your current scheme and lists them, old name next to new. The check renames nothing. A title filter checks only the titles that contain it, and **Find** shows which titles match.
 
 Tick what you want and click **Rename picked**. The rename goes through Radarr or Sonarr and runs in the background. Clonarr logs every old name, including subtitles and other extra files renamed along with a movie or episode when it can see them, because Radarr and Sonarr cannot give an old name back.
 
 Some changes are marked **Look first**, for example an item whose folder has another ID or year than in Radarr or Sonarr, a file whose new name points to another episode, or an episode title that would become "TBA". They are not ticked unless you tick them yourself.
 
-Under **Automatic rename** on the same page, rename can run daily, weekly or monthly at a time you choose, with a limit per run. An automatic run never renames what is marked Look first. After a naming change, Clonarr offers to check your files, so you see what the new scheme renames before anything happens.
+**Automatic rename** in the open row runs daily, weekly or monthly at a time you choose, with a limit per run. You can choose what it renames (folders and files, files only, folders only, or on Sonarr only episode titles that were TBA), limit it to titles containing a filter, and leave folders alone whose names only differ in capitals or punctuation. An automatic run never renames what is marked Look first.
+
+**Check all** checks every instance of the app; **Show** on an instance's row lists what its check found. **Rename all** then shows how many each would rename and asks before it starts. After a naming change, the Naming page offers to check your files, so you see what the new scheme renames before anything happens.
 
 ## Upgrade Search
 
-**Media Management > Upgrade Search** searches your library for better releases a few at a time, until everything has been searched, then starts over. Each movie or series it searches gets a tag in Radarr or Sonarr, so it carries on where it left off.
+**Media Management > Upgrade Search** searches your library for better releases a few at a time, until everything has been searched, then starts over. Each movie or series it searches gets a tag in Radarr or Sonarr, so it carries on where it left off. Every instance of the app is on the page, one row each; click a row to open it.
 
-1. Open **Settings** on the page and choose how many to search per run, what to search (everything, below cutoff or missing), and any filters such as tags or monitored. Save.
-2. **Show next run** lists what the next run would search, and why anything is held back.
-3. **Search now** runs it. Each search is waited for before the next starts. **History** shows what was searched, what was grabbed, the score before and after, and whether it imported.
-4. To run it on a schedule, tick **Run automatically** and pick the hours between runs. Add a **Starting at** time to keep the runs on fixed times of day, for example 12:00 every 4 hours runs at 12, 16, 20, 00, 04 and 08.
+1. Open **Settings** and choose how many to search per run, what to search (everything, below cutoff or missing), and any filters such as tags, profiles, monitored or a title filter; **Manage** next to Only tags, Not with tags and Profiles opens a list to pick from. The **?** next to each setting explains it. **Copy settings from** fills the form from another instance. Save.
+2. **Next run** lists what the next run would search, and why anything is held back.
+3. **Search now** runs it. Each search is waited for before the next starts. **History** shows what was searched, what was grabbed, the score before and after, and whether it imported. **Search all now** starts every instance that is set up, one after the other.
+4. To run it on a schedule, tick **Automatic** and pick the hours between runs. Add a **Starting at** time to keep the runs on fixed times of day, for example 12:00 every 4 hours runs at 12, 16, 20, 00, 04 and 08. Set **Don't run** from and to times to keep automatic runs out of the hours you want left alone, such as the evening when Plex is busy: no automatic run starts then, and one still going stops before its next search and leaves the rest for the next run. Search now is not held back.
 
-Every search goes to all the indexers of the instance, and many indexers limit searches per day. Start small: a few per run and several hours between runs. If you use Upgrade Search on more than one instance, only one searches at a time: an automatic run that is due waits its turn, and **Search now** on another instance has to wait until the running search is done.
+**Order** decides what goes first in a turn: by name, date added or lowest custom format score. Tick **Not allowed first** to search first the movies or series with a file whose quality the profile does not allow, or with a custom format scored -10000 or lower. On Sonarr, **Season threshold** searches season by season, only the seasons with at least that share of their episodes monitored.
+
+Every search goes to all the indexers of the instance, and many indexers limit searches per day. Start small: a few per run and several hours between runs. Only one instance searches at a time: an automatic run that is due waits its turn, and **Search now** on another instance waits until the running search is done.
 
 ## Overview
 

@@ -337,9 +337,9 @@ func TestGenerate_QualityContextsWithTiers(t *testing.T) {
 	if !has("720p.HDTV") {
 		t.Error("expected an HDTV-720p title")
 	}
-	// HDTV has no tier CFs, so its titles must not carry tier placeholders.
+	// HDTV has no tier CFs, so its titles carry NoTier, never a TierN.
 	for _, ti := range titles {
-		if strings.Contains(ti, "HDTV") && strings.Contains(ti, "Tier") {
+		if strings.Contains(ti, "HDTV") && !strings.HasSuffix(ti, "-NoTier") {
 			t.Errorf("HDTV title should have no tier placeholder: %q", ti)
 		}
 	}
@@ -427,6 +427,47 @@ func TestGenerate_DistinctTokensNotCollapsed(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("expected a title with audio %q (distinct tokens must not be collapsed by score)", name)
+		}
+	}
+}
+
+// Sonarr: titles are episodes, and a season pack only for an unwanted
+// format that needs one (Extras).
+func TestGenerate_SonarrEpisodeAndPack(t *testing.T) {
+	cfs := []CF{{Name: "5.1 Surround", Score: 50, Dim: DimChannels}}
+	unwanted := []Unwanted{
+		{Name: "Extras", Suffix: ".Extras", Pack: true},
+		{Name: "3D", Suffix: ".3D"},
+		{Name: "LQ", Suffix: "-YIFY"},
+		{Name: "No-RlsGroup", NoGroup: true},
+		{Name: "BR-DISK", Body: "COMPLETE.BLURAY.AVC"},
+	}
+	titles := Generate(cfs, Options{Sources: []string{"WEB-DL"}, IncludeUnwanted: true, Unwanted: unwanted,
+		Title: "Series", Year: "S01E01", PackYear: "S01"})
+	if len(titles) == 0 {
+		t.Fatal("no titles")
+	}
+	for _, ti := range titles {
+		pack := strings.Contains(ti, ".Extras")
+		if pack != strings.HasPrefix(ti, "Series.S01.") || (!pack && !strings.HasPrefix(ti, "Series.S01E01.")) {
+			t.Errorf("wrong season part: %s", ti)
+		}
+	}
+}
+
+// A quality with no tier formats still gets a group (NoTier): a release with
+// no group is No-RlsGroup's case, made only when that unwanted is picked.
+func TestGenerate_UntieredQualityUsesNoTier(t *testing.T) {
+	titles, _ := GenerateWithStats([]CF{{Name: "HDR", Score: 500, Dim: DimHDR}}, Options{
+		Qualities: []QualityCtx{{Source: "Bluray", Resolution: "1080p"}},
+		VCodecs:   []string{"h265"},
+	})
+	if len(titles) == 0 {
+		t.Fatal("no titles")
+	}
+	for _, x := range titles {
+		if !strings.HasSuffix(x, "-NoTier") {
+			t.Errorf("%s: want the NoTier group", x)
 		}
 	}
 }

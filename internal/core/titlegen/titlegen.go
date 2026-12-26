@@ -194,12 +194,19 @@ type Unwanted struct {
 	NoGroup bool   // emit the base with no release-group suffix (No-RlsGroup)
 	Codec   string // replace the codec (e.g. "AV1") instead of appending
 	Body    string // full body override after Title.Year (e.g. BR-DISK "COMPLETE.BLURAY.AVC")
+	// Pack: the format only matches a season pack (Sonarr's Extras), so its
+	// title uses Options.PackYear.
+	Pack bool
 }
 
 // Options control the base name and the rare-but-real skip toggles.
 type Options struct {
-	Title   string   // default "Movie"
-	Year    string   // default "2026"
+	Title string // default "Movie"
+	Year  string // default "2026"; Sonarr: the episode, "S01E01"
+	// PackYear replaces Year on the titles of an Unwanted with Pack set.
+	// Sonarr: "S01", a season with no episode after it.
+	PackYear string
+
 	VCodecs []string // codec axis; default ["h265"]. Add "h264" only when a codec
 	// CF (x265, x265 (HD), x264, ...) scores them differently, else they'd
 	// collapse to one. The skip rules prune the impossible codec combos.
@@ -417,7 +424,7 @@ func nonZero(cfs []CF) []CF {
 // ("Tier1".."TierN"/"NoTier", which the scoring side maps back to the right tier
 // CF by source + resolution), a bad-group unwanted name ("YIFY", emitted as a
 // real release group so the LQ/Bad-Dual/... CF matches), or "" for a group-less
-// release (No-RlsGroup, or a profile with no tiers). One group per release, so
+// release (No-RlsGroup only). One group per release, so
 // tiers, bad groups and no-group are mutually exclusive values on this one axis.
 type context struct {
 	source, resolution, group string
@@ -557,7 +564,9 @@ func buildContexts(groupCFs, resolutionCFs []CF, badGroups []string, o Options) 
 	for _, p := range basePairs(labels, resolutionCFs, o) {
 		mx := maxTierFor(p, labels)
 		if mx == 0 {
-			ctxs = append(ctxs, context{source: p.source, resolution: p.resolution, group: ""})
+			// No tier formats for this quality: still a release with a group
+			// (NoTier), so only No-RlsGroup makes a group-less one.
+			ctxs = append(ctxs, context{source: p.source, resolution: p.resolution, group: "NoTier"})
 		} else {
 			ctxs = append(ctxs, context{source: p.source, resolution: p.resolution, group: "NoTier"})
 			for t := 1; t <= mx; t++ {
@@ -611,7 +620,8 @@ type GenStats struct {
 	Deduped    int `json:"deduped"`    // dropped as duplicate titles
 	BaseTitles int `json:"baseTitles"` // titles from the product (after skip + dedup)
 	TagTitles  int `json:"tagTitles"`  // one-each additive unwanted-tag titles
-	Total      int `json:"total"`      // BaseTitles + TagTitles
+	Packs      int `json:"packs"`      // season-pack copies (Sonarr, when asked for)
+	Total      int `json:"total"`      // BaseTitles + TagTitles + Packs
 }
 
 // Generate builds candidate release titles from the profile's CFs. Audio,
@@ -718,8 +728,12 @@ func GenerateWithStats(cfs []CF, o Options) ([]string, GenStats) {
 	}
 	st.Product = st.Contexts * st.Audio * st.Channels * st.HDR * st.Services * st.Modifiers * st.Codecs * st.Editions * st.Unwanted
 
+	pack := o // the titles of an unwanted tag that needs a season pack
+	if o.PackYear != "" {
+		pack.Year = o.PackYear
+	}
 	var titles []string
-	seen := map[string]bool{} // a group-less No-RlsGroup value can coincide with a no-tier base pair
+	seen := map[string]bool{} // titles already made (an axis value can repeat a title)
 	var base *combo           // first clean release, reused for the additive-tag titles
 	for _, ctx := range contexts {
 		for _, a := range audio {
@@ -742,15 +756,19 @@ func GenerateWithStats(cfs []CF, o Options) ([]string, GenStats) {
 									// emitted with each suffix unwanted tag attached.
 									for _, uw := range unwantedAxis {
 										bc := c
+										tagged := o
+										if uw.Pack {
+											tagged = pack
+										}
 										var t string
 										switch {
 										case uw.Suffix == "":
 											t = buildTitle(bc, ctx.group, o) // no unwanted tag
 										case strings.HasPrefix(uw.Suffix, "."):
 											bc.infix = uw.Suffix[1:] // inline tag (.3D) before the codec
-											t = buildTitle(bc, ctx.group, o)
+											t = buildTitle(bc, ctx.group, tagged)
 										default:
-											t = buildTitle(bc, ctx.group, o) + uw.Suffix // bracket/end tag
+											t = buildTitle(bc, ctx.group, tagged) + uw.Suffix // bracket/end tag
 										}
 										if seen[t] {
 											st.Deduped++
@@ -793,10 +811,14 @@ func unwantedTitles(base combo, tags []Unwanted, o Options) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, u := range tags {
+		o := o
+		if u.Pack && o.PackYear != "" {
+			o.Year = o.PackYear
+		}
 		var title string
 		switch {
 		case u.Body != "":
-			title = o.Title + "." + o.Year + "." + u.Body
+			title = o.Title + "." + o.Year + "." + u.Body + "-NoTier" // a group, so No-RlsGroup does not match
 		case u.Codec != "":
 			bc := base
 			bc.vcodec = u.Codec // e.g. AV1 replaces the codec rather than appending

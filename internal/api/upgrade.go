@@ -142,7 +142,8 @@ func (s *Server) handleUpgradeSettingsPut(w http.ResponseWriter, r *http.Request
 	switch {
 	case !set.Auto:
 		sc.Next = nil
-	case !prevOK || !prev.Auto || prev.EveryHours != set.EveryHours || prev.StartAt != set.StartAt || sc.Next == nil:
+	case !prevOK || !prev.Auto || prev.EveryHours != set.EveryHours || prev.StartAt != set.StartAt ||
+		prev.QuietFrom != set.QuietFrom || prev.QuietTo != set.QuietTo || sc.Next == nil:
 		t := core.UpgradeNextFrom(set, time.Now(), time.Local)
 		sc.Next = &t
 	}
@@ -180,18 +181,115 @@ func (s *Server) handleUpgradePlan(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("upgrade: read the state for %s: %v", inst.ID, err)
 	}
-	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
-	plan, err := core.UpgradePlanFor(client, inst.Type, set, time.Now().UTC(), st)
-	if err != nil {
+	j := s.upgradePlanJobFor(inst, set, st, r.URL.Query().Get("poll") == "1")
+	select {
+	case <-j.done:
+	case <-time.After(upgradePlanWait):
+		writeJSON(w, upgradePlanReading{Reading: true, Progress: j.progress.View(), Seconds: int(time.Since(j.started).Seconds())})
+		return
+	case <-r.Context().Done():
+		return
+	}
+	if j.err != nil {
 		var se *core.UpgradeSettingsError
-		if errors.As(err, &se) {
+		if errors.As(j.err, &se) {
 			writeError(w, http.StatusUnprocessableEntity, "Check the settings: "+se.Error())
 			return
 		}
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeError(w, http.StatusBadGateway, j.err.Error())
 		return
 	}
-	writeJSON(w, plan)
+	writeJSON(w, j.plan)
+}
+
+// upgradePlanJob is a plan being read, or just read. The read runs on its
+// own, as the Overview's does, so a big library is not cut off by the
+// server's write timeout: the page asks again until it is done.
+type upgradePlanJob struct {
+	set      string // the Arr and settings it was read for
+	started  time.Time
+	progress *core.UpgradeProgress
+	done     chan struct{}
+	plan     *core.UpgradePlan
+	err      error
+	at       time.Time
+}
+
+var upgradePlanJobs = struct {
+	sync.Mutex
+	m map[string]*upgradePlanJob
+}{m: map[string]*upgradePlanJob{}}
+
+// upgradePlanReading is the answer while the plan is still being read: how
+// far it has come, and for how long it has been reading.
+type upgradePlanReading struct {
+	Reading  bool                     `json:"reading"`
+	Progress core.UpgradeProgressView `json:"progress"`
+	Seconds  int                      `json:"seconds"`
+}
+
+// upgradePlanWait is how long a request waits for the read before it
+// answers {reading: true} with how far it has come. The page asks again at
+// once, so it sees the read move every few seconds; a small library is done
+// within the first wait.
+var upgradePlanWait = 3 * time.Second
+
+// upgradePlanKept is how long a finished plan is kept for the page that
+// asked for it, which asks again every few seconds (?poll=1).
+const upgradePlanKept = 30 * time.Second
+
+// upgradePlanJobFor returns the read in progress for these settings, or
+// starts a new one. A read in progress is not started over for a new state:
+// a run changes the state often, and a plan of a big library would then
+// never finish. A poll (the page asking again for a read it started) also
+// gets a read that has ended; a new request never does, so Refresh and the
+// read after a run see the library as it is now.
+func (s *Server) upgradePlanJobFor(inst core.Instance, set core.UpgradeSettings, st core.UpgradeState, poll bool) *upgradePlanJob {
+	sk, _ := json.Marshal(struct {
+		Arr core.LibraryIdentity
+		Set core.UpgradeSettings
+	}{core.IdentityOf(inst), set})
+	setKey := string(sk)
+	upgradePlanJobs.Lock()
+	defer upgradePlanJobs.Unlock()
+	for id, j := range upgradePlanJobs.m {
+		if _, ok := s.Core.Config.GetInstance(id); !ok {
+			delete(upgradePlanJobs.m, id)
+			continue
+		}
+		select {
+		case <-j.done:
+			if time.Since(j.at) > upgradePlanKept {
+				delete(upgradePlanJobs.m, id)
+			}
+		default:
+		}
+	}
+	if j := upgradePlanJobs.m[inst.ID]; j != nil && j.set == setKey {
+		select {
+		case <-j.done:
+			if poll {
+				return j
+			}
+		default:
+			return j
+		}
+	}
+	j := &upgradePlanJob{set: setKey, started: time.Now(), progress: &core.UpgradeProgress{}, done: make(chan struct{})}
+	upgradePlanJobs.m[inst.ID] = j
+	go func() {
+		defer close(j.done)
+		defer func() {
+			if p := recover(); p != nil {
+				j.err = errors.New("the read stopped unexpectedly")
+				log.Printf("upgrade: plan for %s panicked: %v", inst.Name, p)
+			}
+			j.at = time.Now()
+		}()
+		client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
+		j.plan, j.err = core.UpgradePlanShowing(client, inst.Type, set, time.Now().UTC(), st, j.progress)
+	}()
+	return j
 }
 
 // --- Runs: these search through the Arr and tag what was searched ---
@@ -237,7 +335,7 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 	if other := s.Core.UpgradeRuns.RunningElsewhere(inst.ID); other != "" {
 		return nil, http.StatusConflict, s.upgradeOtherBusy(other)
 	}
-	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+	client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
 	// Searching changes the library: only on an instance that answers now.
 	if _, err := client.TestConnection(); err != nil {
 		return nil, http.StatusBadGateway, errors.New("the instance does not answer: " + err.Error())
@@ -288,6 +386,10 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 					s.Core.NotifyUpgradeRun(run, name)
 				}
 			}
+			// The next search waiting in line starts now that this one ended.
+			if !s.Core.IsShuttingDown() {
+				go s.upgradeKick()
+			}
 		},
 	})
 	if err != nil {
@@ -308,6 +410,9 @@ func (s *Server) startUpgradeRun(inst core.Instance, auto bool) (*core.UpgradeRu
 		s.Core.UpgradeRuns.Forget(inst.ID)
 		return nil, http.StatusNotFound, errors.New("the instance was changed or deleted meanwhile")
 	}
+	// Started, by hand or by the schedule: a search of it waiting in line
+	// is this one.
+	s.upgradeQ.remove(inst.ID)
 	how := "started"
 	if auto {
 		how = "started by the schedule"
@@ -369,6 +474,10 @@ func (s *Server) RunUpgradeSchedule() {
 	if len(s.Core.UpgradeRuns.Running()) > 0 {
 		return
 	}
+	// Searches started by hand and waiting in line go first.
+	if s.upgradeKick() {
+		return
+	}
 	for _, c := range s.upgradeDueOrder() {
 		if !s.upgradeDue(c.inst) {
 			continue
@@ -427,7 +536,8 @@ func (s *Server) upgradeDueAt(inst core.Instance) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	now := time.Now()
-	if sc.Next == nil || sc.Next.After(core.UpgradeNextFrom(set, now, time.Local).Add(time.Minute)) {
+	if sc.Next == nil || sc.Next.After(core.UpgradeNextFrom(set, now, time.Local).Add(time.Minute)) ||
+		core.UpgradeInQuiet(set, *sc.Next, time.Local) || core.UpgradeInQuiet(set, now, time.Local) {
 		return time.Time{}, true
 	}
 	return *sc.Next, !now.Before(*sc.Next)
@@ -464,13 +574,21 @@ func (s *Server) upgradeDue(inst core.Instance) bool {
 			_ = s.Core.Library.SetUpgradeSchedule(inst.ID, sc)
 			return false
 		}
+		if core.UpgradeInQuiet(set, *sc.Next, time.Local) || (!now.Before(*sc.Next) && core.UpgradeInQuiet(set, now, time.Local)) {
+			// Quiet hours set or moved since the time was saved: after them.
+			if t := core.UpgradeNextFrom(set, now, time.Local); !t.Equal(*sc.Next) {
+				sc.Next = &t
+				_ = s.Core.Library.SetUpgradeSchedule(inst.ID, sc)
+			}
+			return false
+		}
 		if now.Before(*sc.Next) {
 			return false
 		}
 		// Slots missed while clonarr was down are not caught up one by one:
 		// the next is the next start time, or one interval from now.
 		next := sc.Next.Add(time.Duration(set.EveryHours) * time.Hour)
-		if set.StartAt != "" || !next.After(now) {
+		if set.StartAt != "" || !next.After(now) || core.UpgradeInQuiet(set, next, time.Local) {
 			next = core.UpgradeNextFrom(set, now, time.Local)
 		}
 		next = next.UTC()
@@ -548,7 +666,7 @@ func (s *Server) RunUpgradeFollow() {
 		if !ok {
 			continue
 		}
-		client := core.NewArrClientFor(inst, s.Core.HTTPClient)
+		client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
 		err = s.Core.UpgradeRuns.FollowGrabs(inst.ID, core.IdentityOf(inst), client, core.UpgradeRunDeps{
 			Store: s.Core.Library, Record: s.upgradeRecord(inst), Alive: s.upgradeAlive(inst),
 		})

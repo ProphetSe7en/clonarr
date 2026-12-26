@@ -317,9 +317,15 @@ func newUpgradeHarness(t *testing.T) *upgradeHarness {
 // run does one run to the end and returns it.
 func (h *upgradeHarness) run(f *fakeUpgradeArr, s UpgradeSettings) *UpgradeRun {
 	h.t.Helper()
+	return h.runAs(f, s, false)
+}
+
+// runAs is run, as an automatic run when auto is set.
+func (h *upgradeHarness) runAs(f *fakeUpgradeArr, s UpgradeSettings, auto bool) *UpgradeRun {
+	h.t.Helper()
 	done := make(chan struct{})
 	_, err := h.ur.StartRun(context.Background(), "inst", f.appType, f, s.Normalize(), UpgradeRunDeps{
-		Store: h.store,
+		Store: h.store, Auto: auto,
 		Record: func(ev []LibraryEvent) {
 			h.mu.Lock()
 			h.events = append(h.events, ev...)
@@ -1081,5 +1087,38 @@ func TestUpgradeRunNothingLeftOfASeries(t *testing.T) {
 	}
 	if st, _ := h.store.UpgradeStateFor("inst"); len(st.Begun) != 0 {
 		t.Errorf("begun kept: %+v", st.Begun)
+	}
+}
+
+// A series the season threshold leaves no season of is tagged without a
+// search, so the turn can end.
+func TestUpgradeRunTagsWhatTheThresholdLeavesOut(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("sonarr", "Show")
+	f.series[0].Seasons = []arr.ArrSeason{{SeasonNumber: 1, Monitored: true}}
+	aired := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	f.episodes[1] = []arr.ArrEpisode{{SeasonNumber: 1, Monitored: false, AirDateUtc: &aired}, {SeasonNumber: 1, Monitored: true, AirDateUtc: &aired}}
+	r := h.run(f, UpgradeSettings{Count: 1, SeasonThreshold: 90})
+	if len(f.searched) != 0 || len(r.Searched) != 0 {
+		t.Fatalf("searched: %v", f.searched)
+	}
+	if !r.TurnDone || len(r.Notes) == 0 || !strings.Contains(strings.Join(r.Notes, " "), "tagged without a search") {
+		t.Fatalf("run: turn done %v, notes %v, edits %v", r.TurnDone, r.Notes, f.edits)
+	}
+}
+
+// An automatic run in the hours it should not run stops before searching;
+// Search now still searches.
+func TestUpgradeRunStopsInQuietHours(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	now := time.Now()
+	s := UpgradeSettings{Count: 2, QuietFrom: now.Add(-time.Hour).Format("15:04"), QuietTo: now.Add(time.Hour).Format("15:04")}
+	run := h.runAs(f, s, true)
+	if len(run.Searched) != 0 || len(run.Notes) == 0 || !strings.Contains(run.Paused, "2 left") || !strings.Contains(UpgradeNotice(run, "A").Message, "pause from") {
+		t.Fatalf("auto: searched %v, notes %v", run.Searched, run.Notes)
+	}
+	if run = h.run(f, s); len(run.Searched) != 2 {
+		t.Fatalf("search now: %v", run.Searched)
 	}
 }

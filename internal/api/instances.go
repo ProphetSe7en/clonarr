@@ -203,6 +203,7 @@ func (s *Server) instanceMoved(old, now core.Instance) bool {
 		}
 		if s.Core.UpgradeRuns != nil {
 			s.Core.UpgradeRuns.Forget(now.ID)
+			s.upgradeQ.remove(now.ID)
 		}
 	}
 	return reset && wasOn
@@ -284,6 +285,7 @@ func (s *Server) handleDeleteInstance(w http.ResponseWriter, r *http.Request) {
 		s.Core.RenameScans.Forget(id)
 		if s.Core.UpgradeRuns != nil {
 			s.Core.UpgradeRuns.Forget(id)
+			s.upgradeQ.remove(id)
 		}
 		if s.Core.Library != nil {
 			if err := s.Core.Library.RemoveInstance(id); err != nil {

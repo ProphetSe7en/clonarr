@@ -23,6 +23,9 @@ import profileBuilder from './features/profile-builder.js';
 import profileQualitySizes from './features/profile-quality-sizes.js';
 import profiles from './features/profiles.js';
 import rename from './features/rename.js';
+import renamePage from './features/rename-page.js';
+import titleFind from './features/title-find.js';
+import tagManage from './features/tag-manage.js';
 import upgrade from './features/upgrade.js';
 import overview from './features/overview.js';
 import qualitySizes from './features/quality-sizes.js';
@@ -46,6 +49,9 @@ const featureModules = [
   profileBuilder,
   maintenance,
   rename,
+  renamePage,
+  titleFind,
+  tagManage,
   upgrade,
   overview,
   backupRestore,
@@ -545,7 +551,10 @@ export function clonarr() {
       // popstate). Mirror the popstate handler so anchor clicks restore state.
       // restoreFromHash early-returns when hash already matches state, so this
       // is safe to fire alongside watchers that call pushNav.
-      window.addEventListener('hashchange', () => this.restoreFromHash(location.hash));
+      window.addEventListener('hashchange', () => {
+        if (this.pageLeaveGuardHistory()) return;
+        this.restoreFromHash(location.hash);
+      });
 
       // Issue #52 - guard sidebar anchor navigation when the profile
       // editor has unsaved changes. Sidebar links are pure <a href="#x">
@@ -566,6 +575,14 @@ export function clonarr() {
         // hijack.
         const href = anchor.getAttribute('href') || '';
         if (!/^#(radarr|sonarr|settings|about)(\/|$)/.test(href)) return;
+        // The upgrade-running marker inside the Upgrade Search link runs
+        // its own guard (openUpgradeActive).
+        if (event.target.closest('.up-nav-run, .up-nav-dot')) return;
+        if (href !== this.buildNavHash() && this.pageUnsaved()) {
+          event.preventDefault();
+          this.pageLeaveGuard(() => this.navigateHash(href));
+          return;
+        }
         if (!this.profileDetail) return;
         // Any nav-anchor click while the editor is open closes it and then
         // navigates. closeProfileEditor runs the unsaved-changes guard (prompt
@@ -590,7 +607,7 @@ export function clonarr() {
         const cfDirty = this.showCFEditor
           && typeof this.cfEditorIsDirty === 'function'
           && this.cfEditorIsDirty();
-        if (!profileDirty && !cfDirty) return;
+        if (!profileDirty && !cfDirty && !this.pageUnsaved()) return;
         event.preventDefault();
         event.returnValue = '';
       });
@@ -817,6 +834,7 @@ export function clonarr() {
           this.closeProfileEditor();
           return;
         }
+        if (this.pageLeaveGuardHistory()) return;
         this.restoreFromHash(location.hash);
       });
       const oldTab = localStorage.getItem('clonarr_tab');
@@ -1008,7 +1026,11 @@ export function clonarr() {
       // memory read in clonarr, never a request to an Arr; skipped while the
       // tab is hidden.
       this.loadUpgradeActive();
-      setInterval(() => { if (!document.hidden) this.loadUpgradeActive(); }, 5000);
+      setInterval(() => {
+        if (document.hidden) return;
+        this.loadUpgradeActive();
+        if (this.renameOnPage()) this.renamePagePoll();
+      }, 5000);
       // Upgrade Search page: pick up what the background grab follow-up found.
       setInterval(() => this.upgradeStatusTick(), 60000);
       // Initial-state coverage: the watchers above only fire when
@@ -1069,13 +1091,83 @@ export function clonarr() {
       return { hour, minute };
     },
 
+    // Whether clocks show 12-hour time: the Time format setting, or with
+    // Automatic, what the browser language uses.
     pullScheduleUses12Hour() {
+      if (this.timeFormat === '12') return true;
+      if (this.timeFormat === '24') return false;
       if (this._pullScheduleUses12Hour !== undefined) return this._pullScheduleUses12Hour;
       const opts = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions();
       this._pullScheduleUses12Hour = opts.hourCycle
         ? opts.hourCycle === 'h11' || opts.hourCycle === 'h12'
         : new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).formatToParts(new Date(2020, 0, 1, 13, 0)).some(p => p.type === 'dayPeriod');
       return this._pullScheduleUses12Hour;
+    },
+
+    // The hour12 option for a date or time format: set by Time format, or
+    // fallback with Automatic (undefined lets the browser language decide).
+    clockHour12(fallback) {
+      if (this.timeFormat === '12') return true;
+      if (this.timeFormat === '24') return false;
+      return fallback;
+    },
+
+    // opts for toLocaleString and friends, with the clock from Time format.
+    // 24-hour sets hourCycle h23 rather than hour12: false, which some
+    // browsers turned into h24 (midnight as 24:05) for 12-hour languages.
+    timeOpts(opts) {
+      if (this.timeFormat === '24') return Object.assign({}, opts, { hourCycle: 'h23' });
+      if (this.timeFormat === '12') return Object.assign({}, opts, { hour12: true });
+      return opts || {};
+    },
+
+    // A date and time as Time format says.
+    fmtDateTime(value, opts) {
+      return new Date(value).toLocaleString([], this.timeOpts(opts));
+    },
+
+    // A time of day as Time format says.
+    fmtTime(value, opts) {
+      return new Date(value).toLocaleTimeString([], this.timeOpts(opts));
+    },
+
+    // An HH:MM setting as Time format says: unchanged for 24-hour, "9:00 PM"
+    // for 12-hour. Anything else comes back as it is.
+    clockText(hhmm) {
+      const m = /^(\d{2}):(\d{2})$/.exec(hhmm || '');
+      if (!m || !this.pullScheduleUses12Hour()) return hhmm || '';
+      return this.formatPullScheduleClock(parseInt(m[1], 10), parseInt(m[2], 10));
+    },
+
+    // The parts of an HH:MM value for the hour, minute and AM/PM pickers;
+    // '' for each when it is empty. The hour is 1-12 in 12-hour time.
+    clockPart(hhmm, part) {
+      const m = /^(\d{2}):(\d{2})$/.exec(hhmm || '');
+      if (!m) return '';
+      const h = parseInt(m[1], 10), mi = parseInt(m[2], 10);
+      if (part === 'm') return mi;
+      if (part === 'p') return h < 12 ? 'AM' : 'PM';
+      return this.pullScheduleUses12Hour() ? (h % 12 || 12) : h;
+    },
+
+    // hhmm with one part changed by a picker, as HH:MM. An empty hour or
+    // minute empties the value; a first pick on an empty value fills the
+    // rest with midnight, or noon for PM.
+    clockWith(hhmm, part, value) {
+      if (value === '' || value === null || value === undefined) return part === 'p' ? (hhmm || '') : '';
+      const m = /^(\d{2}):(\d{2})$/.exec(hhmm || '');
+      let h = m ? parseInt(m[1], 10) : 0;
+      let mi = m ? parseInt(m[2], 10) : 0;
+      if (part === 'h') {
+        const n = parseInt(value, 10);
+        h = this.pullScheduleUses12Hour() ? (n % 12) + (h >= 12 ? 12 : 0) : n;
+      } else if (part === 'm') {
+        mi = parseInt(value, 10);
+      } else if (part === 'p') {
+        h = (h % 12) + (value === 'PM' ? 12 : 0);
+      }
+      if (!(h >= 0 && h < 24) || !(mi >= 0 && mi < 60)) return hhmm || '';
+      return String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
     },
 
     browserTimeZoneName() {

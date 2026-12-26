@@ -385,11 +385,20 @@ export default {
       const cur = this.ovUp[id] || {};
       this.ovUp = { ...this.ovUp, [id]: { ...cur, loading: true } };
       const out = { ...cur, loading: false };
+      // An instance without Upgrade Search set up has no plan to read. The
+      // summary (clonarr's own files, no Arr) says which are set up.
+      await this.loadUpgradeSummary(this.ovApp());
+      if (this.ovEpoch(id) !== epoch) return;
+      const sum = this.ovUpSum(id);
+      if (sum && !sum.configured && !sum.error) {
+        this.ovUp = { ...this.ovUp, [id]: { loading: false, state: null, run: null, plan: null, planError: 'setup' } };
+        return;
+      }
       try { out.state = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/state'); } catch (e) { out.state = null; }
       try { out.run = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/run'); } catch (e) { out.run = null; }
       const planFor = out.run ? (out.run.id || '') + '|' + (out.run.finished || '') : '';
       if (force || !cur.plan || cur.planFor !== planFor || Date.now() - cur.planAt > 1800000) {
-        try { out.plan = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/plan'); out.planError = ''; }
+        try { out.plan = await this.fetchUpgradePlan(id, () => this.ovEpoch(id) === epoch); out.planError = ''; }
         catch (e) { out.plan = null; out.planError = e.status === 409 ? 'setup' : errText(e); }
         out.planFor = planFor;
         out.planAt = Date.now();
@@ -860,6 +869,21 @@ export default {
 
     // --- Upgrade Search card: a ring of how far this turn has come ---
     ovUpFor() { return this.ovScopeInstances().map(i => ({ inst: i, d: this.ovUp[i.id] || {} })); },
+    // The Upgrade Search summary entry of an instance, or null while unknown.
+    ovUpSum(id) {
+      const list = this.upgradeSummary[this.ovApp()];
+      return list ? (list.find(e => e.instanceId === id) || null) : null;
+    },
+    // Which instances the card counts, when it looks at more than one: the
+    // ones with Upgrade Search set up.
+    ovUpWhich() {
+      const scope = this.ovScopeInstances();
+      if (scope.length < 2 || !this.upgradeSummary[this.ovApp()]) return '';
+      const set = scope.filter(i => { const e = this.ovUpSum(i.id); return e && e.configured; });
+      if (!set.length) return '';
+      const names = set.length <= 3 ? set.map(i => i.name).join(', ') : set.length + ' instances';
+      return set.length === scope.length ? names : names + ' (' + set.length + ' of ' + scope.length + ' set up)';
+    },
     ovUpRunning() {
       return this.ovUpFor().find(x => x.d.run && x.d.run.running) || null;
     },
@@ -958,7 +982,7 @@ export default {
     },
     ovWhen(ms) {
       const d = new Date(ms), now = new Date(this.ovNow);
-      const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const time = this.fmtTime(d, { hour: '2-digit', minute: '2-digit' });
       if (d.toDateString() === now.toDateString()) return time;
       const tomorrow = new Date(now); tomorrow.setDate(now.getDate() + 1);
       if (d.toDateString() === tomorrow.toDateString()) return 'tomorrow ' + time;
@@ -966,7 +990,7 @@ export default {
     },
     ovGoUpgrade() {
       const id = this.ovInstanceId() || ((this.ovScopeInstances()[0] || {}).id);
-      if (id) this.selectMediaInstance(this.activeAppType, id);
+      if (id) { this.selectMediaInstance(this.activeAppType, id); this._upgradeRemember(this.activeAppType, id); }
       location.hash = this.navHref('media-management', { mediaTab: 'upgrade' });
     },
 
@@ -1003,8 +1027,7 @@ export default {
     },
     ovGoRename() {
       const id = this.ovInstanceId() || ((this.ovScopeInstances()[0] || {}).id);
-      if (id) this.selectMediaInstance(this.activeAppType, id);
-      location.hash = this.navHref('media-management', { mediaTab: 'naming' });
+      this.goRenamePage(this.activeAppType, id);
     },
 
     // --- Recent upgrades ---
