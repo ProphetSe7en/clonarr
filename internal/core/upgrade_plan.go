@@ -533,10 +533,13 @@ type UpgradeInput struct {
 	// Finishing is an item whose search is sent and only has to be finished
 	// (0 for none): it counts as searched.
 	Finishing int
-	AppType   string
-	Items     []UpgradeItem
-	Tags      []arr.ArrTag
-	Profiles  []arr.ArrQualityProfile
+	// Failed are the items whose search failed in a run since they were
+	// last searched or tagged: searched this turn, though not tagged.
+	Failed   map[int]int
+	AppType  string
+	Items    []UpgradeItem
+	Tags     []arr.ArrTag
+	Profiles []arr.ArrQualityProfile
 	// Wanted is nil for mode all.
 	Wanted   UpgradeWanted
 	Queue    []arr.ArrQueueRecord
@@ -646,6 +649,11 @@ type UpgradePlan struct {
 	// StartsOver is true when every item in the pool is already searched:
 	// the run takes the search tag off them all and starts a new turn.
 	StartsOver bool `json:"startsOver"`
+	// Tagged are the pool items that carry the search tag, NotSearched
+	// those without it, not begun and with no failed search: used to find
+	// when a turn began; not sent.
+	Tagged      []int `json:"-"`
+	NotSearched []int `json:"-"`
 	// Tagging is how many series in the batch the season threshold left no
 	// season of: the run tags them without a search.
 	Tagging int `json:"tagging,omitempty"`
@@ -825,8 +833,14 @@ func PlanUpgrade(s UpgradeSettings, in UpgradeInput) (*UpgradePlan, error) {
 
 	var untagged []UpgradeItem
 	for _, it := range pool {
+		if hasSearch && containsInt(it.Tags, searchID) {
+			plan.Tagged = append(plan.Tagged, it.ID)
+		}
 		if (!hasSearch || !containsInt(it.Tags, searchID)) && !containsInt(plan.BegunDone, it.ID) && it.ID != in.Finishing {
 			untagged = append(untagged, it)
+			if _, begun := in.Begun[it.ID]; !begun && in.Failed[it.ID] == 0 {
+				plan.NotSearched = append(plan.NotSearched, it.ID)
+			}
 		}
 	}
 	plan.Untagged = len(untagged)

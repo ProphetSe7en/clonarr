@@ -49,7 +49,7 @@ func UpgradePlanShowing(c UpgradeReader, appType string, s UpgradeSettings, now 
 // reading episode files may take: short for the page, longer for a run. p
 // may be nil.
 func upgradePlanWithin(c UpgradeReader, appType string, s UpgradeSettings, now time.Time, st UpgradeState, budget time.Duration, p *UpgradeProgress) (*UpgradePlan, error) {
-	in := UpgradeInput{AppType: appType, Now: now, Begun: st.begun(), ReadBudget: budget}
+	in := UpgradeInput{AppType: appType, Now: now, Begun: st.begun(), Failed: st.Fails, ReadBudget: budget}
 	if u := st.Searching; u != nil && len(u.Left) == 0 {
 		in.Finishing = u.ID
 	}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -80,4 +81,77 @@ func (s *LibraryStore) SetUpgradeLast(instanceID string, l UpgradeLast) error {
 		return nil
 	}
 	return libraryWriteJSON(filepath.Join(dir, upgradeLastFile), l)
+}
+
+// UpgradeTurnUpgraded counts the items that got a better file from a grab
+// Upgrade Search made since the turn began: a grab of one of its runs
+// at or after since, and the import of that same download.
+func (s *LibraryStore) UpgradeTurnUpgraded(instanceID string, since time.Time) (int, error) {
+	events, err := s.ListEvents(instanceID, since, LibraryEventGrab, LibraryEventUpgrade)
+	if err != nil {
+		return 0, err
+	}
+	grabbed := map[string]bool{}
+	for _, e := range events {
+		if e.Kind == LibraryEventGrab && e.Source == LibrarySourceClonarr && strings.HasPrefix(e.RunID, "upgrade-") && e.Download != "" {
+			grabbed[e.Download] = true
+		}
+	}
+	items := map[int]bool{}
+	for _, e := range events {
+		if e.Kind == LibraryEventUpgrade && e.Source == LibrarySourceClonarr && grabbed[e.Download] {
+			items[e.Item] = true
+		}
+	}
+	return len(items), nil
+}
+
+// UpgradeTurnBegan finds when a turn that began before clonarr kept its
+// start began. Each item with the search tag was searched this turn, so its
+// latest Upgrade Search search is in it; each item without the tag, not
+// begun and with no failed search was not, so its latest search came
+// before the turn. The start is
+// the earliest search of the first kind that is later than every search of
+// the second, less a minute for the Arr's clock. The second bound leaves
+// out most tags older than the turn (an item tagged without a search,
+// tagged by hand, or kept from a turn it left the pool in), though not when
+// no untagged item was searched after them. ok is false when no search
+// fits.
+func (s *LibraryStore) UpgradeTurnBegan(instanceID string, tagged, notSearched []int) (time.Time, bool, error) {
+	if len(tagged) == 0 {
+		return time.Time{}, false, nil
+	}
+	events, err := s.ListEvents(instanceID, time.Time{}, LibraryEventSearch)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	kind := map[int]int{}
+	for _, id := range tagged {
+		kind[id] = 1
+	}
+	for _, id := range notSearched {
+		kind[id] = 2
+	}
+	latest := map[int]time.Time{}
+	for _, e := range events {
+		if kind[e.Item] != 0 && e.Source == LibrarySourceClonarr && strings.HasPrefix(e.RunID, "upgrade-") && e.Time.After(latest[e.Item]) {
+			latest[e.Item] = e.Time
+		}
+	}
+	var before time.Time
+	for id, t := range latest {
+		if kind[id] == 2 && t.After(before) {
+			before = t
+		}
+	}
+	var began time.Time
+	for id, t := range latest {
+		if kind[id] == 1 && t.After(before) && (began.IsZero() || t.Before(began)) {
+			began = t
+		}
+	}
+	if began.IsZero() {
+		return time.Time{}, false, nil
+	}
+	return began.Add(-time.Minute), true, nil
 }

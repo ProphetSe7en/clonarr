@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -177,6 +178,14 @@ type UpgradeState struct {
 	// Fails counts, per item id, the runs in a row its search failed.
 	Fails   map[int]int   `json:"fails,omitempty"`
 	Pending []UpgradeGrab `json:"pending,omitempty"`
+	// TurnStarted is when the current turn began: set by the run that
+	// starts it, before it searches. Nil until a run has seen it (set at the
+	// next run for a turn already going, so that turn counts from then).
+	TurnStarted *time.Time `json:"turnStarted,omitempty"`
+	// TurnEnded: the last run ended the turn, so the next run starts a new
+	// one. Until then the ended turn's start stays, and the imports of its
+	// last grabs still count to it.
+	TurnEnded bool `json:"turnEnded,omitempty"`
 }
 
 // begun is Begun with the search a run stopped at, if some of it is not sent.
@@ -400,6 +409,43 @@ func (ur *UpgradeRunner) Forget(instanceID string) {
 	}
 	delete(ur.runs, instanceID)
 	delete(ur.work, instanceID)
+}
+
+// FillTurnStart sets, from a plan just read, the start of a turn that
+// began before clonarr kept it, so the whole turn counts without waiting
+// for the next run. It does nothing while a run or grab follow-up works,
+// when the start is known or the turn has ended, when the plan starts a
+// new turn, or when the instance has no library folder or is gone.
+func (ur *UpgradeRunner) FillTurnStart(instanceID string, plan *UpgradePlan, store *LibraryStore, alive func() bool) error {
+	if plan == nil || store == nil || plan.StartsOver || len(plan.Tagged) == 0 {
+		return nil
+	}
+	lk := ur.workLock(instanceID)
+	if !lk.TryLock() {
+		return nil
+	}
+	defer lk.Unlock()
+	if alive != nil && !alive() {
+		return nil
+	}
+	dir, err := store.instanceDir(instanceID)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(dir); err != nil {
+		return nil
+	}
+	st, err := store.UpgradeStateFor(instanceID)
+	if err != nil || st.TurnStarted != nil || st.TurnEnded {
+		return err
+	}
+	began, ok, err := store.UpgradeTurnBegan(instanceID, plan.Tagged, plan.NotSearched)
+	if err != nil || !ok {
+		return err
+	}
+	began = began.UTC()
+	st.TurnStarted = &began
+	return store.SetUpgradeState(instanceID, st)
 }
 
 // TryExclusive holds the instance against runs and grab follow-ups, for
@@ -711,6 +757,22 @@ func (r *upgradeRunner) do() error {
 		}
 	}
 	untagged := plan.Untagged
+	// A new turn starts here: saved before the tag comes off, so a failed
+	// save leaves the tags and the old start as they were.
+	if plan.StartsOver || r.state.TurnEnded || r.state.TurnStarted == nil {
+		t := r.now().UTC()
+		// A turn going since before its start was kept: from its searches.
+		if !plan.StartsOver && !r.state.TurnEnded {
+			if began, ok, err := r.store.UpgradeTurnBegan(r.instanceID, plan.Tagged, plan.NotSearched); err == nil && ok {
+				t = began.UTC()
+			}
+		}
+		r.state.TurnStarted = &t
+		r.state.TurnEnded = false
+		if err := r.save(); err != nil {
+			return err
+		}
+	}
 	if plan.StartsOver {
 		r.say("Starting a new turn")
 		if err := r.w.EditTag(r.appType, plan.PoolIDs, r.tagID, false); err != nil {
@@ -845,6 +907,12 @@ func (r *upgradeRunner) do() error {
 			})
 		} else {
 			r.ur.update(func() { r.run.TurnDone = true })
+			// The next run starts the next turn; this run's grabs still
+			// count to this one.
+			r.state.TurnEnded = true
+			if err := r.save(); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

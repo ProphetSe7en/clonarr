@@ -1122,3 +1122,146 @@ func TestUpgradeRunStopsInQuietHours(t *testing.T) {
 		t.Fatalf("search now: %v", run.Searched)
 	}
 }
+
+// The turn's start is set by the first run that sees none, stays while a
+// turn goes on and through the run that ends it, and moves when the next
+// run starts the next turn.
+func TestUpgradeRunTurnStarted(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo", "Charlie")
+	s := UpgradeSettings{Count: 2}
+	state := func() UpgradeState {
+		st, _ := h.store.UpgradeStateFor("inst")
+		if st.TurnStarted == nil {
+			t.Fatal("no turn start")
+		}
+		return st
+	}
+	r1 := h.run(f, s)
+	t1 := *state().TurnStarted
+	if t1.Before(r1.Started) {
+		t.Errorf("run 1 set %v, before it started %v", t1, r1.Started)
+	}
+	r2 := h.run(f, s)
+	if !r2.TurnDone {
+		t.Fatalf("run 2 should end the turn: %+v", r2)
+	}
+	if st := state(); !st.TurnStarted.Equal(t1) || !st.TurnEnded {
+		t.Errorf("ending the turn keeps its start and marks it ended: %v %v", st.TurnStarted, st.TurnEnded)
+	}
+	r3 := h.run(f, s)
+	st := state()
+	if st.TurnEnded || !st.TurnStarted.After(t1) || st.TurnStarted.Before(r3.Started) {
+		t.Errorf("run 3 should start the next turn: %v %v", st.TurnStarted, st.TurnEnded)
+	}
+}
+
+// When every run searches the whole pool, each run is a turn of its own,
+// and its grabs count to it once they import.
+func TestUpgradeRunOneRunTurnsCountTheirUpgrades(t *testing.T) {
+	h := newUpgradeHarness(t)
+	f := newFakeUpgradeArr("radarr", "Alpha")
+	if _, err := h.store.ConfirmIdentity("inst", LibraryIdentity{AppType: "radarr", URL: "http://a", Key: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	f.grab[1] = "Alpha.2020.1080p.WEB-DL-GOOD"
+	r := h.run(f, UpgradeSettings{Count: 5})
+	if !r.TurnDone || len(r.Grabs) != 1 {
+		t.Fatalf("run 1: done %v, grabs %+v", r.TurnDone, r.Grabs)
+	}
+	f.mu.Lock()
+	delete(f.grab, 1)
+	f.history = append(f.history, arr.ArrHistoryRecord{EventType: arr.HistoryImported, Date: time.Now().UTC(), MovieID: 1,
+		DownloadID: r.Grabs[0].Download, CustomFormatScore: 1500, Quality: &arr.ArrFileQuality{Quality: arr.ArrQualityRef{Name: "WEBDL-1080p"}}})
+	f.mu.Unlock()
+	st, _ := h.store.UpgradeStateFor("inst")
+	if err := h.ur.FollowGrabs("inst", LibraryIdentity{AppType: "radarr", URL: "http://a", Key: "k"}, f, UpgradeRunDeps{Store: h.store,
+		Record: func(ev []LibraryEvent) { h.mu.Lock(); h.events = append(h.events, ev...); h.mu.Unlock() }}); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	_, err := h.store.AppendEvents("inst", h.events, time.Time{})
+	h.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := h.store.UpgradeTurnUpgraded("inst", *st.TurnStarted); err != nil || n != 1 {
+		t.Errorf("the ended turn's upgrade should count: %d %v", n, err)
+	}
+}
+
+// A turn going since before its start was kept gets it from the searches
+// of what is tagged: from a plan read, or else from the next run.
+func TestUpgradeTurnStartFilledForATurnGoing(t *testing.T) {
+	h := newUpgradeHarness(t)
+	ident := LibraryIdentity{AppType: "radarr", URL: "http://a", Key: "k"}
+	if _, err := h.store.ConfirmIdentity("inst", ident); err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo", "Charlie", "Delta")
+	s := UpgradeSettings{Count: 1}
+	r1 := h.run(f, s)
+	h.run(f, s)
+	h.mu.Lock()
+	_, err := h.store.AppendEvents("inst", h.events, time.Time{})
+	h.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	forget := func() {
+		st, _ := h.store.UpgradeStateFor("inst")
+		st.TurnStarted, st.TurnEnded = nil, false
+		if err := h.store.SetUpgradeState("inst", st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(what string) {
+		st, _ := h.store.UpgradeStateFor("inst")
+		if st.TurnStarted == nil || st.TurnStarted.After(r1.Started) || st.TurnStarted.Before(r1.Started.Add(-2*time.Minute)) {
+			t.Errorf("%s: turn start %v, want about a minute before run 1 (%v)", what, st.TurnStarted, r1.Started)
+		}
+	}
+
+	// From a plan read.
+	forget()
+	st, _ := h.store.UpgradeStateFor("inst")
+	plan, err := UpgradePlanFor(f, "radarr", s.Normalize(), time.Now().UTC(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Tagged) != 2 {
+		t.Fatalf("tagged: %v", plan.Tagged)
+	}
+	if err := h.ur.FillTurnStart("inst", plan, h.store, nil); err != nil {
+		t.Fatal(err)
+	}
+	want("plan")
+
+	// A known start is left alone.
+	known := time.Now().UTC()
+	st, _ = h.store.UpgradeStateFor("inst")
+	st.TurnStarted = &known
+	_ = h.store.SetUpgradeState("inst", st)
+	_ = h.ur.FillTurnStart("inst", plan, h.store, nil)
+	if st, _ := h.store.UpgradeStateFor("inst"); !st.TurnStarted.Equal(known) {
+		t.Errorf("a known start was changed: %v", st.TurnStarted)
+	}
+
+	// From the next run.
+	forget()
+	h.run(f, s)
+	want("run")
+}
+
+// An item whose search failed this turn is not counted as unsearched, so
+// it cannot raise the bound on the turn's start.
+func TestUpgradePlanNotSearchedLeavesOutFailed(t *testing.T) {
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	plan, err := UpgradePlanFor(f, "radarr", UpgradeSettings{Count: 1}.Normalize(), time.Now().UTC(), UpgradeState{Fails: map[int]int{1: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.NotSearched) != 1 || plan.NotSearched[0] != 2 {
+		t.Errorf("not searched: %v, want [2]", plan.NotSearched)
+	}
+}

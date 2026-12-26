@@ -126,6 +126,7 @@
                     <div class="ov-card-head">
                       <div class="ov-card-name"><span class="ov-live" x-show="ovUpRunning()" aria-hidden="true"></span>Upgrade Search</div>
                       <div class="ov-card-of" x-text="ovUpOf()"></div>
+                      <div class="ov-card-what" x-show="ovUpValue() && ovUpUpgraded() !== null" x-text="ovFmt(ovUpUpgraded() || 0) + ' upgraded'"></div>
                       <div class="ov-card-what" x-text="ovUpWhat()"></div>
                       <div class="ov-card-what" x-show="ovUpWhich()" x-text="ovUpWhich()"></div>
                     </div>
