@@ -1,12 +1,15 @@
-// Backup & Restore: backups of each Radarr or Sonarr instance kept on disk.
+// Backup & Restore: backups of each Radarr or Sonarr instance, and of
+// clonarr itself, kept on disk.
 export default {
   state: {
-    backupsList: { radarr: null, sonarr: null },
-    backupsError: { radarr: '', sonarr: '' },
+    backupsList: { radarr: null, sonarr: null, clonarr: null },
+    backupsError: { radarr: '', sonarr: '', clonarr: '' },
     backupsBusy: {},
-    backupsOpen: { radarr: '', sonarr: '' },
+    backupsOpen: { radarr: '', sonarr: '', clonarr: '' },
     // Restore from a backup (the restore window).
     rb: { show: false },
+    // Restore of clonarr (its own window).
+    rc: { show: false },
   },
   methods: {
     async loadBackups(app) {
@@ -33,6 +36,11 @@ export default {
     },
     backupWhat(b) {
       const s = b.summary || {};
+      const n = (k, one, many) => (s[k] || 0) + ' ' + ((s[k] || 0) === 1 ? one : many);
+      if (b.target && b.target.type === 'clonarr') {
+        if (b.schemaVersion < 2) return 'settings, ' + n('instances', 'instance', 'instances') + ', ' + n('syncRules', 'sync rule', 'sync rules');
+        return [n('instances', 'instance', 'instances'), n('syncRules', 'sync rule', 'sync rules'), n('profiles', 'imported profile', 'imported profiles'), n('customFormats', 'own format', 'own formats')].join(', ');
+      }
       const parts = [s.profiles + ' ' + (s.profiles === 1 ? 'profile' : 'profiles'), s.customFormats + ' ' + (s.customFormats === 1 ? 'format' : 'formats')];
       if (s.naming) parts.push('naming');
       if (s.qualitySizes) parts.push('quality sizes');
@@ -40,8 +48,9 @@ export default {
       return parts.join(', ');
     },
     backupKindText(b) {
+      if (b.target && b.target.type === 'clonarr' && b.schemaVersion < 2) return 'Settings only (earlier copy)';
       if (b.schemaVersion < 2) return 'Older download';
-      return { manual: 'By hand', scheduled: 'Scheduled', 'before-restore': 'Before a restore' }[b.kind] || '';
+      return { manual: 'By hand', scheduled: 'Scheduled', automatic: 'Automatic', 'before-restore': 'Before a restore' }[b.kind] || '';
     },
     backupRowLast(inst) {
       if (!this.backupsList[this.activeAppType]) return ['Reading…', ''];
@@ -69,6 +78,16 @@ export default {
       }
     },
     async backupDownload(b) {
+      if (b.target && b.target.type === 'clonarr') {
+        const ok = await new Promise(resolve => {
+          this.confirmModal = {
+            show: true, title: 'Download a backup of clonarr',
+            message: 'This file holds the API keys of your Radarr and Sonarr instances, and any passwords and notification links saved in clonarr. Keep it somewhere safe and do not share it.',
+            confirmLabel: 'Download', onConfirm: () => resolve(true), onCancel: () => resolve(false),
+          };
+        });
+        if (!ok) return;
+      }
       try {
         const resp = await fetch('/api/backups/file?path=' + encodeURIComponent(b.path));
         if (!resp.ok) {
@@ -93,7 +112,7 @@ export default {
       const ok = await new Promise(resolve => {
         this.confirmModal = {
           show: true, title: 'Delete backup',
-          message: 'Delete the backup of ' + (b.target.instanceName || 'this instance') + ' from ' + when + ' (' + this.backupWhat(b) + ')? The file is removed from the backups folder.',
+          message: 'Delete the backup of ' + (b.target.type === 'clonarr' ? 'clonarr' : (b.target.instanceName || 'this instance')) + ' from ' + when + ' (' + this.backupWhat(b) + ')? The file is removed from the backups folder.',
           confirmLabel: 'Delete', onConfirm: () => resolve(true), onCancel: () => resolve(false),
         };
       });
@@ -107,6 +126,172 @@ export default {
         await this.loadBackups(b.target.type);
       } catch (e) {
         this.showToast('Could not delete the backup: ' + e.message, 'error', 8000);
+      }
+    },
+
+    // ---- clonarr's own backups ----
+    clonarrBackupLast() {
+      const list = this.backupsList.clonarr;
+      if (!list) return ['Reading…', ''];
+      if (!list.length) return ['No backup yet', ''];
+      return ['Last backup ' + this.fmtDateTime(list[0].createdAt, { dateStyle: 'medium', timeStyle: 'short' }), this.backupWhat(list[0])];
+    },
+    async clonarrBackupNow() {
+      if (this.backupsBusy.clonarr) return;
+      this.backupsBusy = { ...this.backupsBusy, clonarr: true };
+      try {
+        const resp = await fetch('/api/clonarr/backups', { method: 'POST' });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || resp.statusText);
+        this.showToast('Backup of clonarr saved: ' + this.backupWhat(data) + '.', 'info', 5000);
+        await this.loadBackups('clonarr');
+      } catch (e) {
+        this.showToast(e.message, 'error', 10000);
+      } finally {
+        this.backupsBusy = { ...this.backupsBusy, clonarr: false };
+      }
+    },
+    rcOpen() {
+      this.rc = { show: true, step: 'pick', busy: false, error: '', source: null, info: null, preview: null, pick: {}, more: {}, result: null };
+      if (!this.backupsList.clonarr) this.loadBackups('clonarr');
+    },
+    rcClose() {
+      this.rc = { show: false };
+      this.loadBackups('clonarr');
+    },
+    rcChoose(b) {
+      this.rc.source = { path: b.path };
+      return this.rcLoadPreview();
+    },
+    async rcUpload(event) {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+      try {
+        const data = JSON.parse(await file.text());
+        if (!data || typeof data !== 'object') throw new SyntaxError();
+        this.rc.source = { backup: data };
+      } catch (e) {
+        this.rc.error = 'That file is not a backup of clonarr.';
+        return;
+      }
+      return this.rcLoadPreview();
+    },
+    async rcLoadPreview() {
+      const rc = this.rc;
+      rc.busy = true;
+      rc.error = '';
+      try {
+        const resp = await fetch('/api/clonarr/restore/preview', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rc.source),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || resp.statusText);
+        if (this.rc !== rc) return;
+        rc.info = data.backup;
+        rc.preview = data.preview;
+        const pick = {};
+        for (const st of data.preview.stores) pick[st.store] = st.inBackup && st.changes;
+        rc.pick = pick;
+        rc.more = {};
+        rc.step = 'preview';
+      } catch (e) {
+        rc.error = 'Could not compare the backup with clonarr now: ' + e.message;
+      } finally {
+        rc.busy = false;
+      }
+    },
+    // The parts as the restore would do them: library settings follow the
+    // instances clonarr will have, which depends on the config part.
+    rcStores() {
+      const p = this.rc.preview;
+      if (!p) return [];
+      return p.stores.map(st => st.store === 'library' && !this.rc.pick.config && p.libraryAlone ? p.libraryAlone : st);
+    },
+    // A backup's date, or "an unknown date" for a plain copy of
+    // clonarr.json uploaded from the browser.
+    rcWhen(info) {
+      const t = info && info.createdAt ? new Date(info.createdAt) : null;
+      return t && t.getFullYear() > 2000 ? this.fmtDateTime(info.createdAt, { dateStyle: 'medium', timeStyle: 'short' }) : 'an unknown date';
+    },
+    rcStoreName(store) {
+      return {
+        config: 'Settings, instances and sync rules', custom: 'Own custom formats and groups', profiles: 'Imported profiles',
+        library: 'Upgrade Search and rename settings', sandbox: 'Scoring Sandbox',
+      }[store] || store;
+    },
+    rcStoreHelp(store) {
+      return {
+        config: 'clonarr.json: instances with their API keys, sync rules and their history, quality sizes, naming auto-sync, notifications and every setting.',
+        custom: 'Custom formats and custom format groups you made or imported in clonarr.',
+        profiles: 'Profiles imported from a file or an instance, and those built in the Profile Builder.',
+        library: 'Upgrade Search settings and schedules, automatic rename and the Overview cards. Progress of a search under way is not in backups.',
+        sandbox: 'The releases and score sets saved in the Scoring Sandbox.',
+      }[store] || '';
+    },
+    rcStatus(st) {
+      if (!st.inBackup) return ['Not in this backup', 'same'];
+      return st.changes ? ['Differs', 'changed'] : ['Same as now', 'same'];
+    },
+    // The changes of one part, as groups of named lines.
+    rcGroups(st) {
+      const g = [];
+      const add = (title, list, cls) => { if (list && list.length) g.push({ title, list, cls: cls || '' }); };
+      if (st.store === 'config') {
+        add('Instances added', st.instances.added);
+        add('Instances removed', st.instances.removed, 'rb-warn-text');
+        add('Instances changed (address, API key or name)', st.instances.changed);
+        add('Sync rules added', st.rules.added);
+        add('Sync rules removed', st.rules.removed, 'rb-warn-text');
+        add('Sync rules changed', st.rules.changed);
+        add('Settings that differ', st.settings);
+        add('Sync rules whose profile was gone in the Arr when the backup was taken', st.orphanedRules);
+      } else {
+        add('Added', st.items.added);
+        add('Removed', st.items.removed, 'rb-warn-text');
+        add('Changed', st.items.changed);
+      }
+      return g;
+    },
+    rcChosen() {
+      return Object.keys(this.rc.pick || {}).filter(k => this.rc.pick[k]);
+    },
+    // A rule restored without the profiles or formats it uses.
+    rcNeedsWith() {
+      const pk = this.rc.pick;
+      if (!pk.config || !this.rc.preview) return false;
+      return this.rcStores().some(st => (st.store === 'profiles' || st.store === 'custom') && st.inBackup && st.changes && !pk[st.store]);
+    },
+    async rcApply() {
+      const rc = this.rc;
+      const stores = this.rcChosen();
+      const names = stores.map(st => this.rcStoreName(st));
+      const lines = ['This replaces ' + names.join(', ') + ' with the backup from ' + this.rcWhen(rc.info) + '.'];
+      if (rc.pick.config) lines.push('Instances and sync rules not in the backup are removed from clonarr; nothing is removed from Radarr or Sonarr.');
+      lines.push('clonarr first saves a backup of itself as it is now, so you can undo this.');
+      const ok = await new Promise(resolve => {
+        this.confirmModal = {
+          show: true, title: 'Restore clonarr',
+          message: lines.join(' '), confirmLabel: 'Restore clonarr', onConfirm: () => resolve(true), onCancel: () => resolve(false),
+        };
+      });
+      if (!ok || this.rc !== rc) return;
+      rc.busy = true;
+      rc.error = '';
+      try {
+        const resp = await fetch('/api/clonarr/restore/apply', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...rc.source, stores }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || resp.statusText);
+        rc.result = { done: data.done || [], errors: data.errors || [], safety: data.safety || null };
+        rc.step = 'done';
+      } catch (e) {
+        rc.error = e instanceof TypeError
+          ? 'The connection to clonarr was lost before the restore answered. It may still have run: check the backups of clonarr for one marked Before a restore before you try again.'
+          : e.message;
+      } finally {
+        rc.busy = false;
       }
     },
 

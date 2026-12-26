@@ -40,11 +40,14 @@ const (
 	BackupKindManual        = "manual"
 	BackupKindScheduled     = "scheduled"
 	BackupKindBeforeRestore = "before-restore"
+	// BackupKindAutomatic is clonarr's own backup, taken when its
+	// settings changed.
+	BackupKindAutomatic = "automatic"
 )
 
 // BackupTarget names what a backup is of.
 type BackupTarget struct {
-	Type         string `json:"type"` // radarr, sonarr
+	Type         string `json:"type"` // radarr, sonarr, clonarr
 	InstanceID   string `json:"instanceId,omitempty"`
 	InstanceName string `json:"instanceName,omitempty"`
 }
@@ -56,6 +59,9 @@ type BackupSummary struct {
 	Naming        bool `json:"naming,omitempty"`
 	QualitySizes  int  `json:"qualitySizes,omitempty"`
 	SyncRules     int  `json:"syncRules,omitempty"`
+	// Instances is set on clonarr's own backups, where Profiles counts
+	// the imported profiles and CustomFormats the own custom formats.
+	Instances int `json:"instances,omitempty"`
 }
 
 // BackupSections are the parts of an Arr backup. The Arr parts are raw.
@@ -69,18 +75,23 @@ type BackupSections struct {
 	// what a restore needs to put a rule back in step with its profile.
 	SyncRules   []AutoSyncRule     `json:"syncRules,omitempty"`
 	SyncHistory []SyncHistoryEntry `json:"syncHistory,omitempty"`
+	// Clonarr holds clonarr's own state, in a backup of clonarr.
+	Clonarr *ClonarrSection `json:"clonarr,omitempty"`
 }
 
 // BackupFile is one backup.
 type BackupFile struct {
-	ClonarrBackup  bool           `json:"_clonarrBackup"`
-	SchemaVersion  int            `json:"schemaVersion"`
-	Kind           string         `json:"kind,omitempty"`
-	Target         BackupTarget   `json:"target"`
-	CreatedAt      time.Time      `json:"createdAt"`
-	ClonarrVersion string         `json:"clonarrVersion,omitempty"`
-	Summary        BackupSummary  `json:"summary"`
-	Sections       BackupSections `json:"sections"`
+	ClonarrBackup  bool          `json:"_clonarrBackup"`
+	SchemaVersion  int           `json:"schemaVersion"`
+	Kind           string        `json:"kind,omitempty"`
+	Target         BackupTarget  `json:"target"`
+	CreatedAt      time.Time     `json:"createdAt"`
+	ClonarrVersion string        `json:"clonarrVersion,omitempty"`
+	Summary        BackupSummary `json:"summary"`
+	// ContentHash is BackupContentHash, kept in the head so a list can
+	// tell an unchanged backup without reading the sections.
+	ContentHash string         `json:"contentHash,omitempty"`
+	Sections    BackupSections `json:"sections"`
 }
 
 // BackupInfo describes a backup file on disk, for lists.
@@ -95,6 +106,7 @@ type BackupInfo struct {
 	CreatedAt      time.Time     `json:"createdAt"`
 	ClonarrVersion string        `json:"clonarrVersion,omitempty"`
 	Summary        BackupSummary `json:"summary"`
+	ContentHash    string        `json:"contentHash,omitempty"`
 }
 
 // ErrBackupNotFound is returned for a path that names no backup file.
@@ -109,16 +121,21 @@ var ErrBackupTooNew = errors.New("made by a newer version of clonarr")
 
 // BackupStore keeps backups under one folder.
 type BackupStore struct {
-	dir  string
-	keep int
-	mu   sync.Mutex
-	now  func() time.Time
+	dir string
+	// configDir is where clonarr's own state is, for backups of clonarr.
+	configDir string
+	keep      int
+	mu        sync.Mutex
+	now       func() time.Time
 }
 
 // NewBackupStore returns the store for <configDir>/backups.
 func NewBackupStore(configDir string) *BackupStore {
-	return &BackupStore{dir: filepath.Join(configDir, "backups"), keep: BackupKeepDefault, now: time.Now}
+	return &BackupStore{dir: filepath.Join(configDir, "backups"), configDir: configDir, keep: BackupKeepDefault, now: time.Now}
 }
+
+// ConfigDir is the folder clonarr keeps its own state in.
+func (s *BackupStore) ConfigDir() string { return s.configDir }
 
 // Dir is the backups folder.
 func (s *BackupStore) Dir() string { return s.dir }
@@ -127,6 +144,9 @@ var backupIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // instanceFolder is the folder of an instance's backups, relative to dir.
 func instanceFolder(appType, instanceID string) (string, error) {
+	if appType == "clonarr" {
+		return "clonarr", nil
+	}
 	if appType != "radarr" && appType != "sonarr" {
 		return "", fmt.Errorf("no backups for %q instances", appType)
 	}
@@ -156,6 +176,10 @@ func BackupContentHash(b *BackupFile) string {
 	h := sha256.New()
 	enc := json.NewEncoder(h)
 	_ = enc.Encode(b.Target.Type)
+	if b.Sections.Clonarr != nil {
+		clonarrContentHash(h, b.Sections.Clonarr)
+		return hex.EncodeToString(h.Sum(nil))
+	}
 	for _, raw := range []json.RawMessage{b.Sections.QualityProfiles, b.Sections.CustomFormats, b.Sections.Naming, b.Sections.QualityDefinitions} {
 		var buf bytes.Buffer
 		if len(raw) > 0 && json.Compact(&buf, raw) == nil {
@@ -165,15 +189,21 @@ func BackupContentHash(b *BackupFile) string {
 		}
 		h.Write([]byte{0})
 	}
-	// The rules without what changes on every sync.
-	rules := make([]AutoSyncRule, len(b.Sections.SyncRules))
-	for i, r := range b.Sections.SyncRules {
+	_ = enc.Encode(rulesWithoutBookkeeping(b.Sections.SyncRules))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// rulesWithoutBookkeeping gives the rules without what changes on every
+// sync.
+func rulesWithoutBookkeeping(in []AutoSyncRule) []AutoSyncRule {
+	rules := make([]AutoSyncRule, len(in))
+	for i, r := range in {
 		r.LastSyncCommit, r.LastSyncTime, r.LastSyncError, r.UpdatedAt, r.OrphanedAt = "", "", "", "", ""
 		r.PriorAvailableGroups, r.PriorSyncedCFs = nil, nil
+		r.WatchState, r.PendingChanges = nil, nil
 		rules[i] = r
 	}
-	_ = enc.Encode(rules)
-	return hex.EncodeToString(h.Sum(nil))
+	return rules
 }
 
 // Write saves a backup of an instance and prunes its folder to the newest
@@ -185,6 +215,7 @@ func (s *BackupStore) Write(b *BackupFile) (BackupInfo, error) {
 	}
 	b.ClonarrBackup = true
 	b.SchemaVersion = BackupSchemaVersion
+	b.ContentHash = BackupContentHash(b)
 	if b.CreatedAt.IsZero() {
 		b.CreatedAt = s.now().UTC()
 	}
@@ -233,14 +264,23 @@ func (s *BackupStore) Write(b *BackupFile) (BackupInfo, error) {
 		os.Remove(tmpName)
 		return BackupInfo{}, werr
 	}
-	s.pruneLocked(dir, b.Target.InstanceID, name)
+	s.pruneLocked(dir, b.Target.InstanceID, b.Kind, name)
 	return infoOf(b, folder+"/"+name, int64(len(data))), nil
 }
 
+// automaticKind: backups taken without anyone asking (on a schedule, or
+// when clonarr's settings changed). They are kept apart from the ones taken
+// by hand or before a restore, so frequent automatic backups never push
+// those out.
+func automaticKind(kind string) bool {
+	return kind == BackupKindScheduled || kind == BackupKindAutomatic
+}
+
 // pruneLocked removes all but the newest keep backups of the instance in
-// dir, by the time in each file. Files that are not backups, backups of
-// anything else (put there by hand) and the file just written are left.
-func (s *BackupStore) pruneLocked(dir, instanceID, written string) {
+// dir of the same group (automatic or not, see automaticKind), by the time
+// in each file. Files that are not backups, backups of anything else (put
+// there by hand) and the file just written are left.
+func (s *BackupStore) pruneLocked(dir, instanceID, kind, written string) {
 	if s.keep <= 0 {
 		return
 	}
@@ -258,7 +298,7 @@ func (s *BackupStore) pruneLocked(dir, instanceID, written string) {
 			continue
 		}
 		b, err := readBackupHead(filepath.Join(dir, e.Name()))
-		if err != nil || b.Target.InstanceID != instanceID {
+		if err != nil || b.Target.InstanceID != instanceID || automaticKind(b.Kind) != automaticKind(kind) {
 			continue
 		}
 		all = append(all, one{e.Name(), b.CreatedAt})
@@ -286,7 +326,19 @@ func readBackup(path string) (*BackupFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ParseBackup(data)
+	b, err := ParseBackup(data)
+	return withFileTime(b, err, path)
+}
+
+// withFileTime dates a backup that does not say when it was taken (an
+// earlier copy of clonarr.json) by its file.
+func withFileTime(b *BackupFile, err error, path string) (*BackupFile, error) {
+	if err == nil && b.CreatedAt.IsZero() {
+		if fi, serr := os.Stat(path); serr == nil {
+			b.CreatedAt = fi.ModTime().UTC()
+		}
+	}
+	return b, err
 }
 
 // readBackupHead reads what a backup file is without its sections, which
@@ -313,7 +365,7 @@ func readBackupHead(path string) (*BackupFile, error) {
 		if key == "sections" {
 			break
 		}
-		if key == "profiles" || key == "customFormats" {
+		if key == "profiles" || key == "customFormats" || key == "instances" {
 			return readBackup(path)
 		}
 		var v json.RawMessage
@@ -326,7 +378,8 @@ func readBackupHead(path string) (*BackupFile, error) {
 	if err != nil {
 		return nil, ErrBackupNotABackup
 	}
-	return ParseBackup(data)
+	b, err := ParseBackup(data)
+	return withFileTime(b, err, path)
 }
 
 // ParseBackup reads a backup from its JSON. Files from the earlier browser
@@ -342,8 +395,13 @@ func ParseBackup(data []byte) (*BackupFile, error) {
 		Profiles      json.RawMessage `json:"profiles"`
 		CustomFormats json.RawMessage `json:"customFormats"`
 	}
-	if err := json.Unmarshal(data, &head); err != nil || !head.ClonarrBackup {
+	if err := json.Unmarshal(data, &head); err != nil {
 		return nil, ErrBackupNotABackup
+	}
+	if !head.ClonarrBackup {
+		// An earlier copy of clonarr.json, from clonarr's own automatic
+		// backup before it covered every store.
+		return parseConfigCopy(data)
 	}
 	if head.SchemaVersion > BackupSchemaVersion {
 		return nil, ErrBackupTooNew
@@ -353,7 +411,10 @@ func ParseBackup(data []byte) (*BackupFile, error) {
 		if err := json.Unmarshal(data, &b); err != nil {
 			return nil, ErrBackupNotABackup
 		}
-		if b.Target.Type != "radarr" && b.Target.Type != "sonarr" {
+		switch b.Target.Type {
+		case "radarr", "sonarr":
+		case "clonarr":
+		default:
 			return nil, ErrBackupNotABackup
 		}
 		return &b, nil
@@ -400,12 +461,13 @@ func (b *BackupFile) Info(rel string, size int64) BackupInfo { return infoOf(b, 
 
 func infoOf(b *BackupFile, rel string, size int64) BackupInfo {
 	return BackupInfo{Path: rel, Size: size, SchemaVersion: b.SchemaVersion, Kind: b.Kind, Target: b.Target,
-		CreatedAt: b.CreatedAt, ClonarrVersion: b.ClonarrVersion, Summary: b.Summary}
+		CreatedAt: b.CreatedAt, ClonarrVersion: b.ClonarrVersion, Summary: b.Summary, ContentHash: b.ContentHash}
 }
 
 // List returns every backup of appType in the backups folder, newest
-// first: those clonarr wrote and any file put in one of its folders. The
-// clonarr folder (backups of clonarr's own settings) is not read here.
+// first: those clonarr wrote and any file put in one of its folders.
+// Backups of clonarr itself ("clonarr") are kept in, and read from, the
+// clonarr folder only.
 func (s *BackupStore) List(appType string) ([]BackupInfo, error) {
 	out := []BackupInfo{}
 	folders, err := os.ReadDir(s.dir)
@@ -416,7 +478,7 @@ func (s *BackupStore) List(appType string) ([]BackupInfo, error) {
 		return nil, err
 	}
 	for _, f := range folders {
-		if !f.IsDir() || f.Name() == "clonarr" || strings.HasPrefix(f.Name(), ".") {
+		if !f.IsDir() || strings.HasPrefix(f.Name(), ".") || (f.Name() == "clonarr") != (appType == "clonarr") {
 			continue
 		}
 		// Clonarr's own folders of the other app.
@@ -464,7 +526,7 @@ func (s *BackupStore) resolve(rel string) (string, error) {
 			return "", ErrBackupNotFound
 		}
 	}
-	if parts[0] == "clonarr" || !strings.HasSuffix(parts[1], ".json") {
+	if !strings.HasSuffix(parts[1], ".json") {
 		return "", ErrBackupNotFound
 	}
 	p := filepath.Join(s.dir, parts[0], parts[1])

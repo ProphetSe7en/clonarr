@@ -47,9 +47,44 @@
                  Backup & Restore sub-tab
                  ============================================================ -->
             <div x-show="getMaintenanceTab(activeAppType) === 'backup'"
-                 x-effect="if (currentSection === 'maintenance' && getMaintenanceTab(activeAppType) === 'backup') loadBackups(activeAppType)">
+                 x-effect="if (currentSection === 'maintenance' && getMaintenanceTab(activeAppType) === 'backup') { loadBackups(activeAppType); loadBackups('clonarr'); }">
               <div class="bk-intro">Each backup holds the instance's quality profiles, custom formats, naming and quality sizes, and clonarr's sync rules for its profiles. Backups are saved in clonarr's backups folder (<code>/config/backups</code>), the newest 10 for each instance. Movies, series, history, indexers and download clients are not in them; <span x-text="activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span>'s own backup covers those.</div>
               <div class="rn-error" x-show="backupsError[activeAppType]" x-text="'Could not read the backups: ' + backupsError[activeAppType]"></div>
+
+              <!-- clonarr itself -->
+              <div class="upi-card bk-card bk-clonarr" :class="{ open: backupsOpen.clonarr }">
+                <div class="upi-row">
+                  <button type="button" class="upi-head bk-head" @click="backupsOpen = { ...backupsOpen, clonarr: backupsOpen.clonarr ? '' : 'open' }" :aria-expanded="backupsOpen.clonarr ? 'true' : 'false'">
+                    <svg class="up-fold-chev" :class="{ open: backupsOpen.clonarr }" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+                    <span class="upi-name">clonarr</span>
+                    <span class="upi-cell">
+                      <span x-text="clonarrBackupLast()[0]"></span>
+                      <span class="upi-sub" x-show="clonarrBackupLast()[1]" x-text="clonarrBackupLast()[1]"></span>
+                    </span>
+                    <span class="upi-cell upi-sub" x-text="backupsList.clonarr ? backupsList.clonarr.length + ' kept' : ''"></span>
+                  </button>
+                  <button type="button" class="btn btn-sm upi-action" :disabled="!!backupsBusy.clonarr"
+                          x-tt="'Save a backup of clonarr now'"
+                          @click="clonarrBackupNow()" x-text="backupsBusy.clonarr ? 'Backing up…' : 'Backup now'"></button>
+                  <button type="button" class="btn btn-sm upi-action" @click="rcOpen()">Restore</button>
+                </div>
+                <template x-if="backupsOpen.clonarr">
+                  <div class="upi-body">
+                    <div class="rn-muted bk-note">clonarr's settings, instances, sync rules and their history, own custom formats, imported profiles, Upgrade Search and rename settings, and the Scoring Sandbox. Saved by itself a few minutes after any of them changes, the newest 10, plus the newest 10 taken by hand or before a restore. Login details are never in them. The files hold your Arr API keys.</div>
+                    <div class="rn-muted bk-empty" x-show="backupsList.clonarr && !backupsList.clonarr.length">No backups of clonarr yet.</div>
+                    <template x-for="b in backupsList.clonarr || []" :key="b.path">
+                      <div class="bk-file">
+                        <span class="bk-when" x-text="fmtDateTime(b.createdAt, { dateStyle: 'medium', timeStyle: 'short' })"></span>
+                        <span class="bk-kind" x-text="backupKindText(b)"></span>
+                        <span class="bk-what" x-text="backupWhat(b)"></span>
+                        <span class="bk-ver upi-sub" x-text="b.clonarrVersion ? 'clonarr ' + b.clonarrVersion : ''"></span>
+                        <button type="button" class="btn btn-sm" @click="backupDownload(b)">Download</button>
+                        <button type="button" class="btn btn-sm bk-del" @click="backupDelete(b)" :aria-label="'Delete the backup from ' + fmtDateTime(b.createdAt, { dateStyle: 'medium', timeStyle: 'short' })">Delete</button>
+                      </div>
+                    </template>
+                  </div>
+                </template>
+              </div>
 
               <template x-for="inst in instancesOfType(activeAppType)" :key="inst.id">
               <div class="upi-card bk-card" :class="{ open: backupsOpen[activeAppType] === inst.id }">

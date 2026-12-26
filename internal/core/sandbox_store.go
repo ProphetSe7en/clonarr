@@ -52,6 +52,10 @@ func NewSandboxStore(configDir string) *SandboxStore {
 	return &SandboxStore{dir: filepath.Join(configDir, "sandbox")}
 }
 
+// Locker is the lock every write of the store's files takes, for a
+// restore that puts files in place beside it.
+func (s *SandboxStore) Locker() sync.Locker { return &s.mu }
+
 // validAppType rejects path-traversal attempts in the URL parameter
 // before we use it as a filename component. Only the two real app
 // types are accepted.

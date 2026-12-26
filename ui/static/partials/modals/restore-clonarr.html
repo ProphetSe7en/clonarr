@@ -1,0 +1,89 @@
+{{define "modals/restore-clonarr"}}
+  <!-- Restore clonarr from a backup of itself: choose a backup, see what each part changes, restore the ticked parts -->
+  <div class="modal-overlay" x-show="rc.show" @keydown.escape.window="rc.show && !rc.busy && !confirmModal.show && rc.step !== 'done' && rcClose()" x-cloak>
+    <div class="modal rb-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title-restore-clonarr" x-trap.noscroll.inert="rc.show">
+      <h2 id="modal-title-restore-clonarr" class="modal-title">Restore clonarr</h2>
+
+      <!-- Step 1: which backup -->
+      <template x-if="rc.step === 'pick'">
+        <div class="rb-body">
+          <div class="rb-lead">Choose a backup of clonarr. Nothing is changed until you have seen what it changes and confirmed.</div>
+          <div class="rn-muted rb-empty" x-show="!(backupsList.clonarr || []).length" x-text="backupsList.clonarr ? 'No backups of clonarr yet. Upload one, or save one with Backup now.' : 'Reading…'"></div>
+          <div class="rb-list">
+            <template x-for="b in backupsList.clonarr || []" :key="b.path">
+              <button type="button" class="rb-pick" @click="rcChoose(b)" :disabled="rc.busy">
+                <span class="rb-pick-when" x-text="fmtDateTime(b.createdAt, { dateStyle: 'medium', timeStyle: 'short' })"></span>
+                <span class="rb-pick-what" x-text="backupKindText(b) + ' · ' + backupWhat(b)"></span>
+              </button>
+            </template>
+          </div>
+          <div class="rb-upload">
+            <label class="btn btn-sm">Upload a backup file<input type="file" accept=".json,application/json" class="sr-only" @change="rcUpload($event)" :disabled="rc.busy"></label>
+            <span class="rn-muted" x-show="rc.busy">Comparing with clonarr now…</span>
+          </div>
+          <div class="rn-error" x-show="rc.error" x-text="rc.error"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn" @click="rcClose()" :disabled="rc.busy">Cancel</button>
+          </div>
+        </div>
+      </template>
+
+      <!-- Step 2: what it changes -->
+      <template x-if="rc.step === 'preview' && rc.preview">
+        <div class="rb-body">
+          <div class="rb-from">
+            From the backup of <span x-text="rcWhen(rc.info)"></span><span x-show="rc.info.clonarrVersion" x-text="' (clonarr ' + rc.info.clonarrVersion + ')'"></span>.
+            <button type="button" class="rb-link" @click="rc.step = 'pick'; rc.error = ''" :disabled="rc.busy">Choose another</button>
+          </div>
+          <div class="rb-lead">Each ticked part is replaced by the one in the backup. Parts that are the same as now are not ticked. Restoring changes only clonarr: sync rules reach Radarr and Sonarr at their next sync.</div>
+
+          <div class="rb-scroll">
+            <template x-for="st in rcStores()" :key="st.store">
+              <section class="rb-sec">
+                <label class="rb-row" :class="{ 'rb-same': !st.changes }">
+                  <input type="checkbox" x-model="rc.pick[st.store]" :disabled="!st.inBackup">
+                  <span class="rb-name up-group-title" x-text="rcStoreName(st.store)"></span>
+                  <span class="rb-status" :class="'rb-' + rcStatus(st)[1]" x-text="rcStatus(st)[0]"></span>
+                </label>
+                <div class="rb-note" x-text="rcStoreHelp(st.store)"></div>
+                <template x-for="grp in rcGroups(st)" :key="grp.title">
+                  <div class="rc-group">
+                    <div class="rc-group-title" :class="grp.cls" x-text="grp.title + ' (' + grp.list.length + ')'"></div>
+                    <ul class="rb-diff">
+                      <template x-for="(l, i) in grp.list.slice(0, rc.more[st.store + grp.title] ? 1000 : 8)" :key="i"><li x-text="l"></li></template>
+                      <li x-show="grp.list.length > 8 && !rc.more[st.store + grp.title]"><button type="button" class="rb-link" @click="rc.more = { ...rc.more, [st.store + grp.title]: true }" x-text="'Show ' + (grp.list.length - 8) + ' more'"></button></li>
+                    </ul>
+                  </div>
+                </template>
+                <div class="rb-note" x-show="st.skipped" x-text="st.skipped + ' ' + (st.skipped === 1 ? 'file is' : 'files are') + ' of instances clonarr will not have' + (rc.pick.config ? '' : ' (the settings part is not restored)') + ', and are not restored.'"></div>
+              </section>
+            </template>
+            <div class="rb-note">These stay as they are now: <span x-text="rc.preview.kept.join(', ')"></span>.</div>
+          </div>
+
+          <div class="rb-warn" x-show="rcNeedsWith()">The sync rules use your own custom formats and imported profiles, which also differ in this backup. Restore them together so the rules find what they sync.</div>
+          <div class="rn-error" x-show="rc.error" x-text="rc.error"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn" @click="rcClose()" :disabled="rc.busy">Cancel</button>
+            <button type="button" class="btn btn-primary" @click="rcApply()" :disabled="rc.busy || !rcChosen().length"
+                    x-text="rc.busy ? 'Restoring…' : (rcChosen().length ? 'Restore ' + rcChosen().length + (rcChosen().length === 1 ? ' part' : ' parts') : 'Nothing ticked')"></button>
+          </div>
+        </div>
+      </template>
+
+      <!-- Step 3: what happened -->
+      <template x-if="rc.step === 'done' && rc.result">
+        <div class="rb-body">
+          <div class="rb-lead" x-text="rc.result.errors.length ? (rc.result.done.length ? 'Restored, with problems:' : 'Nothing could be restored:') : 'Restored.'"></div>
+          <ul class="rb-diff rb-errors" x-show="rc.result.errors.length"><template x-for="(l, i) in rc.result.errors" :key="i"><li x-text="l"></li></template></ul>
+          <ul class="rb-diff" x-show="rc.result.done.length"><template x-for="(l, i) in rc.result.done" :key="i"><li x-text="l"></li></template></ul>
+          <div class="rb-note" x-show="rc.result.safety" x-text="'To undo, restore the backup of clonarr taken ' + fmtDateTime(rc.result.safety?.createdAt, { dateStyle: 'medium', timeStyle: 'short' }) + ' (Before a restore).'"></div>
+          <div class="rb-note">Reload the page to see what was restored.</div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-primary" @click="location.reload()">Reload</button>
+          </div>
+        </div>
+      </template>
+    </div>
+  </div>
+{{end}}

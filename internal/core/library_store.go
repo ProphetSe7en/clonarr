@@ -167,6 +167,10 @@ type LibraryStore struct {
 	DropGuard float64
 }
 
+// Locker is the lock every write of the store's files takes, for a
+// restore that puts files in place beside it.
+func (s *LibraryStore) Locker() sync.Locker { return &s.mu }
+
 // NewLibraryStore stores under <configDir>/library.
 func NewLibraryStore(configDir string) *LibraryStore {
 	return &LibraryStore{

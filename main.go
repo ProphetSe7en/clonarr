@@ -186,6 +186,25 @@ func main() {
 	defer cancel()
 	app.ShutdownCh = ctx.Done()
 
+	// Automatic backup of clonarr's own state: a backup whenever it has
+	// changed, looked for every few minutes (a burst of edits gives one
+	// backup), and one at start when anything changed while clonarr was
+	// off or after an update.
+	go func() {
+		ticker := time.NewTicker(core.ClonarrAutoBackupEvery)
+		defer ticker.Stop()
+		for {
+			if _, err := app.Backups.BackupClonarrIfChanged(cfgStore.Get(), Version); err != nil {
+				log.Printf("backup: automatic backup of clonarr failed: %v", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+
 	// Set up HTTP routes
 	mux := http.NewServeMux()
 	server := &api.Server{Core: app, BasePathLocked: basePathLocked}

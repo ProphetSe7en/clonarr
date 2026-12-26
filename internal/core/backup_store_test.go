@@ -138,7 +138,7 @@ func TestBackupStoreWriteListReadDelete(t *testing.T) {
 	if err != nil || rb.Target.InstanceID != "inst1" || !json.Valid(data) {
 		t.Fatalf("read: %v %+v", err, rb)
 	}
-	for _, bad := range []string{"../x.json", "radarr-inst1/../../x.json", "clonarr/x.json", "radarr-inst1", "radarr-inst1/.backup.json", "/etc/passwd", "a/b/c.json", `radarr-inst1\x.json`} {
+	for _, bad := range []string{"../x.json", "radarr-inst1/../../x.json", "clonarr/missing.json", "radarr-inst1", "radarr-inst1/.backup.json", "/etc/passwd", "a/b/c.json", `radarr-inst1\x.json`} {
 		if _, _, err := s.Read(bad); !errors.Is(err, ErrBackupNotFound) {
 			t.Errorf("read %q: %v", bad, err)
 		}

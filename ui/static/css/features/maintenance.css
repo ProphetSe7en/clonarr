@@ -65,3 +65,9 @@
   .rb-cf-grid { grid-template-columns: 1fr; }
   .rb-pick { grid-template-columns: 1fr; }
 }
+
+/* Restore of clonarr: the changes of one part, in groups */
+.rc-group { margin: 6px 0 0 24px; }
+.rc-group-title { font-size: 12px; color: var(--text-muted); }
+.rc-group .rb-diff { margin-top: 2px; }
+.bk-note { margin-bottom: 8px; }

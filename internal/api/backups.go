@@ -11,11 +11,11 @@ import (
 )
 
 // handleBackupList lists the backups of one app type, newest first.
-// GET /api/backups?type=radarr|sonarr
+// GET /api/backups?type=radarr|sonarr|clonarr
 func (s *Server) handleBackupList(w http.ResponseWriter, r *http.Request) {
 	appType := r.URL.Query().Get("type")
-	if appType != "radarr" && appType != "sonarr" {
-		writeError(w, http.StatusBadRequest, "type must be radarr or sonarr")
+	if appType != "radarr" && appType != "sonarr" && appType != "clonarr" {
+		writeError(w, http.StatusBadRequest, "type must be radarr, sonarr or clonarr")
 		return
 	}
 	list, err := s.Core.Backups.List(appType)
