@@ -729,10 +729,18 @@ func (s *Server) handleUpgradeState(w http.ResponseWriter, r *http.Request) {
 			next = core.UpgradeNextAuto(set, sc, time.Now())
 		}
 	}
+	// How many got a better file this turn, from clonarr's own log.
+	var upgraded *int
+	if st.TurnStarted != nil {
+		if n, err := s.Core.Library.UpgradeTurnUpgraded(id, *st.TurnStarted); err == nil {
+			upgraded = &n
+		}
+	}
 	writeJSON(w, struct {
 		core.UpgradeState
-		NextAuto *time.Time `json:"nextAuto,omitempty"`
-	}{st, next})
+		NextAuto     *time.Time `json:"nextAuto,omitempty"`
+		TurnUpgraded *int       `json:"turnUpgraded,omitempty"`
+	}{st, next, upgraded})
 }
 
 // handleUpgradeHistory returns the Upgrade Search entries of the library

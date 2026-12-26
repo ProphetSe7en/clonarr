@@ -177,6 +177,14 @@ type UpgradeState struct {
 	// Fails counts, per item id, the runs in a row its search failed.
 	Fails   map[int]int   `json:"fails,omitempty"`
 	Pending []UpgradeGrab `json:"pending,omitempty"`
+	// TurnStarted is when the current turn began: set by the run that
+	// starts it, before it searches. Nil until a run has seen it (set at the
+	// next run for a turn already going, so that turn counts from then).
+	TurnStarted *time.Time `json:"turnStarted,omitempty"`
+	// TurnEnded: the last run ended the turn, so the next run starts a new
+	// one. Until then the ended turn's start stays, and the imports of its
+	// last grabs still count to it.
+	TurnEnded bool `json:"turnEnded,omitempty"`
 }
 
 // begun is Begun with the search a run stopped at, if some of it is not sent.
@@ -711,6 +719,16 @@ func (r *upgradeRunner) do() error {
 		}
 	}
 	untagged := plan.Untagged
+	// A new turn starts here: saved before the tag comes off, so a failed
+	// save leaves the tags and the old start as they were.
+	if plan.StartsOver || r.state.TurnEnded || r.state.TurnStarted == nil {
+		t := r.now().UTC()
+		r.state.TurnStarted = &t
+		r.state.TurnEnded = false
+		if err := r.save(); err != nil {
+			return err
+		}
+	}
 	if plan.StartsOver {
 		r.say("Starting a new turn")
 		if err := r.w.EditTag(r.appType, plan.PoolIDs, r.tagID, false); err != nil {
@@ -845,6 +863,12 @@ func (r *upgradeRunner) do() error {
 			})
 		} else {
 			r.ur.update(func() { r.run.TurnDone = true })
+			// The next run starts the next turn; this run's grabs still
+			// count to this one.
+			r.state.TurnEnded = true
+			if err := r.save(); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

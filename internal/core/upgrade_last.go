@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -80,4 +81,27 @@ func (s *LibraryStore) SetUpgradeLast(instanceID string, l UpgradeLast) error {
 		return nil
 	}
 	return libraryWriteJSON(filepath.Join(dir, upgradeLastFile), l)
+}
+
+// UpgradeTurnUpgraded counts the items that got a better file from a grab
+// Upgrade Search made since the turn began: a grab of one of its runs
+// at or after since, and the import of that same download.
+func (s *LibraryStore) UpgradeTurnUpgraded(instanceID string, since time.Time) (int, error) {
+	events, err := s.ListEvents(instanceID, since, LibraryEventGrab, LibraryEventUpgrade)
+	if err != nil {
+		return 0, err
+	}
+	grabbed := map[string]bool{}
+	for _, e := range events {
+		if e.Kind == LibraryEventGrab && e.Source == LibrarySourceClonarr && strings.HasPrefix(e.RunID, "upgrade-") && e.Download != "" {
+			grabbed[e.Download] = true
+		}
+	}
+	items := map[int]bool{}
+	for _, e := range events {
+		if e.Kind == LibraryEventUpgrade && e.Source == LibrarySourceClonarr && grabbed[e.Download] {
+			items[e.Item] = true
+		}
+	}
+	return len(items), nil
 }

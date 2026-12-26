@@ -920,14 +920,35 @@ export default {
       const next = this.ovUpFor().map(x => x.d.state && x.d.state.nextAuto).filter(Boolean).map(t => Date.parse(t)).sort((a, b) => a - b)[0];
       return next ? 'Next run ' + this.ovWhen(next) : 'Runs when you start it';
     },
+    // How many got a better file this turn, summed over the instances the
+    // card counts; null until each of them knows when its turn began.
+    ovUpUpgraded() {
+      let n = null;
+      for (const { d } of this.ovUpFor()) {
+        if (!d.plan) continue;
+        const u = d.state && d.state.turnUpgraded;
+        if (typeof u !== 'number') return null;
+        n = (n || 0) + u;
+      }
+      return n;
+    },
     ovUpChips() {
       let searched = 0, grabbed = 0, waiting = 0, last = 0;
-      for (const { d } of this.ovUpFor()) {
+      for (const { inst, d } of this.ovUpFor()) {
         const r = d.run;
         if (r && !r.never && !r.running) {
           searched += (r.searched || []).length;
-          grabbed += (r.grabs || []).length;
+          grabbed += new Set((r.grabs || []).map(g => g.itemId)).size;
           last = Math.max(last, Date.parse(r.finished || r.started || '') || 0);
+        } else if (r && r.never) {
+          // After a restart the run is gone from memory; the summary keeps
+          // what the last one came to.
+          const l = (this.ovUpSum(inst.id) || {}).last;
+          if (l && l.finished) {
+            searched += l.searched || 0;
+            grabbed += l.grabbed || 0;
+            last = Math.max(last, Date.parse(l.finished) || 0);
+          }
         }
         waiting += ((d.state && d.state.pending) || []).length;
       }
