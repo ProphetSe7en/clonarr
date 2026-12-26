@@ -63,7 +63,7 @@ The menu has three parts: **Library** (your library and what you sync to it), **
 - **Local source:** read the guide data from a folder of your own instead of the TRaSH-Guides repository, so your own score edits are never overwritten.
 - **Display:** system, light or dark theme, UI size, content alignment and navigation style. Times are shown in your own locale.
 - **Security:** login, trusted networks and proxies, API key, and hosting under a subpath. See [Authentication and security](docs/AUTHENTICATION.md).
-- Clonarr keeps the last 10 copies of its own settings file in `/config/backups/clonarr/`.
+- **Backup & Restore:** backups of each instance and of Clonarr itself, on a schedule or by hand, kept in `/config/backups` and restored with a preview of what changes.
 
 ## Quick start
 

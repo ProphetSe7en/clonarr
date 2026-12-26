@@ -109,6 +109,29 @@ Every search goes to all the indexers of the instance, and many indexers limit s
 
 **Overview**, first under Library in the menu, shows what your library holds per instance in cards: totals, what is missing, resolution, source, HDR and Dolby Vision, audio, how many files are below the minimum score, recent Upgrade Search runs, and when automatic rename runs next. **Customize** picks which cards you see.
 
-## Before you clean up
+## Backup & Restore
 
-**Tools > Maintenance > Backup & Restore** saves backups of each instance (quality profiles, custom formats, naming, quality sizes and the sync rules for them) and restores them, showing first what a restore changes. Take a backup before you use the cleanup tools there, such as deleting unused custom formats.
+**Tools > Maintenance > Backup & Restore** keeps backups of each Radarr and Sonarr instance and of Clonarr itself in `/config/backups`, and restores them.
+
+**What a backup of an instance holds:** its quality profiles, custom formats, naming and quality sizes, and Clonarr's sync rules for its profiles. Movies, series, history, indexers, download clients and the other Arr settings are not in it. Radarr's and Sonarr's own backup (System > Backup) covers those, so keep that on as well.
+
+**What a backup of Clonarr holds:** its settings, your instances with their API keys, sync rules and their history, your own custom formats and groups, imported profiles, Upgrade Search and rename settings, the Overview cards and the Scoring Sandbox. Your login is never in it. Because it holds the API keys, keep downloaded files somewhere safe.
+
+**When backups are taken:**
+- **Backup now** on a row saves one at once.
+- The **Schedule** takes a backup of every instance with **Scheduled** ticked, every 24 hours at 03:00 unless you change it. A backup that holds the same as the newest one is not saved again, so the backups you keep are different versions, not one per day. Each row shows how its last scheduled backup went.
+- Clonarr backs itself up a few minutes after any of its settings change.
+- **Keep** decides how many are kept of each, 10 by default. For Clonarr itself, that many automatic backups are kept and that many others, so automatic ones never push out one you took by hand.
+- To hear about it, turn on **Scheduled backup failed** or **Scheduled backup saved** for a notification agent under Settings > Notifications.
+
+**Restoring an instance:**
+1. Click **Restore** on its row and choose a backup, or upload a file. A backup of another instance of the same app works too, so you can copy one instance's setup to another.
+2. The preview lists every profile and custom format, plus naming and quality sizes, with what differs from the instance now. Items that are the same are not ticked. Nothing is removed unless you tick it under **Also remove custom formats that are not in this backup**.
+3. For a profile a sync rule manages, choose:
+   - **With its sync rule:** the rule's settings from the backup, synced on today's guide. A score TRaSH changed since then comes in as the guide has it now.
+   - **Exactly as in the backup:** the profile as it was. Auto-sync is turned off for its rule, so the next sync does not change it back.
+4. **Restore** asks you to confirm. It saves a backup of the instance as it is first, marked **Before a restore**, and then writes. To undo, restore that backup.
+
+**Restoring Clonarr:** **Restore** on the Clonarr row shows each part with what it changes: settings, instances and sync rules; own custom formats; imported profiles; Upgrade Search and rename settings; and the Scoring Sandbox. The ticked parts are replaced by the backup's. Login, trusted networks and proxies, and URL base stay as they are now. A restore changes only Clonarr: sync rules reach Radarr and Sonarr at their next sync. Clonarr saves a backup of itself first, so this can be undone too. Reload the page afterwards.
+
+Take a backup before you use the cleanup tools under Maintenance, such as deleting unused custom formats.
