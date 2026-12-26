@@ -34,6 +34,7 @@ type Config struct {
 	DriftWatch           *DriftWatch                               `json:"driftWatch,omitempty"`  // Arr-side drift detection state; populated by the drift-detection runner
 	ProfileSync          *ProfileSync                              `json:"profileSync,omitempty"` // Unified Profile Sync subsystem. Populated via migration from PullInterval/PullSchedule on first load after upgrade. nil = pre-migration state.
 	Prowlarr             ProwlarrConfig                            `json:"prowlarr,omitempty"`
+	Backups              *BackupSettings                           `json:"backups,omitempty"` // scheduled backups of the instances; nil until first set (see EffectiveBackupSettings)
 	// Authentication — matches Radarr/Sonarr Security panel model.
 	// Credentials (bcrypt password hash, API key) live separately in
 	// /config/auth.json, NOT here, so this file can be exported/shared
@@ -648,6 +649,9 @@ func DefaultConfig() *Config {
 			Branch: "master",
 		},
 		PullInterval: "24h",
+		// Set from the start, so the one-time migration in loadLocked
+		// never runs on a config that began here.
+		Backups: &BackupSettings{Auto: true, EveryHours: BackupDefaultEveryHours, StartAt: BackupDefaultStartAt, Keep: BackupKeepDefault},
 	}
 }
 
@@ -779,7 +783,22 @@ func (cs *ConfigStore) loadLocked(data []byte) error {
 		syncScheduleMigrated = true
 	}
 
-	if profileSyncMigrated || syncScheduleMigrated {
+	// Scheduled backups arrive on: a backup a day, and a failed one is
+	// told to the agents that already hear of failed syncs. Runs once:
+	// Backups is set from then on.
+	backupsMigrated := false
+	if cs.config.Backups == nil {
+		set := EffectiveBackupSettings(*cs.config)
+		cs.config.Backups = &set
+		for i := range cs.config.AutoSync.NotificationAgents {
+			if cs.config.AutoSync.NotificationAgents[i].Events.OnSyncFailure {
+				cs.config.AutoSync.NotificationAgents[i].Events.OnBackupFailure = true
+			}
+		}
+		backupsMigrated = true
+	}
+
+	if profileSyncMigrated || syncScheduleMigrated || backupsMigrated {
 		if err := cs.saveLocked(); err != nil {
 			log.Printf("Warning: failed to persist Auto-sync migration: %v", err)
 		}

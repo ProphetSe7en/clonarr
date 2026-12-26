@@ -6,6 +6,8 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"strings"
+	"time"
 
 	"clonarr/internal/core"
 )
@@ -89,4 +91,59 @@ func backupFileError(w http.ResponseWriter, err error) {
 	default:
 		writeError(w, http.StatusInternalServerError, "Could not read the backup file")
 	}
+}
+
+// handleBackupScheduleGet returns the backup schedule's settings and how
+// it last went for each instance.
+// GET /api/backups/schedule
+func (s *Server) handleBackupScheduleGet(w http.ResponseWriter, r *http.Request) {
+	set := core.EffectiveBackupSettings(s.Core.Config.Get())
+	st, err := s.Core.Backups.ScheduleState()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not read the backup schedule")
+		return
+	}
+	if !set.Auto {
+		st.Next = nil
+	}
+	if st.Rows == nil {
+		st.Rows = map[string]core.BackupRowState{}
+	}
+	writeJSON(w, map[string]any{"settings": set, "next": st.Next, "rows": st.Rows,
+		"limits": map[string]int{"maxEveryHours": core.UpgradeMaxEveryHours, "maxKeep": core.BackupMaxKeep}})
+}
+
+// handleBackupScheduleSave saves the backup schedule's settings and puts
+// the next backup at the next slot.
+// PUT /api/backups/schedule
+func (s *Server) handleBackupScheduleSave(w http.ResponseWriter, r *http.Request) {
+	set, ok := decodeJSON[core.BackupSettings](w, r, 64<<10)
+	if !ok {
+		return
+	}
+	set.StartAt = strings.TrimSpace(set.StartAt)
+	if err := set.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Only instances clonarr has.
+	known := map[string]bool{}
+	for _, inst := range s.Core.Config.Get().Instances {
+		known[inst.ID] = true
+	}
+	off := map[string]bool{}
+	for id, v := range set.Off {
+		if v && known[id] {
+			off[id] = true
+		}
+	}
+	set.Off = off
+	if err := s.Core.Config.Update(func(c *core.Config) { c.Backups = &set }); err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not save the backup schedule")
+		return
+	}
+	if err := s.Core.RescheduleBackups(set, time.Now()); err != nil {
+		log.Printf("backup: could not save the schedule's next time: %v", err)
+	}
+	s.handleBackupScheduleGet(w, r)
 }

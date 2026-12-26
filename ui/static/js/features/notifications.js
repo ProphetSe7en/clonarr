@@ -13,6 +13,8 @@ function defaultAgentEvents() {
     onUpgradeSearchQuiet: false,
     onRenameRun: false,
     onRenameRunQuiet: false,
+    onBackupFailure: true,
+    onBackupSuccess: false,
   };
 }
 

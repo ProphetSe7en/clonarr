@@ -609,6 +609,14 @@ func ApplyClonarrRestore(configDir string, cs *ConfigStore, b *BackupFile, store
 				delete(m, k)
 			}
 		}
+		// A backup from before scheduled backups has no schedule: keep the
+		// one clonarr has, rather than the defaults (whose smaller Keep
+		// would prune backups away).
+		if _, ok := m["backups"]; !ok {
+			if v, ok := nm["backups"]; ok {
+				m["backups"] = v
+			}
+		}
 		data, err := json.Marshal(m)
 		if err == nil {
 			err = cs.Replace(data)

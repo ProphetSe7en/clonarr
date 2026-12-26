@@ -38,6 +38,8 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/instances/{id}/profile-export/{profileId}", s.handleInstanceProfileExport)
 	mux.HandleFunc("POST /api/instances/{id}/backups", s.handleBackupCreate)
 	mux.HandleFunc("GET /api/backups", s.handleBackupList)
+	mux.HandleFunc("GET /api/backups/schedule", s.handleBackupScheduleGet)
+	mux.HandleFunc("PUT /api/backups/schedule", s.handleBackupScheduleSave)
 	mux.HandleFunc("GET /api/backups/file", s.handleBackupDownload)
 	mux.HandleFunc("DELETE /api/backups/file", s.handleBackupDelete)
 	mux.HandleFunc("POST /api/instances/{id}/restore/preview", s.handleRestorePreview)

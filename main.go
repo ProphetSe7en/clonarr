@@ -194,6 +194,7 @@ func main() {
 		ticker := time.NewTicker(core.ClonarrAutoBackupEvery)
 		defer ticker.Stop()
 		for {
+			app.Backups.SetKeep(core.EffectiveBackupSettings(cfgStore.Get()).Keep)
 			if _, err := app.Backups.BackupClonarrIfChanged(cfgStore.Get(), Version); err != nil {
 				log.Printf("backup: automatic backup of clonarr failed: %v", err)
 			}
@@ -535,6 +536,32 @@ func main() {
 				server.RunUpgradeFollow()
 			case <-tick.C:
 				server.RunUpgradeFollow()
+			}
+		}
+	})
+
+	// Scheduled backups of the instances: their own loop, so a slow Arr
+	// never holds up the other schedules. Read only towards the Arr.
+	utils.SafeGo("backup-schedule", func() {
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				results := app.RunBackupSchedule(time.Now(), func(inst core.Instance) (*core.BackupFile, error) {
+					return core.BuildArrBackup(core.NewArrClientFor(inst, app.HTTPClient), inst, cfgStore.Get(), Version, core.BackupKindScheduled)
+				})
+				for _, r := range results {
+					switch {
+					case r.Err != nil:
+						log.Printf("backup: scheduled backup of %s failed: %v", r.Instance.Name, r.Err)
+					case r.Unchanged:
+						log.Printf("backup: %s unchanged since its last backup, none written", r.Instance.Name)
+					}
+				}
+				app.NotifyBackupRun(results)
 			}
 		}
 	})

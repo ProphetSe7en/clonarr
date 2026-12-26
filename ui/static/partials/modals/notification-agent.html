@@ -194,6 +194,16 @@
             Also when nothing was renamed
             <span class="cf-info" @mouseenter="showCFTooltip($event, 'Off: a run with nothing to rename and nothing to look at sends nothing.')" @mouseleave="hideCFTooltip()">ⓘ</span>
           </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;color:var(--text-primary)">
+            <input type="checkbox" x-model="agentModal.events.onBackupFailure" style="accent-color:var(--accent-blue)">
+            Scheduled backup failed
+            <span class="cf-info" @mouseenter="showCFTooltip($event, 'Sent when a scheduled backup of an instance could not be taken: which instance and why.')" @mouseleave="hideCFTooltip()">ⓘ</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;color:var(--text-primary)">
+            <input type="checkbox" x-model="agentModal.events.onBackupSuccess" style="accent-color:var(--accent-blue)">
+            Scheduled backup saved
+            <span class="cf-info" @mouseenter="showCFTooltip($event, 'Sent after each scheduled backup that worked: what was saved for each instance, or that nothing had changed.')" @mouseleave="hideCFTooltip()">ⓘ</span>
+          </label>
         </div>
       </div>
 

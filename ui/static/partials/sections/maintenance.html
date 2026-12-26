@@ -47,9 +47,36 @@
                  Backup & Restore sub-tab
                  ============================================================ -->
             <div x-show="getMaintenanceTab(activeAppType) === 'backup'"
-                 x-effect="if (currentSection === 'maintenance' && getMaintenanceTab(activeAppType) === 'backup') { loadBackups(activeAppType); loadBackups('clonarr'); }">
-              <div class="bk-intro">Each backup holds the instance's quality profiles, custom formats, naming and quality sizes, and clonarr's sync rules for its profiles. Backups are saved in clonarr's backups folder (<code>/config/backups</code>), the newest 10 for each instance. Movies, series, history, indexers and download clients are not in them; <span x-text="activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span>'s own backup covers those.</div>
+                 x-effect="if (currentSection === 'maintenance' && getMaintenanceTab(activeAppType) === 'backup') { loadBackups(activeAppType); loadBackups('clonarr'); loadBackupSchedule(); }">
+              <div class="bk-intro">Each backup holds the instance's quality profiles, custom formats, naming and quality sizes, and clonarr's sync rules for its profiles. Backups are saved in clonarr's backups folder (<code>/config/backups</code>), as many as the schedule's Keep for each instance. Movies, series, history, indexers and download clients are not in them; <span x-text="activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span>'s own backup covers those.</div>
               <div class="rn-error" x-show="backupsError[activeAppType]" x-text="'Could not read the backups: ' + backupsError[activeAppType]"></div>
+
+              <!-- The shared schedule -->
+              <template x-if="bkForm">
+                <div class="card bk-sched">
+                  <div class="up-group-title">Schedule</div>
+                  <div class="up-row">
+                    <span class="up-row-label">Automatic <span class="up-help-icon" tabindex="0" role="img" aria-label="About scheduled backups" x-tt="'Saves a backup of each Radarr and Sonarr instance this many hours apart, read only towards them. A backup that holds the same as the newest one is not saved again. Turn an instance off on its row. clonarr backs itself up when its settings change.'">?</span></span>
+                    <div class="up-row-ctl"><label class="up-check"><input type="checkbox" x-model="bkForm.auto" aria-label="Scheduled backups"> <span>every</span></label>
+                      <input type="number" class="input up-num" min="1" :max="bkSched.limits.maxEveryHours" x-model="bkForm.everyHours" :disabled="!bkForm.auto" aria-label="Hours between scheduled backups">
+                      <span class="rn-muted">hours</span></div>
+                  </div>
+                  <div class="up-row">
+                    <span class="up-row-label">Starting at <span class="up-help-icon" tabindex="0" role="img" aria-label="About Starting at" x-tt="'Keeps the backups on fixed times of day: this time, then every interval round the clock. Needs an interval that fits a day: 1, 2, 3, 4, 6, 8, 12 or 24 hours. Empty: the first backup is one interval after saving.'">?</span></span>
+                    <div class="up-row-ctl"><span class="clock-pick"><select class="input clock-sel" @change="bkForm.startAt = clockWith(bkForm.startAt, 'h', $event.target.value)" :disabled="!bkForm.auto" aria-label="Start time of the scheduled backups, hour"><option value="">--</option><template x-for="o in pullScheduleHourOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="String(o.value) === String(clockPart(bkForm.startAt, 'h'))"></option></template></select><span class="clock-colon">:</span><select class="input clock-sel" @change="bkForm.startAt = clockWith(bkForm.startAt, 'm', $event.target.value)" :disabled="!bkForm.auto" aria-label="Start time of the scheduled backups, minute"><option value="">--</option><template x-for="o in pullScheduleMinuteOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="String(o.value) === String(clockPart(bkForm.startAt, 'm'))"></option></template></select><select class="input clock-sel" x-show="pullScheduleUses12Hour()" @change="bkForm.startAt = clockWith(bkForm.startAt, 'p', $event.target.value)" :disabled="!bkForm.auto" aria-label="Start time of the scheduled backups, AM or PM"><template x-for="o in pullSchedulePeriodOptions()" :key="o.value"><option :value="o.value" x-text="o.label" :selected="o.value === clockPart(bkForm.startAt, 'p')"></option></template></select></span>
+                      <button type="button" class="btn btn-sm" x-show="!!bkForm.startAt" :disabled="!bkForm.auto" @click="bkForm.startAt = ''">Clear</button></div>
+                  </div>
+                  <div class="up-row">
+                    <span class="up-row-label">Keep <span class="up-help-icon" tabindex="0" role="img" aria-label="About Keep" x-tt="'How many backups of each instance are kept; the oldest goes when a new one is saved. Unchanged backups are not saved, so these are different versions, not days. For clonarr itself, this many automatic backups and this many others.'">?</span></span>
+                    <div class="up-row-ctl"><input type="number" class="input up-num" min="1" :max="bkSched.limits.maxKeep" x-model="bkForm.keep" aria-label="Backups kept of each instance"><span class="rn-muted">backups of each</span></div>
+                  </div>
+                  <div class="bk-sched-foot">
+                    <span class="rn-muted" x-text="bkNextText()"></span>
+                    <span class="rn-muted" x-show="bkSched.settings.auto">Notifications: under Settings, Notifications (Scheduled backup failed, Scheduled backup saved).</span>
+                    <button type="button" class="btn btn-sm btn-primary" x-show="bkDirty()" :disabled="bkSaving" @click="bkSave()" x-text="bkSaving ? 'Saving…' : 'Save'"></button>
+                  </div>
+                </div>
+              </template>
 
               <!-- clonarr itself -->
               <div class="upi-card bk-card bk-clonarr" :class="{ open: backupsOpen.clonarr }">
@@ -70,7 +97,7 @@
                 </div>
                 <template x-if="backupsOpen.clonarr">
                   <div class="upi-body">
-                    <div class="rn-muted bk-note">clonarr's settings, instances, sync rules and their history, own custom formats, imported profiles, Upgrade Search and rename settings, and the Scoring Sandbox. Saved by itself a few minutes after any of them changes, the newest 10, plus the newest 10 taken by hand or before a restore. Login details are never in them. The files hold your Arr API keys.</div>
+                    <div class="rn-muted bk-note">clonarr's settings, instances, sync rules and their history, own custom formats, imported profiles, Upgrade Search and rename settings, and the Scoring Sandbox. Saved by itself a few minutes after any of them changes. As many as the schedule's Keep are kept of those, and as many again of the ones taken by hand or before a restore. Login details are never in them. The files hold your Arr API keys.</div>
                     <div class="rn-muted bk-empty" x-show="backupsList.clonarr && !backupsList.clonarr.length">No backups of clonarr yet.</div>
                     <template x-for="b in backupsList.clonarr || []" :key="b.path">
                       <div class="bk-file">
@@ -98,11 +125,15 @@
                     </span>
                     <span class="upi-cell upi-sub" x-text="backupsList[activeAppType] ? backupsOf(inst.id).length + ' kept' : ''"></span>
                   </button>
+                  <label class="up-check bk-sched-on" x-show="bkSched && bkSched.settings.auto" x-tt="'Include ' + inst.name + ' in the scheduled backups'">
+                    <input type="checkbox" :checked="backupScheduled(inst)" :disabled="bkSaving" @change="backupSetScheduled(inst, $event.target.checked)" :aria-label="'Scheduled backups of ' + inst.name"> <span>Scheduled</span>
+                  </label>
                   <button type="button" class="btn btn-sm upi-action" :disabled="!!backupsBusy[inst.id] || instanceStatus[inst.id] !== 'connected'"
                           x-tt="instanceStatus[inst.id] !== 'connected' ? inst.name + ' is not reachable' : 'Save a backup of ' + inst.name + ' now'"
                           @click="backupNow(inst)" x-text="backupsBusy[inst.id] ? 'Backing up…' : 'Backup now'"></button>
                   <button type="button" class="btn btn-sm upi-action" :disabled="instanceStatus[inst.id] !== 'connected'" @click="openRestore(inst)">Restore</button>
                 </div>
+                <div class="bk-sched-line" x-show="backupSchedLine(inst)[0] && (backupSchedLine(inst)[1] || backupsOpen[activeAppType] === inst.id)" :class="{ 'rn-error': backupSchedLine(inst)[1] }" x-text="backupSchedLine(inst)[0]"></div>
                 <template x-if="backupsOpen[activeAppType] === inst.id">
                   <div class="upi-body">
                     <div class="rn-muted bk-empty" x-show="!backupsOf(inst.id).length">No backups of this instance yet.</div>

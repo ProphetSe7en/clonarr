@@ -125,8 +125,12 @@ type BackupStore struct {
 	// configDir is where clonarr's own state is, for backups of clonarr.
 	configDir string
 	keep      int
-	mu        sync.Mutex
-	now       func() time.Time
+	// nextFallback is when the schedule is next due, held here when its
+	// state file could not be written, so a full disk does not make every
+	// minute a due run.
+	nextFallback *time.Time
+	mu           sync.Mutex
+	now          func() time.Time
 }
 
 // NewBackupStore returns the store for <configDir>/backups.
@@ -274,6 +278,51 @@ func (s *BackupStore) Write(b *BackupFile) (BackupInfo, error) {
 // those out.
 func automaticKind(kind string) bool {
 	return kind == BackupKindScheduled || kind == BackupKindAutomatic
+}
+
+// PruneAll prunes every row's folder to the keep in force: after Keep was
+// lowered, rows that see no new backup would otherwise keep them all.
+func (s *BackupStore) PruneAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	folders, err := os.ReadDir(s.dir)
+	if err != nil {
+		return
+	}
+	for _, f := range folders {
+		if !f.IsDir() || strings.HasPrefix(f.Name(), ".") {
+			continue
+		}
+		dir := filepath.Join(s.dir, f.Name())
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		type group struct {
+			id   string
+			auto bool
+		}
+		seen := map[group]bool{}
+		for _, e := range files {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			b, err := readBackupHead(filepath.Join(dir, e.Name()))
+			if err != nil {
+				continue
+			}
+			g := group{b.Target.InstanceID, automaticKind(b.Kind)}
+			if seen[g] {
+				continue
+			}
+			seen[g] = true
+			kind := BackupKindManual
+			if g.auto {
+				kind = BackupKindScheduled
+			}
+			s.pruneLocked(dir, g.id, kind, "")
+		}
+	}
 }
 
 // pruneLocked removes all but the newest keep backups of the instance in

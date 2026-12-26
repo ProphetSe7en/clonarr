@@ -39,6 +39,9 @@ type Events struct {
 	// Rename: an automatic run ended; Quiet also when nothing was renamed.
 	OnRenameRun      bool `json:"onRenameRun"`
 	OnRenameRunQuiet bool `json:"onRenameRunQuiet"`
+	// Backup: a scheduled backup failed; Success also when it worked.
+	OnBackupFailure bool `json:"onBackupFailure"`
+	OnBackupSuccess bool `json:"onBackupSuccess"`
 }
 
 // Config holds credentials and options for all supported providers.

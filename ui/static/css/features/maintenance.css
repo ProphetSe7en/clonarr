@@ -71,3 +71,12 @@
 .rc-group-title { font-size: 12px; color: var(--text-muted); }
 .rc-group .rb-diff { margin-top: 2px; }
 .bk-note { margin-bottom: 8px; }
+
+/* The backup schedule */
+.bk-sched { padding: 14px 16px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+.bk-sched .up-row { max-width: 640px; }
+.bk-sched-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+.bk-sched-foot .btn { margin-left: auto; }
+.bk-sched-on { flex: 0 0 auto; margin-right: 6px; white-space: nowrap; }
+.bk-sched-line { font-size: 12px; padding: 0 16px 10px 44px; color: var(--text-muted); }
+.bk-sched .up-num { width: 70px; }

@@ -10,6 +10,10 @@ export default {
     rb: { show: false },
     // Restore of clonarr (its own window).
     rc: { show: false },
+    // The shared schedule: what the server has, and the form being edited.
+    bkSched: null,
+    bkForm: null,
+    bkSaving: false,
   },
   methods: {
     async loadBackups(app) {
@@ -127,6 +131,80 @@ export default {
       } catch (e) {
         this.showToast('Could not delete the backup: ' + e.message, 'error', 8000);
       }
+    },
+
+    // ---- The schedule ----
+    async loadBackupSchedule() {
+      try {
+        const resp = await fetch('/api/backups/schedule');
+        const data = await resp.json().catch(() => null);
+        if (!resp.ok) throw new Error((data && data.error) || resp.statusText);
+        this.bkApplySchedule(data);
+      } catch (e) {
+        this.backupsError = { ...this.backupsError, clonarr: 'the schedule: ' + e.message };
+      }
+    },
+    bkApplySchedule(data) {
+      // Keep edits in progress when a reload comes in.
+      const dirty = this.bkForm && this.bkDirty();
+      this.bkSched = data;
+      if (!dirty) this.bkForm = { auto: data.settings.auto, everyHours: data.settings.everyHours, startAt: data.settings.startAt || '', keep: data.settings.keep };
+    },
+    bkDirty() {
+      if (!this.bkSched || !this.bkForm) return false;
+      const a = this.bkSched.settings, f = this.bkForm;
+      return a.auto !== f.auto || Number(a.everyHours) !== Number(f.everyHours) || (a.startAt || '') !== (f.startAt || '') || Number(a.keep) !== Number(f.keep);
+    },
+    async bkSave(off) {
+      if (this.bkSaving || !this.bkSched) return;
+      const f = this.bkForm;
+      const body = {
+        auto: !!f.auto, everyHours: parseInt(f.everyHours, 10) || 0, startAt: f.startAt || '', keep: parseInt(f.keep, 10) || 0,
+        off: off || this.bkSched.settings.off || {},
+      };
+      // A toggle on a row saves only that, with the settings as saved.
+      if (off) Object.assign(body, { auto: this.bkSched.settings.auto, everyHours: this.bkSched.settings.everyHours, startAt: this.bkSched.settings.startAt || '', keep: this.bkSched.settings.keep });
+      this.bkSaving = true;
+      try {
+        const resp = await fetch('/api/backups/schedule', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || resp.statusText);
+        const keepForm = off && this.bkDirty() ? { ...this.bkForm } : null;
+        this.bkSched = data;
+        this.bkForm = keepForm || { auto: data.settings.auto, everyHours: data.settings.everyHours, startAt: data.settings.startAt || '', keep: data.settings.keep };
+        if (!off) this.showToast('Backup schedule saved.', 'info', 4000);
+      } catch (e) {
+        // Redraw from what is saved, so a row's box goes back.
+        this.bkSched = { ...this.bkSched };
+        this.showToast('Could not save the backup schedule: ' + e.message, 'error', 8000);
+      } finally {
+        this.bkSaving = false;
+      }
+    },
+    bkNextText() {
+      const s = this.bkSched;
+      if (!s) return '';
+      if (!s.settings.auto) return 'Scheduled backups are off.';
+      return s.next ? 'Next backup ' + this.fmtDateTime(s.next, { dateStyle: 'medium', timeStyle: 'short' }) + '.' : 'The first backup is planned within a minute.';
+    },
+    backupScheduled(inst) {
+      return !!(this.bkSched && !(this.bkSched.settings.off || {})[inst.id]);
+    },
+    backupSetScheduled(inst, on) {
+      const off = { ...((this.bkSched && this.bkSched.settings.off) || {}) };
+      if (on) delete off[inst.id]; else off[inst.id] = true;
+      return this.bkSave(off);
+    },
+    // How the schedule last went for an instance: [text, is an error].
+    backupSchedLine(inst) {
+      const s = this.bkSched;
+      if (!s || !s.settings.auto) return ['', false];
+      if (!this.backupScheduled(inst)) return ['Not in the schedule', false];
+      const row = (s.rows || {})[inst.id];
+      if (!row || !row.lastCheck) return ['Scheduled', false];
+      const when = this.fmtDateTime(row.lastCheck, { dateStyle: 'medium', timeStyle: 'short' });
+      if (row.lastError) return ['Scheduled backup failed ' + when + ': ' + row.lastError, true];
+      return [row.lastUnchanged ? 'Checked ' + when + ', no changes since the last backup' : 'Scheduled backup saved ' + when, false];
     },
 
     // ---- clonarr's own backups ----
