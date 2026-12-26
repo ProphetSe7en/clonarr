@@ -336,27 +336,6 @@ export default function baseState() {
     // Instance profile compare
     instProfiles: {},           // instanceId → [ArrQualityProfile]
     instProfilesLoading: {},    // instanceId → bool
-    instBackupLoading: {},      // instanceId → bool
-    // Backup modal
-    showBackupModal: false,
-    backupInstance: null,       // instance being backed up
-    backupMode: 'profiles',    // 'profiles' or 'cfs-only'
-    backupProfiles: [],        // profiles from instance
-    backupCFs: [],             // all CFs from instance
-    backupSelectedProfiles: {},// profileId → bool
-    backupSelectedCFs: {},     // cfId → bool (for score=0 CFs or CF-only mode)
-    backupScoredCFs: {},       // cfId → bool (auto-included, score ≠ 0)
-    backupLoading: false,
-    backupStep: 'mode',        // 'mode', 'profiles', 'cfs', 'cfs-select'
-    // Restore modal
-    showRestoreModal: false,
-    restoreInstance: null,
-    restoreData: null,         // parsed backup JSON
-    restorePreview: null,      // dry-run result
-    restoreResult: null,       // apply result
-    restoreLoading: false,
-    restoreSelectedProfiles: {},// index → bool (selection from backup)
-    restoreSelectedCFs: {},     // index → bool (selection from backup)
     instCompareProfile: {},     // instanceId → arrProfileId (selected)
     instCompareTrashId: {},     // instanceId → trashProfileId (selected)
     instCompareResult: {},      // instanceId → ProfileComparison

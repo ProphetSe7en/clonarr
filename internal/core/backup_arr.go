@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+
+	"clonarr/internal/arr"
 )
 
 // BackupArrReader is what reading an Arr backup needs.
@@ -67,8 +69,18 @@ func BuildArrBackup(c BackupArrReader, inst Instance, cfg Config, version, kind 
 		Profiles:      jsonArrayLen(b.Sections.QualityProfiles),
 		CustomFormats: jsonArrayLen(b.Sections.CustomFormats),
 		Naming:        len(b.Sections.Naming) > 0,
-		QualitySizes:  jsonArrayLen(b.Sections.QualityDefinitions),
+		QualitySizes:  sizesCount(b.Sections.QualityDefinitions),
 		SyncRules:     len(b.Sections.SyncRules),
 	}
 	return b, nil
+}
+
+// sizesCount counts the quality sizes in a definition list. Sonarr v5
+// keeps sizes on the profiles instead; its list carries none.
+func sizesCount(raw json.RawMessage) int {
+	var defs []arr.ArrQualityDefinition
+	if json.Unmarshal(raw, &defs) != nil || !arr.QualityDefinitionsCarrySizes(defs) {
+		return 0
+	}
+	return len(defs)
 }

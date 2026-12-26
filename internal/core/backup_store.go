@@ -394,6 +394,10 @@ func jsonArrayLen(raw json.RawMessage) int {
 	return len(a)
 }
 
+// Info describes a backup for lists, with where it is kept ("" for an
+// upload) and its size.
+func (b *BackupFile) Info(rel string, size int64) BackupInfo { return infoOf(b, rel, size) }
+
 func infoOf(b *BackupFile, rel string, size int64) BackupInfo {
 	return BackupInfo{Path: rel, Size: size, SchemaVersion: b.SchemaVersion, Kind: b.Kind, Target: b.Target,
 		CreatedAt: b.CreatedAt, ClonarrVersion: b.ClonarrVersion, Summary: b.Summary}

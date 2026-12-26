@@ -8,7 +8,6 @@ import {
 import baseState from './state.js';
 import authSecurity from './features/auth-security.js';
 import autoSync from './features/auto-sync.js';
-import backupRestore from './features/backup-restore.js';
 import backups from './features/backups.js';
 import calculator from './features/calculator.js';
 import cfGroupBuilder from './features/cf-group-builder.js';
@@ -55,7 +54,6 @@ const featureModules = [
   tagManage,
   upgrade,
   overview,
-  backupRestore,
   backups,
   profiles,
   profileQualitySizes,

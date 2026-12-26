@@ -66,7 +66,7 @@
                   <button type="button" class="btn btn-sm upi-action" :disabled="!!backupsBusy[inst.id] || instanceStatus[inst.id] !== 'connected'"
                           x-tt="instanceStatus[inst.id] !== 'connected' ? inst.name + ' is not reachable' : 'Save a backup of ' + inst.name + ' now'"
                           @click="backupNow(inst)" x-text="backupsBusy[inst.id] ? 'Backing up…' : 'Backup now'"></button>
-                  <button type="button" class="btn btn-sm upi-action" :disabled="instanceStatus[inst.id] !== 'connected'" @click="openRestoreModal(inst)">Restore</button>
+                  <button type="button" class="btn btn-sm upi-action" :disabled="instanceStatus[inst.id] !== 'connected'" @click="openRestore(inst)">Restore</button>
                 </div>
                 <template x-if="backupsOpen[activeAppType] === inst.id">
                   <div class="upi-body">

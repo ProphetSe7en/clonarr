@@ -1,0 +1,181 @@
+{{define "modals/restore-backup"}}
+  <!-- Restore from a backup: choose a backup, see what it changes, restore what is ticked -->
+  <div class="modal-overlay" x-show="rb.show" @keydown.escape.window="rb.show && !rb.busy && !confirmModal.show && rbClose()" x-cloak>
+    <div class="modal rb-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title-restore-backup" x-trap.noscroll.inert="rb.show">
+      <h2 id="modal-title-restore-backup" class="modal-title" x-text="'Restore ' + (rb.inst ? rb.inst.name : '')"></h2>
+
+      <!-- Step 1: which backup -->
+      <template x-if="rb.step === 'pick'">
+        <div class="rb-body">
+          <div class="rb-lead">Choose a backup. Nothing is written until you have seen what it changes and confirmed.</div>
+          <div class="rn-muted rb-empty" x-show="!rbBackups().length" x-text="backupsList[rb.inst?.type] ? 'No backups of ' + (rb.inst?.type === 'sonarr' ? 'Sonarr' : 'Radarr') + ' yet. Upload one, or save one with Backup now.' : 'Reading…'"></div>
+          <div class="rb-list">
+            <template x-for="b in rbBackups()" :key="b.path">
+              <button type="button" class="rb-pick" @click="rbChoose(b)" :disabled="rb.busy">
+                <span class="rb-pick-when" x-text="fmtDateTime(b.createdAt, { dateStyle: 'medium', timeStyle: 'short' })"></span>
+                <span class="rb-badge" :class="b.target.instanceId === rb.inst.id ? 'rb-badge-this' : 'rb-badge-other'"
+                      x-text="b.target.instanceId === rb.inst.id ? 'This instance' : (b.target.instanceName || 'Other instance')"></span>
+                <span class="rb-pick-what" x-text="backupKindText(b) + ' · ' + backupWhat(b)"></span>
+              </button>
+            </template>
+          </div>
+          <div class="rb-upload">
+            <label class="btn btn-sm">Upload a backup file<input type="file" accept=".json,application/json" class="sr-only" @change="rbUpload($event)" :disabled="rb.busy"></label>
+            <span class="rn-muted" x-show="rb.busy">Comparing with <span x-text="rb.inst?.name"></span>…</span>
+          </div>
+          <div class="rn-error" x-show="rb.error" x-text="rb.error"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn" @click="rbClose()" :disabled="rb.busy">Cancel</button>
+          </div>
+        </div>
+      </template>
+
+      <!-- Step 2: what it changes -->
+      <template x-if="rb.step === 'preview' && rb.preview">
+        <div class="rb-body">
+          <div class="rb-from">
+            From the backup of <strong x-text="rb.info.target.instanceName || 'an unnamed instance'"></strong>,
+            <span x-text="fmtDateTime(rb.info.createdAt, { dateStyle: 'medium', timeStyle: 'short' })"></span><span x-show="rb.info.clonarrVersion" x-text="' (clonarr ' + rb.info.clonarrVersion + ')'"></span>.
+            <button type="button" class="rb-link" @click="rb.step = 'pick'; rb.error = ''" :disabled="rb.busy">Choose another</button>
+          </div>
+          <div class="rb-warn" x-show="!rb.preview.sameInstance">This backup is from <strong x-text="rb.info.target.instanceName || 'another instance'"></strong>. You are restoring it onto <strong x-text="rb.inst.name"></strong>. Sync rules in it are not used.</div>
+          <div class="rb-lead">Ticked items are written to <span x-text="rb.inst.name"></span>. Items that are the same as now are not ticked. Nothing is removed unless you choose it at the bottom.</div>
+
+          <div class="rb-scroll">
+            <!-- Profiles -->
+            <template x-if="rb.preview.profiles.length">
+              <section class="rb-sec">
+                <div class="rb-sec-head">
+                  <span class="up-group-title">Quality profiles</span>
+                  <button type="button" class="rb-link" @click="rbAll('profiles', true)">All</button>
+                  <button type="button" class="rb-link" @click="rbAll('profiles', false)">None</button>
+                </div>
+                <template x-for="p in rb.preview.profiles" :key="p.name">
+                  <div class="rb-item" :class="{ 'rb-same': !rbChanges(p) }">
+                    <label class="rb-row">
+                      <input type="checkbox" x-model="rb.pick.profiles[p.name]">
+                      <span class="rb-name" x-text="p.name"></span>
+                      <span class="rb-status" :class="'rb-' + rbStatus(p)" x-text="rbStatusText(rbStatus(p))"></span>
+                    </label>
+                    <template x-if="p.managed">
+                      <div class="rb-modes">
+                        <label class="rb-mode">
+                          <input type="radio" value="rule" x-model="rb.pick.modes[p.name]" :disabled="!!p.managed.willError">
+                          <span><strong x-text="p.managed.ruleNow ? 'With its sync rule' : 'Create its sync rule again'"></strong>: your settings from then, on today's guide. If TRaSH changed a score or a format since, the new one is used.</span>
+                        </label>
+                        <label class="rb-mode">
+                          <input type="radio" value="exact" x-model="rb.pick.modes[p.name]">
+                          <span><strong>Exactly as in the backup</strong><span x-show="p.ruleHere">, and turn off auto-sync for its rule so it is not overwritten</span><span x-show="!p.managed.ruleNow && !p.ruleHere">, without a sync rule</span>.</span>
+                        </label>
+                        <div class="rn-error rb-note" x-show="p.managed.willError" x-text="'The sync rule from the backup cannot be used now: ' + p.managed.willError"></div>
+                      </div>
+                    </template>
+                    <div class="rb-note" x-show="!p.managed && p.ruleHere">A sync rule here syncs this profile. Restoring it turns off auto-sync for that rule, so its next sync does not undo the restore.</div>
+                    <div class="rb-note" x-show="rbMode(p) === 'rule' && !p.managed.profileNow">The profile is no longer in <span x-text="rb.inst.name"></span>; the sync creates it again.</div>
+                    <ul class="rb-diff" x-show="rbLines(p).length">
+                      <template x-for="(l, i) in rbLines(p).slice(0, rb.more[p.name] ? 500 : 6)" :key="i"><li x-text="l"></li></template>
+                      <li x-show="rbLines(p).length > 6 && !rb.more[p.name]"><button type="button" class="rb-link" @click="rb.more = { ...rb.more, [p.name]: true }" x-text="'Show ' + (rbLines(p).length - 6) + ' more'"></button></li>
+                    </ul>
+                  </div>
+                </template>
+              </section>
+            </template>
+
+            <!-- Custom formats -->
+            <template x-if="rb.preview.formats.length">
+              <section class="rb-sec">
+                <div class="rb-sec-head">
+                  <span class="up-group-title">Custom formats</span>
+                  <span class="rn-muted" x-text="rbFormatCounts()"></span>
+                  <button type="button" class="rb-link" @click="rbAll('formats', true)">All that differ</button>
+                  <button type="button" class="rb-link" @click="rbAll('formats', false)">None</button>
+                  <button type="button" class="rb-link" @click="rb.showSame = !rb.showSame" x-text="rb.showSame ? 'Hide the same' : 'Show the same'"></button>
+                </div>
+                <div class="rb-note rb-cf-note" x-show="rbRuleModeTicked() && rbSelection().formats.length">Profiles restored with their sync rule are synced after the formats are written, and write the guide's version of the TRaSH formats they use.</div>
+                <div class="rb-cf-grid">
+                  <template x-for="f in rb.preview.formats.filter(f => rb.showSame || f.status !== 'same')" :key="f.name">
+                    <label class="rb-row rb-cf" :class="{ 'rb-same': f.status === 'same' }">
+                      <input type="checkbox" x-model="rb.pick.formats[f.name]">
+                      <span class="rb-name" x-text="f.name"></span>
+                      <span class="rb-status" :class="'rb-' + f.status" x-text="rbStatusText(f.status)"></span>
+                    </label>
+                  </template>
+                </div>
+              </section>
+            </template>
+
+            <!-- Naming -->
+            <template x-if="rb.preview.naming">
+              <section class="rb-sec">
+                <label class="rb-row" :class="{ 'rb-same': rb.preview.naming.status === 'same' }">
+                  <input type="checkbox" x-model="rb.pick.naming">
+                  <span class="rb-name up-group-title">Naming</span>
+                  <span class="rb-status" :class="'rb-' + rb.preview.naming.status" x-text="rbStatusText(rb.preview.naming.status)"></span>
+                </label>
+                <ul class="rb-diff" x-show="(rb.preview.naming.diff || []).length"><template x-for="(l, i) in rb.preview.naming.diff || []" :key="i"><li x-text="l"></li></template></ul>
+                <div class="rb-note" x-show="rb.preview.namingAutoSync && rb.pick.naming">Naming auto-sync is on for <span x-text="rb.inst.name"></span>. Its next run writes the guide's naming again for the formats it follows; turn it off under Naming to keep this.</div>
+              </section>
+            </template>
+
+            <!-- Quality sizes -->
+            <template x-if="rb.preview.sizes">
+              <section class="rb-sec">
+                <label class="rb-row" :class="{ 'rb-same': rb.preview.sizes.status === 'same' }">
+                  <input type="checkbox" x-model="rb.pick.sizes">
+                  <span class="rb-name up-group-title">Quality sizes</span>
+                  <span class="rb-status" :class="'rb-' + rb.preview.sizes.status" x-text="rbStatusText(rb.preview.sizes.status)"></span>
+                </label>
+                <ul class="rb-diff" x-show="(rb.preview.sizes.diff || []).length"><template x-for="(l, i) in rb.preview.sizes.diff || []" :key="i"><li x-text="l"></li></template></ul>
+                <div class="rb-note" x-show="(rb.preview.sizeRules || []).length && rb.pick.sizes" x-text="'The sync rules of ' + (rb.preview.sizeRules || []).join(', ') + ' follow a quality size set, which their next sync writes again.'"></div>
+                <div class="rb-note" x-show="rb.preview.sizeAutoSync && rb.pick.sizes">Quality size auto-sync is on for <span x-text="rb.inst.name"></span>, so the guide's sizes are written again after the next TRaSH update. Turn it off under Quality sizes to keep these.</div>
+              </section>
+            </template>
+
+            <!-- Remove -->
+            <template x-if="rb.preview.removable.length">
+              <section class="rb-sec rb-remove">
+                <button type="button" class="rb-link" @click="rb.showRemove = !rb.showRemove" x-text="(rb.showRemove ? 'Hide' : 'Also remove custom formats that are not in this backup') + ' (' + rb.preview.removable.length + ')'"></button>
+                <template x-if="rb.showRemove">
+                  <div>
+                    <div class="rb-note">Ticked formats are deleted from <span x-text="rb.inst.name"></span>, and from every profile that uses them.</div>
+                    <template x-for="f in rb.preview.removable" :key="f.name">
+                      <div>
+                        <label class="rb-row">
+                          <input type="checkbox" x-model="rb.pick.remove[f.name]">
+                          <span class="rb-name" x-text="f.name"></span>
+                        </label>
+                        <div class="rb-note rb-warn-text" x-show="rbUsedBy(f).length" x-text="'Scored in ' + rbUsedBy(f).join(', ') + ', which this restore does not write'"></div>
+                      </div>
+                    </template>
+                  </div>
+                </template>
+              </section>
+            </template>
+          </div>
+
+          <div class="rn-error" x-show="rb.error" x-text="rb.error"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn" @click="rbClose()" :disabled="rb.busy">Cancel</button>
+            <button type="button" class="btn btn-primary" @click="rbApply()" :disabled="rb.busy || !rbCount()"
+                    x-text="rb.busy ? 'Restoring…' : (rbCount() ? 'Restore ' + rbCount() + (rbCount() === 1 ? ' item' : ' items') : 'Nothing ticked')"></button>
+          </div>
+        </div>
+      </template>
+
+      <!-- Step 3: what happened -->
+      <template x-if="rb.step === 'done' && rb.result">
+        <div class="rb-body">
+          <div class="rb-lead" x-text="rb.result.errors.length ? (rb.result.done.length ? 'Restored, with problems:' : 'Nothing could be restored:') : 'Restored.'"></div>
+          <ul class="rb-diff rb-errors" x-show="rb.result.errors.length"><template x-for="(l, i) in rb.result.errors" :key="i"><li x-text="l"></li></template></ul>
+          <div class="rb-scroll" x-show="rb.result.done.length">
+            <ul class="rb-diff"><template x-for="(l, i) in rb.result.done" :key="i"><li x-text="l"></li></template></ul>
+          </div>
+          <div class="rb-note" x-show="rb.result.safety" x-text="'To undo, restore the backup taken ' + fmtDateTime(rb.result.safety?.createdAt, { dateStyle: 'medium', timeStyle: 'short' }) + ' (Before a restore).'"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-primary" @click="rbClose()">Done</button>
+          </div>
+        </div>
+      </template>
+    </div>
+  </div>
+{{end}}

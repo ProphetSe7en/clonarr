@@ -111,4 +111,4 @@ Every search goes to all the indexers of the instance, and many indexers limit s
 
 ## Before you clean up
 
-**Tools > Maintenance** can back up the custom formats and profiles of an instance to a file and restore them. Take a backup before you use the cleanup tools there, such as deleting unused custom formats.
+**Tools > Maintenance > Backup & Restore** saves backups of each instance (quality profiles, custom formats, naming, quality sizes and the sync rules for them) and restores them, showing first what a restore changes. Take a backup before you use the cleanup tools there, such as deleting unused custom formats.
