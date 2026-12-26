@@ -18,7 +18,7 @@
                  destructive cleanup ops on this page should require an
                  explicit "I'm acting on this instance" choice rather than
                  inheriting a picker selection the user made elsewhere. -->
-            <div class="media-mgmt-header">
+            <div class="media-mgmt-header" x-show="getMaintenanceTab(activeAppType) !== 'backup'">
               <span class="media-mgmt-app-tag" x-text="activeAppType === 'sonarr' ? 'SONARR' : 'RADARR'"></span>
               <span class="media-mgmt-instance-label">Instance:</span>
               <select class="input media-mgmt-instance-select"
@@ -46,20 +46,61 @@
             <!-- ============================================================
                  Backup & Restore sub-tab
                  ============================================================ -->
-            <div x-show="getMaintenanceTab(activeAppType) === 'backup'">
-              <template x-if="maintenanceInstance && maintenanceInstance.type === activeAppType">
-                <div class="card" style="padding:16px;margin-bottom:12px">
-                  <div style="font-size:14px;font-weight:600;color:var(--text-primary);margin-bottom:4px">Backup &amp; Restore</div>
-                  <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;line-height:1.5">Download instance profiles and custom formats as JSON, or restore from a previous backup. Backups are a safe point-in-time snapshot - make one before any destructive cleanup action.</div>
-                  <div style="display:flex;gap:8px">
-                    <button class="btn btn-sm btn-primary" :disabled="instanceStatus[maintenanceInstance.id] !== 'connected'" @click="openBackupModal(maintenanceInstance)" x-tt="instanceStatus[maintenanceInstance.id] !== 'connected' ? maintenanceInstance.name + ' is not reachable — start it to back up' : 'Download this instance\'s profiles and custom formats'">Backup</button>
-                    <button class="btn btn-sm" :disabled="instanceStatus[maintenanceInstance.id] !== 'connected'" @click="openRestoreModal(maintenanceInstance)" x-tt="instanceStatus[maintenanceInstance.id] !== 'connected' ? maintenanceInstance.name + ' is not reachable — start it to restore' : 'Restore profiles and custom formats from a backup'">Restore</button>
-                  </div>
-                  <div x-show="instanceStatus[maintenanceInstance.id] === 'failed'" style="margin-top:8px;font-size:12px;color:var(--accent-orange)" x-cloak>&#9888; <span x-text="maintenanceInstance.name"></span> is offline — backup and restore need a running instance.</div>
+            <div x-show="getMaintenanceTab(activeAppType) === 'backup'"
+                 x-effect="if (currentSection === 'maintenance' && getMaintenanceTab(activeAppType) === 'backup') loadBackups(activeAppType)">
+              <div class="bk-intro">Each backup holds the instance's quality profiles, custom formats, naming and quality sizes, and clonarr's sync rules for its profiles. Backups are saved in clonarr's backups folder (<code>/config/backups</code>), the newest 10 for each instance. Movies, series, history, indexers and download clients are not in them; <span x-text="activeAppType === 'sonarr' ? 'Sonarr' : 'Radarr'"></span>'s own backup covers those.</div>
+              <div class="rn-error" x-show="backupsError[activeAppType]" x-text="'Could not read the backups: ' + backupsError[activeAppType]"></div>
+
+              <template x-for="inst in instancesOfType(activeAppType)" :key="inst.id">
+              <div class="upi-card bk-card" :class="{ open: backupsOpen[activeAppType] === inst.id }">
+                <div class="upi-row">
+                  <button type="button" class="upi-head bk-head" @click="backupToggle(inst)" :aria-expanded="backupsOpen[activeAppType] === inst.id ? 'true' : 'false'">
+                    <svg class="up-fold-chev" :class="{ open: backupsOpen[activeAppType] === inst.id }" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+                    <span class="upi-name" x-text="inst.name"></span>
+                    <span class="upi-cell">
+                      <span x-text="backupRowLast(inst)[0]"></span>
+                      <span class="upi-sub" x-show="backupRowLast(inst)[1]" x-text="backupRowLast(inst)[1]"></span>
+                    </span>
+                    <span class="upi-cell upi-sub" x-text="backupsList[activeAppType] ? backupsOf(inst.id).length + ' kept' : ''"></span>
+                  </button>
+                  <button type="button" class="btn btn-sm upi-action" :disabled="!!backupsBusy[inst.id] || instanceStatus[inst.id] !== 'connected'"
+                          x-tt="instanceStatus[inst.id] !== 'connected' ? inst.name + ' is not reachable' : 'Save a backup of ' + inst.name + ' now'"
+                          @click="backupNow(inst)" x-text="backupsBusy[inst.id] ? 'Backing up…' : 'Backup now'"></button>
+                  <button type="button" class="btn btn-sm upi-action" :disabled="instanceStatus[inst.id] !== 'connected'" @click="openRestoreModal(inst)">Restore</button>
                 </div>
+                <template x-if="backupsOpen[activeAppType] === inst.id">
+                  <div class="upi-body">
+                    <div class="rn-muted bk-empty" x-show="!backupsOf(inst.id).length">No backups of this instance yet.</div>
+                    <template x-for="b in backupsOf(inst.id)" :key="b.path">
+                      <div class="bk-file">
+                        <span class="bk-when" x-text="fmtDateTime(b.createdAt, { dateStyle: 'medium', timeStyle: 'short' })"></span>
+                        <span class="bk-kind" x-text="backupKindText(b)"></span>
+                        <span class="bk-what" x-text="backupWhat(b)"></span>
+                        <span class="bk-ver upi-sub" x-text="b.clonarrVersion ? 'clonarr ' + b.clonarrVersion : ''"></span>
+                        <button type="button" class="btn btn-sm" @click="backupDownload(b)">Download</button>
+                        <button type="button" class="btn btn-sm bk-del" @click="backupDelete(b)" :aria-label="'Delete the backup from ' + fmtDateTime(b.createdAt, { dateStyle: 'medium', timeStyle: 'short' })">Delete</button>
+                      </div>
+                    </template>
+                  </div>
+                </template>
+              </div>
               </template>
-              <template x-if="!maintenanceInstance || maintenanceInstance.type !== activeAppType">
-                <div class="card" style="padding:16px;color:var(--text-muted);font-size:13px">Select an instance above to enable Backup &amp; Restore.</div>
+
+              <template x-if="backupsOther().length">
+                <div class="card bk-other">
+                  <div class="up-group-title">Other backups</div>
+                  <div class="rn-muted bk-other-note">Of an instance that is not here any more, from another clonarr, or put in the backups folder by hand.</div>
+                  <template x-for="b in backupsOther()" :key="b.path">
+                    <div class="bk-file">
+                      <span class="bk-when" x-text="b.createdAt ? fmtDateTime(b.createdAt, { dateStyle: 'medium', timeStyle: 'short' }) : 'Unknown date'"></span>
+                      <span class="bk-kind" x-text="(b.target.instanceName || 'Unnamed') + ' · ' + backupKindText(b)"></span>
+                      <span class="bk-what" x-text="backupWhat(b)"></span>
+                      <span class="bk-ver upi-sub" x-text="b.path"></span>
+                      <button type="button" class="btn btn-sm" @click="backupDownload(b)">Download</button>
+                      <button type="button" class="btn btn-sm bk-del" @click="backupDelete(b)">Delete</button>
+                    </div>
+                  </template>
+                </div>
               </template>
             </div>
 

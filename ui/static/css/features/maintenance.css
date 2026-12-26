@@ -1,1 +1,23 @@
 /* Maintenance styles live mostly in shared components and modal-specific inline layout for now. */
+
+/* Backup & Restore: one row per instance (the Upgrade Search row look) */
+.bk-intro { font-size: 13px; color: var(--text-muted); line-height: 1.5; margin-bottom: 14px; max-width: 900px; }
+.bk-intro code { font-size: 12px; }
+.upi-head.bk-head { grid-template-columns: 18px minmax(120px, 200px) minmax(0, 1fr) auto; }
+.bk-file { display: grid; grid-template-columns: 170px 130px minmax(0, 1fr) auto auto auto; align-items: center; gap: 10px; padding: 7px 0; font-size: 12.5px; border-top: 1px solid var(--border-muted); }
+.bk-file:first-child { border-top: 0; }
+.bk-when { color: var(--text-primary); white-space: nowrap; }
+.bk-kind { color: var(--text-muted); }
+.bk-what { min-width: 0; overflow-wrap: anywhere; }
+.bk-ver { white-space: nowrap; }
+.bk-empty { padding: 10px 0; font-size: 13px; }
+.bk-del { color: var(--accent-red-soft); }
+.bk-del:hover { border-color: var(--accent-red-strong); }
+.bk-other { padding: 14px 16px; margin-top: 6px; }
+.bk-other-note { font-size: 12px; margin: 2px 0 8px; }
+@media (max-width: 900px) {
+  .upi-head.bk-head { grid-template-columns: 18px 1fr; }
+  .upi-head.bk-head .upi-cell { grid-column: 2; }
+  .bk-file { grid-template-columns: 1fr auto auto; }
+  .bk-file .bk-kind, .bk-file .bk-what, .bk-file .bk-ver { grid-column: 1; }
+}

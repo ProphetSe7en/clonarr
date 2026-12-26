@@ -64,6 +64,8 @@ type App struct {
 	// Library keeps clonarr's own record of each instance's library (the
 	// rename log among it).
 	Library *LibraryStore
+	// Backups keeps the backups of Radarr and Sonarr instances on disk.
+	Backups *BackupStore
 	CleanupEvents  []CleanupEvent
 	CleanupMu      sync.Mutex
 	AutoSyncEvents []AutoSyncEvent

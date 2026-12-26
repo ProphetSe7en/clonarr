@@ -120,8 +120,14 @@ export default {
       if (!file) return;
       try {
         const text = await file.text();
-        const data = JSON.parse(text);
+        let data = JSON.parse(text);
         if (!data._clonarrBackup) { this.showToast('Not a valid Clonarr backup file', 'error', 8000); return; }
+        // A backup saved on disk (Backup now): the same profiles and custom
+        // formats, under sections.
+        if (data.schemaVersion >= 2 && data.target && data.sections) {
+          data = { _clonarrBackup: true, instanceType: data.target.type, instanceName: data.target.instanceName,
+            profiles: data.sections.qualityProfiles || [], customFormats: data.sections.customFormats || [] };
+        }
         if (data.instanceType !== this.restoreInstance.type) {
           this.showToast(`Type mismatch: backup is ${data.instanceType} but instance is ${this.restoreInstance.type}`, 'error', 8000);
           return;

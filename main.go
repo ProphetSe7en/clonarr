@@ -146,6 +146,7 @@ func main() {
 		RenameScans:   core.NewRenameScanner(),
 		UpgradeRuns:   core.NewUpgradeRunner(),
 		Library:       core.NewLibraryStore(configDir),
+		Backups:       core.NewBackupStore(configDir),
 	}
 
 	// Wire up changelog notification callback
