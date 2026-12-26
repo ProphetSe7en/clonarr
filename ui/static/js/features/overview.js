@@ -402,6 +402,11 @@ export default {
         catch (e) { out.plan = null; out.planError = e.status === 409 ? 'setup' : errText(e); }
         out.planFor = planFor;
         out.planAt = Date.now();
+        // Reading the plan can find when a turn going since before this
+        // version began; read the state again to show its count.
+        if (out.plan && out.state && !out.state.turnStarted) {
+          try { out.state = await getJSON('/api/instances/' + encodeURIComponent(id) + '/upgrade/state'); } catch (e) { /* keep the first */ }
+        }
       }
       if (this.ovEpoch(id) !== epoch) return;
       this.ovUp = { ...this.ovUp, [id]: out };

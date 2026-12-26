@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -75,5 +76,58 @@ func TestUpgradeTurnUpgraded(t *testing.T) {
 	}
 	if n, _ := s.UpgradeTurnUpgraded(id, at(5)); n != 1 {
 		t.Errorf("from a later start: %d, want 1", n)
+	}
+}
+
+// A turn's start is found from the latest Upgrade Search search of each
+// item searched this turn; older searches, other items and other sources
+// do not count.
+func TestUpgradeTurnBegan(t *testing.T) {
+	s := NewLibraryStore(t.TempDir())
+	id := "abc123"
+	if _, err := s.ConfirmIdentity(id, LibraryIdentity{AppType: "radarr", URL: "http://a", Key: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	at := func(h int) time.Time { return base.Add(time.Duration(h) * time.Hour) }
+	search := func(t0 time.Time, item int, src, run string) LibraryEvent {
+		return LibraryEvent{Time: t0, Kind: LibraryEventSearch, Source: src, RunID: run, Item: item, Key: fmt.Sprintf("s:%d:%s", item, t0)}
+	}
+	events := []LibraryEvent{
+		search(at(0), 1, LibrarySourceClonarr, "upgrade-1"), // last turn
+		search(at(5), 1, LibrarySourceClonarr, "upgrade-5"),
+		search(at(3), 2, LibrarySourceClonarr, "upgrade-3"),
+		search(at(1), 3, LibrarySourceClonarr, "upgrade-1"), // not tagged now
+		search(at(2), 2, LibrarySourceArr, ""),
+	}
+	if _, err := s.AppendEvents(id, events, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	began, ok, err := s.UpgradeTurnBegan(id, []int{1, 2}, nil)
+	if err != nil || !ok || !began.Equal(at(3).Add(-time.Minute)) {
+		t.Fatalf("began %v %v %v, want %v", began, ok, err, at(3).Add(-time.Minute))
+	}
+	if _, ok, _ := s.UpgradeTurnBegan(id, nil, nil); ok {
+		t.Error("nothing tagged: no start")
+	}
+	if _, ok, _ := s.UpgradeTurnBegan(id, []int{9}, nil); ok {
+		t.Error("no search of the tagged item: no start")
+	}
+	// Item 3 is not searched this turn, at hour 1: a tag on an item last
+	// searched before that (item 4, at hour 0, from an older turn) does
+	// not pull the start back.
+	if _, err := s.AppendEvents(id, []LibraryEvent{search(at(0), 4, LibrarySourceClonarr, "upgrade-1")}, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if began, ok, _ := s.UpgradeTurnBegan(id, []int{1, 2, 4}, []int{3}); !ok || !began.Equal(at(3).Add(-time.Minute)) {
+		t.Errorf("a stale tag moved the start: %v %v", began, ok)
+	}
+	if b, _, _ := s.UpgradeTurnBegan(id, []int{1, 2, 4}, nil); !b.Equal(at(0).Add(-time.Minute)) {
+		t.Errorf("without the bound the stale tag counts (test check): %v", b)
+	}
+	// Every tagged search older than a search of something not searched
+	// this turn: no start.
+	if _, ok, _ := s.UpgradeTurnBegan(id, []int{4}, []int{3}); ok {
+		t.Error("only a stale tag: no start")
 	}
 }

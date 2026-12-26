@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -410,6 +411,43 @@ func (ur *UpgradeRunner) Forget(instanceID string) {
 	delete(ur.work, instanceID)
 }
 
+// FillTurnStart sets, from a plan just read, the start of a turn that
+// began before clonarr kept it, so the whole turn counts without waiting
+// for the next run. It does nothing while a run or grab follow-up works,
+// when the start is known or the turn has ended, when the plan starts a
+// new turn, or when the instance has no library folder or is gone.
+func (ur *UpgradeRunner) FillTurnStart(instanceID string, plan *UpgradePlan, store *LibraryStore, alive func() bool) error {
+	if plan == nil || store == nil || plan.StartsOver || len(plan.Tagged) == 0 {
+		return nil
+	}
+	lk := ur.workLock(instanceID)
+	if !lk.TryLock() {
+		return nil
+	}
+	defer lk.Unlock()
+	if alive != nil && !alive() {
+		return nil
+	}
+	dir, err := store.instanceDir(instanceID)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(dir); err != nil {
+		return nil
+	}
+	st, err := store.UpgradeStateFor(instanceID)
+	if err != nil || st.TurnStarted != nil || st.TurnEnded {
+		return err
+	}
+	began, ok, err := store.UpgradeTurnBegan(instanceID, plan.Tagged, plan.NotSearched)
+	if err != nil || !ok {
+		return err
+	}
+	began = began.UTC()
+	st.TurnStarted = &began
+	return store.SetUpgradeState(instanceID, st)
+}
+
 // TryExclusive holds the instance against runs and grab follow-ups, for
 // work on its library folder such as an identity check. ok is false while
 // one of them is working; unlock must be called when ok.
@@ -723,6 +761,12 @@ func (r *upgradeRunner) do() error {
 	// save leaves the tags and the old start as they were.
 	if plan.StartsOver || r.state.TurnEnded || r.state.TurnStarted == nil {
 		t := r.now().UTC()
+		// A turn going since before its start was kept: from its searches.
+		if !plan.StartsOver && !r.state.TurnEnded {
+			if began, ok, err := r.store.UpgradeTurnBegan(r.instanceID, plan.Tagged, plan.NotSearched); err == nil && ok {
+				t = began.UTC()
+			}
+		}
 		r.state.TurnStarted = &t
 		r.state.TurnEnded = false
 		if err := r.save(); err != nil {

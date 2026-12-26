@@ -105,3 +105,53 @@ func (s *LibraryStore) UpgradeTurnUpgraded(instanceID string, since time.Time) (
 	}
 	return len(items), nil
 }
+
+// UpgradeTurnBegan finds when a turn that began before clonarr kept its
+// start began. Each item with the search tag was searched this turn, so its
+// latest Upgrade Search search is in it; each item without the tag, not
+// begun and with no failed search was not, so its latest search came
+// before the turn. The start is
+// the earliest search of the first kind that is later than every search of
+// the second, less a minute for the Arr's clock. The second bound leaves
+// out most tags older than the turn (an item tagged without a search,
+// tagged by hand, or kept from a turn it left the pool in), though not when
+// no untagged item was searched after them. ok is false when no search
+// fits.
+func (s *LibraryStore) UpgradeTurnBegan(instanceID string, tagged, notSearched []int) (time.Time, bool, error) {
+	if len(tagged) == 0 {
+		return time.Time{}, false, nil
+	}
+	events, err := s.ListEvents(instanceID, time.Time{}, LibraryEventSearch)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	kind := map[int]int{}
+	for _, id := range tagged {
+		kind[id] = 1
+	}
+	for _, id := range notSearched {
+		kind[id] = 2
+	}
+	latest := map[int]time.Time{}
+	for _, e := range events {
+		if kind[e.Item] != 0 && e.Source == LibrarySourceClonarr && strings.HasPrefix(e.RunID, "upgrade-") && e.Time.After(latest[e.Item]) {
+			latest[e.Item] = e.Time
+		}
+	}
+	var before time.Time
+	for id, t := range latest {
+		if kind[id] == 2 && t.After(before) {
+			before = t
+		}
+	}
+	var began time.Time
+	for id, t := range latest {
+		if kind[id] == 1 && t.After(before) && (began.IsZero() || t.Before(began)) {
+			began = t
+		}
+	}
+	if began.IsZero() {
+		return time.Time{}, false, nil
+	}
+	return began.Add(-time.Minute), true, nil
+}

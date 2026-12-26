@@ -1189,3 +1189,79 @@ func TestUpgradeRunOneRunTurnsCountTheirUpgrades(t *testing.T) {
 		t.Errorf("the ended turn's upgrade should count: %d %v", n, err)
 	}
 }
+
+// A turn going since before its start was kept gets it from the searches
+// of what is tagged: from a plan read, or else from the next run.
+func TestUpgradeTurnStartFilledForATurnGoing(t *testing.T) {
+	h := newUpgradeHarness(t)
+	ident := LibraryIdentity{AppType: "radarr", URL: "http://a", Key: "k"}
+	if _, err := h.store.ConfirmIdentity("inst", ident); err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo", "Charlie", "Delta")
+	s := UpgradeSettings{Count: 1}
+	r1 := h.run(f, s)
+	h.run(f, s)
+	h.mu.Lock()
+	_, err := h.store.AppendEvents("inst", h.events, time.Time{})
+	h.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	forget := func() {
+		st, _ := h.store.UpgradeStateFor("inst")
+		st.TurnStarted, st.TurnEnded = nil, false
+		if err := h.store.SetUpgradeState("inst", st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(what string) {
+		st, _ := h.store.UpgradeStateFor("inst")
+		if st.TurnStarted == nil || st.TurnStarted.After(r1.Started) || st.TurnStarted.Before(r1.Started.Add(-2*time.Minute)) {
+			t.Errorf("%s: turn start %v, want about a minute before run 1 (%v)", what, st.TurnStarted, r1.Started)
+		}
+	}
+
+	// From a plan read.
+	forget()
+	st, _ := h.store.UpgradeStateFor("inst")
+	plan, err := UpgradePlanFor(f, "radarr", s.Normalize(), time.Now().UTC(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Tagged) != 2 {
+		t.Fatalf("tagged: %v", plan.Tagged)
+	}
+	if err := h.ur.FillTurnStart("inst", plan, h.store, nil); err != nil {
+		t.Fatal(err)
+	}
+	want("plan")
+
+	// A known start is left alone.
+	known := time.Now().UTC()
+	st, _ = h.store.UpgradeStateFor("inst")
+	st.TurnStarted = &known
+	_ = h.store.SetUpgradeState("inst", st)
+	_ = h.ur.FillTurnStart("inst", plan, h.store, nil)
+	if st, _ := h.store.UpgradeStateFor("inst"); !st.TurnStarted.Equal(known) {
+		t.Errorf("a known start was changed: %v", st.TurnStarted)
+	}
+
+	// From the next run.
+	forget()
+	h.run(f, s)
+	want("run")
+}
+
+// An item whose search failed this turn is not counted as unsearched, so
+// it cannot raise the bound on the turn's start.
+func TestUpgradePlanNotSearchedLeavesOutFailed(t *testing.T) {
+	f := newFakeUpgradeArr("radarr", "Alpha", "Bravo")
+	plan, err := UpgradePlanFor(f, "radarr", UpgradeSettings{Count: 1}.Normalize(), time.Now().UTC(), UpgradeState{Fails: map[int]int{1: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.NotSearched) != 1 || plan.NotSearched[0] != 2 {
+		t.Errorf("not searched: %v, want [2]", plan.NotSearched)
+	}
+}

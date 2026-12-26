@@ -288,6 +288,11 @@ func (s *Server) upgradePlanJobFor(inst core.Instance, set core.UpgradeSettings,
 		}()
 		client := core.NewArrClientFor(inst, s.Core.HTTPClient).WithLongReads()
 		j.plan, j.err = core.UpgradePlanShowing(client, inst.Type, set, time.Now().UTC(), st, j.progress)
+		if j.err == nil {
+			if err := s.Core.UpgradeRuns.FillTurnStart(inst.ID, j.plan, s.Core.Library, s.upgradeAlive(inst)); err != nil {
+				log.Printf("upgrade: could not set when the turn of %s began: %v", inst.Name, err)
+			}
+		}
 	}()
 	return j
 }
