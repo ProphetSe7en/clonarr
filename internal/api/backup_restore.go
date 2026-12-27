@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"time"
 
 	"clonarr/internal/core"
@@ -90,18 +91,28 @@ func planLines(p core.SyncPlan) []string {
 	if p.CreateProfile {
 		out = append(out, "Creates the profile again")
 	}
+	// The plan's order is not stable between runs, so each group is sorted
+	// by name and the preview reads the same every time it is opened.
+	cfs := []string{}
 	for _, a := range p.CFActions {
 		switch a.Action {
 		case "create":
-			out = append(out, "Adds custom format "+a.Name)
+			cfs = append(cfs, "Adds custom format "+a.Name)
 		case "update":
-			out = append(out, "Updates custom format "+a.Name)
+			cfs = append(cfs, "Updates custom format "+a.Name)
 		}
 	}
+	sort.Strings(cfs)
+	out = append(out, cfs...)
+	scores := []core.ScoreAction{}
 	for _, a := range p.ScoreActions {
 		if a.Action != "unchanged" && a.OldScore != a.NewScore {
-			out = append(out, fmt.Sprintf("%s: %d → %d", a.CFName, a.OldScore, a.NewScore))
+			scores = append(scores, a)
 		}
+	}
+	sort.SliceStable(scores, func(i, j int) bool { return scores[i].CFName < scores[j].CFName })
+	for _, a := range scores {
+		out = append(out, fmt.Sprintf("%s: %d → %d", a.CFName, a.OldScore, a.NewScore))
 	}
 	out = append(out, p.QualityPreview...)
 	out = append(out, p.SettingsPreview...)
