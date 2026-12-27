@@ -60,11 +60,11 @@
                     <template x-if="p.managed">
                       <div class="rb-modes">
                         <label class="rb-mode">
-                          <input type="radio" value="rule" :name="'rb-mode-' + p.name" x-model="rb.pick.modes[p.name]" :disabled="!!p.managed.willError">
+                          <input type="radio" value="rule" :name="'rb-mode-' + p.name" :checked="rb.pick.modes[p.name] === 'rule'" @change="rbSetMode(p, 'rule')" :disabled="!!p.managed.willError">
                           <span><strong x-text="p.managed.ruleNow ? 'With its sync rule' : 'Create its sync rule again'"></strong>: your settings from then, on today's guide. If TRaSH changed a score or a format since, the new one is used.</span>
                         </label>
                         <label class="rb-mode">
-                          <input type="radio" value="exact" :name="'rb-mode-' + p.name" x-model="rb.pick.modes[p.name]">
+                          <input type="radio" value="exact" :name="'rb-mode-' + p.name" :checked="rb.pick.modes[p.name] === 'exact'" @change="rbSetMode(p, 'exact')">
                           <span><strong>Exactly as in the backup</strong><span x-show="p.ruleHere">, and turn off auto-sync for its rule so it is not overwritten</span><span x-show="!p.managed.ruleNow && !p.ruleHere">, without a sync rule</span>.</span>
                         </label>
                         <div class="rn-error rb-note" x-show="p.managed.willError" x-text="'The sync rule from the backup cannot be used now: ' + p.managed.willError"></div>

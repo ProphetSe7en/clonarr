@@ -427,8 +427,11 @@ export default {
         const p = data.preview;
         const pick = { formats: {}, profiles: {}, modes: {}, naming: false, sizes: false, remove: {} };
         for (const f of p.formats) pick.formats[f.name] = f.status !== 'same';
+        // A backup taken before a restore is there to undo it, so its
+        // profiles go back exactly as they were, not onto today's guide.
+        const undo = data.backup && data.backup.kind === 'before-restore';
         for (const pr of p.profiles) {
-          pick.modes[pr.name] = pr.managed && pr.managed.ruleNow && !pr.managed.willError ? 'rule' : 'exact';
+          pick.modes[pr.name] = !undo && pr.managed && pr.managed.ruleNow && !pr.managed.willError ? 'rule' : 'exact';
         }
         rb.info = data.backup;
         rb.preview = p;
@@ -459,6 +462,12 @@ export default {
     },
     rbChanges(p) {
       return this.rbStatus(p) !== 'same';
+    },
+    // Choosing how to restore a profile ticks it when that way changes it,
+    // and unticks it when it would change nothing.
+    rbSetMode(p, mode) {
+      this.rb.pick.modes = { ...this.rb.pick.modes, [p.name]: mode };
+      this.rb.pick.profiles = { ...this.rb.pick.profiles, [p.name]: this.rbChanges(p) };
     },
     rbStatusText(s) {
       return { added: 'Not in the Arr now', changed: 'Differs', same: 'Same as now' }[s] || '';
