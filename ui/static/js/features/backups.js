@@ -454,11 +454,11 @@ export default {
     // would do now, else how the file differs from the Arr.
     // Undoing a restore also lists how the sync rule goes back.
     rbLines(p) {
-      if (this.rbMode(p) === 'rule') return p.managed.will || [];
+      if (this.rbMode(p) === 'rule') return (p.managed.will || []).concat(p.managed.rule || []);
       return (p.diff || []).concat((p.managed && p.managed.back) || []);
     },
     rbStatus(p) {
-      if (this.rbMode(p) === 'rule') return !p.managed.profileNow ? 'added' : ((p.managed.will || []).length ? 'changed' : 'same');
+      if (this.rbMode(p) === 'rule') return !p.managed.profileNow ? 'added' : (this.rbLines(p).length ? 'changed' : 'same');
       if (p.status === 'same' && p.managed && (p.managed.back || []).length) return 'changed';
       return p.status;
     },

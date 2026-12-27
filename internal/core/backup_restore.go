@@ -44,6 +44,9 @@ type RestoreManaged struct {
 	WillError string   `json:"willError,omitempty"`
 	// Enabled is the rule's auto-sync setting in the backup.
 	Enabled bool `json:"enabled"`
+	// Rule lists what restoring with the rule changes in the rule itself:
+	// its auto-sync setting, or the rule created again.
+	Rule []string `json:"rule,omitempty"`
 	// Back lists, when the restore undoes an earlier one, how the rule
 	// now differs from the rule in the backup, which an exact restore
 	// puts back.
@@ -484,6 +487,7 @@ func PlanArrRestore(c BackupArrReader, inst Instance, cfg Config, b *BackupFile)
 					}
 				}
 				m.RuleNow = m.onTarget != "" || m.ruleHere
+				m.Rule = ruleModeLines(cfg.AutoSync.Rules, inst.ID, r, m.onTarget, m.ruleHere)
 				m.request = restoreRuleRequest(r, inst, rp.targetID, bp.Name, then, now)
 				if p.Undo {
 					m.Back = ruleBackLines(cfg.AutoSync.Rules, inst.ID, r, rp.targetID)
@@ -656,6 +660,25 @@ func (p *RestorePreview) RulesBack(sel RestoreSelection) map[string]AutoSyncRule
 		}
 	}
 	return out
+}
+
+// ruleModeLines says what a restore with the rule from the backup changes
+// in the rule here: the rule that manages the profile now, else the
+// backup's rule if still here, else a rule created again.
+func ruleModeLines(rules []AutoSyncRule, instID string, then AutoSyncRule, onTarget string, ruleHere bool) []string {
+	id := onTarget
+	if id == "" && ruleHere {
+		id = then.ID
+	}
+	if id == "" {
+		return []string{"Sync rule: created again, auto-sync " + onOff(then.Enabled)}
+	}
+	for _, r := range rules {
+		if r.ID == id && r.InstanceID == instID && r.Enabled != then.Enabled {
+			return []string{"Auto-sync: " + onOff(r.Enabled) + " → " + onOff(then.Enabled)}
+		}
+	}
+	return nil
 }
 
 // ruleSettings is a rule without what changes on its own (sync times,

@@ -94,6 +94,10 @@ func TestPlanArrRestore(t *testing.T) {
 	if hd.Status != "changed" || !hd.RuleHere || hd.Managed == nil || !hd.Managed.RuleNow || !hd.Managed.ProfileNow {
 		t.Errorf("HD: %+v %+v", hd, hd.Managed)
 	}
+	// The rule here has auto-sync on, the backup's off.
+	if strings.Join(hd.Managed.Rule, "|") != "Auto-sync: on → off" {
+		t.Errorf("HD rule lines: %v", hd.Managed.Rule)
+	}
 	req := hd.Managed.request
 	if req.ArrProfileID != 1 || req.ProfileTrashID != "trash-hd" || req.ScoreOverrides["a"] != 5 || len(req.KeepArrCFIDs) != 1 || req.KeepArrCFIDs[0] != 11 {
 		t.Errorf("HD rule sync: %+v", req)
@@ -321,5 +325,23 @@ func TestKeepIDsNow(t *testing.T) {
 	}
 	if got, err := KeepIDsNow(f, b, nil); got != nil || err != nil || len(f.writes) != 0 {
 		t.Errorf("none: %v %v", got, err)
+	}
+}
+
+func TestRuleModeLines(t *testing.T) {
+	then := AutoSyncRule{ID: "r1", Enabled: true}
+	rules := []AutoSyncRule{{ID: "r1", InstanceID: "i", Enabled: true}, {ID: "r2", InstanceID: "i", Enabled: false}}
+	for _, c := range []struct {
+		onTarget string
+		here     bool
+		want     string
+	}{
+		{"", true, ""},
+		{"r2", false, "Auto-sync: off → on"},
+		{"", false, "Sync rule: created again, auto-sync on"},
+	} {
+		if got := strings.Join(ruleModeLines(rules, "i", then, c.onTarget, c.here), "|"); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
 	}
 }
