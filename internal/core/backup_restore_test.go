@@ -273,6 +273,7 @@ func TestPlanArrRestoreUndoRule(t *testing.T) {
 	// Only bookkeeping differs: nothing to say.
 	cfg.AutoSync.Rules[0] = b.Sections.SyncRules[0]
 	cfg.AutoSync.Rules[0].LastSyncTime = "later"
+	cfg.AutoSync.Rules[0].QualitySizeSource = "off" // the backup's rule has none
 	if p, _ = PlanArrRestore(f, inst, cfg, b); len(p.Profiles[0].Managed.Back) != 0 {
 		t.Errorf("back with the same rule: %v", p.Profiles[0].Managed.Back)
 	}

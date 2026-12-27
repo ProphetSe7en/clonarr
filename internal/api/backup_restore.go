@@ -303,7 +303,8 @@ func (s *Server) putRuleBack(inst core.Instance, name string, then core.AutoSync
 }
 
 // restoreRuleSync restores one profile with its rule from the backup: the
-// rule gets the backup's settings and a normal sync runs.
+// rule gets the backup's settings, auto-sync included, and a normal sync
+// runs.
 //   - A rule manages the profile now: the sync updates that rule.
 //   - Else the backup's rule is still here: it is pointed at the profile
 //     (or, with the profile gone, at the one the sync creates).
@@ -360,12 +361,21 @@ func (s *Server) restoreRuleSync(inst core.Instance, rs core.RuleSync, out *core
 	if result.ProfileCreated {
 		arrID = result.ArrProfileID
 	}
+	auto := "auto-sync off"
+	if rs.Snapshot.Enabled {
+		auto = "auto-sync on"
+	}
+	setEnabled := func(id string) {
+		byID(id, func(rule *core.AutoSyncRule) { rule.Enabled = rs.Snapshot.Enabled })
+	}
 	switch {
 	case rs.OnTarget != "":
-		out.Done = append(out.Done, "Profile "+rs.Profile+" synced; its sync rule has the settings from the backup")
+		setEnabled(rs.OnTarget)
+		out.Done = append(out.Done, "Profile "+rs.Profile+" synced; its sync rule has the settings from the backup, "+auto)
 	case target != 0:
 		if rs.RuleHere {
-			out.Done = append(out.Done, "Profile "+rs.Profile+" synced; its sync rule has the settings from the backup")
+			setEnabled(rs.Snapshot.ID)
+			out.Done = append(out.Done, "Profile "+rs.Profile+" synced; its sync rule has the settings from the backup, "+auto)
 		} else {
 			s.setNewRuleEnabled(inst, arrID, rs.Snapshot)
 			out.Done = append(out.Done, "Profile "+rs.Profile+" synced, and its sync rule created again")
@@ -374,7 +384,7 @@ func (s *Server) restoreRuleSync(inst core.Instance, rs core.RuleSync, out *core
 		// The profile was gone and the sync created it. Without the
 		// backup's rule here, the rule the sync created is the one.
 		// With it, that rule is folded into the backup's rule, which
-		// keeps its id and auto-sync setting.
+		// keeps its id and gets the backup's auto-sync setting.
 		if !rs.RuleHere {
 			s.setNewRuleEnabled(inst, arrID, rs.Snapshot)
 			out.Done = append(out.Done, "Profile "+rs.Profile+" created again with its sync rule")
@@ -397,7 +407,7 @@ func (s *Server) restoreRuleSync(inst core.Instance, rs core.RuleSync, out *core
 			}
 			merged := c.AutoSync.Rules[newIdx]
 			merged.ID = c.AutoSync.Rules[oldIdx].ID
-			merged.Enabled = c.AutoSync.Rules[oldIdx].Enabled
+			merged.Enabled = rs.Snapshot.Enabled
 			merged.OrphanedAt = ""
 			merged.Description = c.AutoSync.Rules[oldIdx].Description
 			c.AutoSync.Rules[oldIdx] = merged

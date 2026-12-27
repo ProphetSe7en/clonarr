@@ -665,6 +665,9 @@ func (p *RestorePreview) RulesBack(sel RestoreSelection) map[string]AutoSyncRule
 func ruleSettings(r AutoSyncRule) string {
 	r.ID, r.Enabled, r.InstanceID, r.ArrProfileID, r.OrphanedAt = "", false, "", 0, ""
 	r.KeepArrCFIDs, r.CustomizeEnabled = nil, nil
+	if r.QualitySizeSource == "" {
+		r.QualitySizeSource = "off" // what a restore's sync saves for none
+	}
 	r.LastSyncCommit, r.LastSyncTime, r.LastSyncError, r.UpdatedAt = "", "", "", ""
 	r.PriorAvailableGroups, r.PriorSyncedCFs, r.WatchState, r.PendingChanges = nil, nil, nil, nil
 	data, _ := json.Marshal(r)
