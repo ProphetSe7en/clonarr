@@ -128,8 +128,8 @@ Every search goes to all the indexers of the instance, and many indexers limit s
 1. Click **Restore** on its row and choose a backup, or upload a file. A backup of another instance of the same app works too, so you can copy one instance's setup to another.
 2. The preview lists every profile and custom format, plus naming and quality sizes, with what differs from the instance now. Items that are the same are not ticked. Nothing is removed unless you tick it under **Also remove custom formats that are not in this backup**.
 3. For a profile a sync rule manages, choose:
-   - **With its sync rule:** the rule's settings from the backup, synced on today's guide. A score TRaSH changed since then comes in as the guide has it now.
-   - **Exactly as in the backup:** the profile as it was. Auto-sync is turned off for its rule, so the next sync does not change it back.
+   - **With its sync rule:** the rule's settings from the backup, auto-sync included, synced on today's guide. A score TRaSH changed since then comes in as the guide has it now.
+   - **Exactly as in the backup:** the profile as it was. Auto-sync is turned off for its rule, so the next sync does not change it back. When you undo a restore, the rule instead goes back to how it was before that restore.
 4. **Restore** asks you to confirm. It saves a backup of the instance as it is first, marked **Before a restore**, and then writes. To undo, restore that backup.
 
 **Restoring Clonarr:** **Restore** on the Clonarr row shows each part with what it changes: settings, instances and sync rules; own custom formats; imported profiles; Upgrade Search and rename settings; and the Scoring Sandbox. The ticked parts are replaced by the backup's. Login, trusted networks and proxies, and URL base stay as they are now. A restore changes only Clonarr: sync rules reach Radarr and Sonarr at their next sync. Clonarr saves a backup of itself first, so this can be undone too. Reload the page afterwards.
