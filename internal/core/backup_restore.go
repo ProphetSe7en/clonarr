@@ -659,9 +659,12 @@ func (p *RestorePreview) RulesBack(sel RestoreSelection) map[string]AutoSyncRule
 }
 
 // ruleSettings is a rule without what changes on its own (sync times,
-// what the last sync found, where it points), to compare settings.
+// what the last sync found, where it points), to compare settings. Kept
+// formats are left out too: they are Arr ids, which change when a format
+// is added again, and the editor's Customize switch does not change a sync.
 func ruleSettings(r AutoSyncRule) string {
 	r.ID, r.Enabled, r.InstanceID, r.ArrProfileID, r.OrphanedAt = "", false, "", 0, ""
+	r.KeepArrCFIDs, r.CustomizeEnabled = nil, nil
 	r.LastSyncCommit, r.LastSyncTime, r.LastSyncError, r.UpdatedAt = "", "", "", ""
 	r.PriorAvailableGroups, r.PriorSyncedCFs, r.WatchState, r.PendingChanges = nil, nil, nil, nil
 	data, _ := json.Marshal(r)
@@ -732,6 +735,38 @@ func PutRuleBack(c *Config, instID string, then AutoSyncRule, arrID int) int {
 		c.AutoSync.Rules = append(c.AutoSync.Rules, then)
 	}
 	return others
+}
+
+// KeepIDsNow maps the format ids a rule in a backup keeps onto the
+// formats in the Arr now, by name. Formats no longer in the Arr are left
+// out, as a sync with the rule from the backup does.
+func KeepIDsNow(c BackupArrReader, b *BackupFile, ids []int) ([]int, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	then, err := parseRestoreArr(nil, b.Sections.CustomFormats, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	data, err := arrWrite(c, http.MethodGet, "/customformat", nil)
+	if err != nil {
+		return nil, err
+	}
+	now, err := parseRestoreArr(nil, data, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []int
+	for _, id := range ids {
+		for _, cf := range then.cfs {
+			if cf.ID == id {
+				if ci := now.cfByName(cf.Name); ci >= 0 {
+					out = append(out, now.cfs[ci].ID)
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 // Missing gives the profiles chosen in rule mode that cannot be restored

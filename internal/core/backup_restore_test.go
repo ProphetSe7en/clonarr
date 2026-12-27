@@ -309,3 +309,16 @@ func TestPutRuleBack(t *testing.T) {
 		t.Errorf("added again: %+v", c.AutoSync.Rules)
 	}
 }
+
+// Kept format ids from a backup are found again by name in the Arr now.
+func TestKeepIDsNow(t *testing.T) {
+	f, _, b, _ := restoreFixture()
+	// 20 DV and 21 HDR are 10 and 11 now; 22 New is not in the Arr.
+	got, err := KeepIDsNow(f, b, []int{21, 22, 20})
+	if err != nil || fmt.Sprint(got) != "[11 10]" {
+		t.Errorf("got %v %v", got, err)
+	}
+	if got, err := KeepIDsNow(f, b, nil); got != nil || err != nil || len(f.writes) != 0 {
+		t.Errorf("none: %v %v", got, err)
+	}
+}

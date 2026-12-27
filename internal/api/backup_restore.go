@@ -229,25 +229,21 @@ func (s *Server) handleRestoreApply(w http.ResponseWriter, r *http.Request) {
 	for _, name := range out.Profiles {
 		if then, ok := back[name]; ok {
 			id := out.ProfileIDs[name]
-			if id == 0 {
-				out.Errors = append(out.Errors, "Profile "+name+": its sync rule could not be put back, the Arr did not give the profile's id")
+			keep, err := core.KeepIDsNow(client, b, then.KeepArrCFIDs)
+			if id == 0 || err != nil {
+				// Not put back: turn auto-sync off below instead, so no
+				// rule's next sync undoes the profile just written.
+				out.Errors = append(out.Errors, "Profile "+name+": its sync rule could not be put back as it was")
+			} else {
+				then.KeepArrCFIDs = keep
+				s.putRuleBack(inst, name, then, id, out)
 				continue
 			}
-			others := 0
-			if err := s.Core.Config.Update(func(c *core.Config) { others = core.PutRuleBack(c, inst.ID, then, id) }); err != nil {
-				log.Printf("restore: could not save the sync rule of %s on %s: %v", name, inst.Name, err)
-			}
-			state := "off"
-			if then.Enabled {
-				state = "on"
-			}
-			out.Done = append(out.Done, "Sync rule of "+name+" back as it was, auto-sync "+state)
-			if others > 0 {
-				out.Done = append(out.Done, "Auto-sync turned off for the other sync rule of "+name)
-			}
-			continue
 		}
 		id := targets[name]
+		if id == 0 {
+			id = out.ProfileIDs[name]
+		}
 		if id == 0 {
 			continue
 		}
@@ -288,6 +284,22 @@ func (s *Server) handleRestoreApply(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("restore: %s from a backup taken %s: %d done, %d failed", inst.Name, b.CreatedAt.Format(time.RFC3339), len(out.Done), len(out.Errors))
 	writeJSON(w, map[string]any{"safety": safety, "done": out.Done, "errors": out.Errors})
+}
+
+// putRuleBack sets a profile's sync rule back as it was in the backup.
+func (s *Server) putRuleBack(inst core.Instance, name string, then core.AutoSyncRule, id int, out *core.RestoreOutcome) {
+	others := 0
+	if err := s.Core.Config.Update(func(c *core.Config) { others = core.PutRuleBack(c, inst.ID, then, id) }); err != nil {
+		log.Printf("restore: could not save the sync rule of %s on %s: %v", name, inst.Name, err)
+	}
+	state := "off"
+	if then.Enabled {
+		state = "on"
+	}
+	out.Done = append(out.Done, "Sync rule of "+name+" back as it was, auto-sync "+state)
+	if others > 0 {
+		out.Done = append(out.Done, "Auto-sync turned off for the other sync rule of "+name)
+	}
 }
 
 // restoreRuleSync restores one profile with its rule from the backup: the
