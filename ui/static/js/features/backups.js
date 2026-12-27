@@ -452,12 +452,14 @@ export default {
     },
     // What restoring a profile would change: in rule mode what the sync
     // would do now, else how the file differs from the Arr.
+    // Undoing a restore also lists how the sync rule goes back.
     rbLines(p) {
       if (this.rbMode(p) === 'rule') return p.managed.will || [];
-      return p.diff || [];
+      return (p.diff || []).concat((p.managed && p.managed.back) || []);
     },
     rbStatus(p) {
       if (this.rbMode(p) === 'rule') return !p.managed.profileNow ? 'added' : ((p.managed.will || []).length ? 'changed' : 'same');
+      if (p.status === 'same' && p.managed && (p.managed.back || []).length) return 'changed';
       return p.status;
     },
     rbChanges(p) {

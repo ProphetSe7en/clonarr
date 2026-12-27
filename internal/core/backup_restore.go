@@ -42,6 +42,12 @@ type RestoreManaged struct {
 	// Arr now: the settings then, on today's guide.
 	Will      []string `json:"will,omitempty"`
 	WillError string   `json:"willError,omitempty"`
+	// Enabled is the rule's auto-sync setting in the backup.
+	Enabled bool `json:"enabled"`
+	// Back lists, when the restore undoes an earlier one, how the rule
+	// now differs from the rule in the backup, which an exact restore
+	// puts back.
+	Back []string `json:"back,omitempty"`
 
 	snapshot AutoSyncRule
 	request  SyncRequest
@@ -70,12 +76,16 @@ type RestoreRemovable struct {
 
 // RestorePreview is what a restore of a backup onto an instance would do.
 type RestorePreview struct {
-	SameInstance bool               `json:"sameInstance"`
-	Formats      []RestoreItem      `json:"formats"`
-	Profiles     []RestoreProfile   `json:"profiles"`
-	Naming       *RestoreItem       `json:"naming,omitempty"`
-	Sizes        *RestoreItem       `json:"sizes,omitempty"`
-	Removable    []RestoreRemovable `json:"removable"`
+	SameInstance bool `json:"sameInstance"`
+	// Undo: the backup was taken by a restore of this instance, just
+	// before it wrote. A profile restored exactly from it gets its sync
+	// rule back as it was then, auto-sync setting included.
+	Undo      bool               `json:"undo,omitempty"`
+	Formats   []RestoreItem      `json:"formats"`
+	Profiles  []RestoreProfile   `json:"profiles"`
+	Naming    *RestoreItem       `json:"naming,omitempty"`
+	Sizes     *RestoreItem       `json:"sizes,omitempty"`
+	Removable []RestoreRemovable `json:"removable"`
 	// NamingAutoSync: naming auto-sync is on for this instance, so the
 	// guide's naming comes back at its next run.
 	NamingAutoSync bool `json:"namingAutoSync,omitempty"`
@@ -105,8 +115,10 @@ type RestoreSelection struct {
 type RestoreOutcome struct {
 	Done   []string `json:"done"`
 	Errors []string `json:"errors"`
-	// Profiles are the profiles written exactly, by name.
-	Profiles []string `json:"-"`
+	// Profiles are the profiles written exactly, by name, and
+	// ProfileIDs their ids in the Arr (0 when the Arr did not say).
+	Profiles   []string       `json:"-"`
+	ProfileIDs map[string]int `json:"-"`
 }
 
 // ErrRestoreWrongApp is returned for a backup of the other app.
@@ -404,6 +416,7 @@ func PlanArrRestore(c BackupArrReader, inst Instance, cfg Config, b *BackupFile)
 	}
 	p := &RestorePreview{SameInstance: b.Target.InstanceID != "" && b.Target.InstanceID == inst.ID,
 		Formats: []RestoreItem{}, Profiles: []RestoreProfile{}, Removable: []RestoreRemovable{}}
+	p.Undo = p.SameInstance && b.Kind == BackupKindBeforeRestore
 
 	for i := range then.cfs {
 		bcf := &then.cfs[i]
@@ -456,7 +469,7 @@ func PlanArrRestore(c BackupArrReader, inst Instance, cfg Config, b *BackupFile)
 				if r.ArrProfileID != bp.ID || r.OrphanedAt != "" {
 					continue
 				}
-				m := &RestoreManaged{RuleID: r.ID, ProfileNow: rp.targetID != 0, snapshot: r}
+				m := &RestoreManaged{RuleID: r.ID, ProfileNow: rp.targetID != 0, Enabled: r.Enabled, snapshot: r}
 				for _, cr := range cfg.AutoSync.Rules {
 					if cr.InstanceID != inst.ID {
 						continue
@@ -472,6 +485,9 @@ func PlanArrRestore(c BackupArrReader, inst Instance, cfg Config, b *BackupFile)
 				}
 				m.RuleNow = m.onTarget != "" || m.ruleHere
 				m.request = restoreRuleRequest(r, inst, rp.targetID, bp.Name, then, now)
+				if p.Undo {
+					m.Back = ruleBackLines(cfg.AutoSync.Rules, inst.ID, r, rp.targetID)
+				}
 				rp.Managed = m
 				break
 			}
@@ -622,6 +638,102 @@ func (p *RestorePreview) ExactTargets(sel RestoreSelection) map[string]int {
 	return out
 }
 
+// RulesBack gives, when the restore undoes an earlier one, the rule from
+// the backup of each profile chosen in exact mode that had one, by name.
+func (p *RestorePreview) RulesBack(sel RestoreSelection) map[string]AutoSyncRule {
+	out := map[string]AutoSyncRule{}
+	if !p.Undo {
+		return out
+	}
+	for _, ch := range sel.Profiles {
+		if ch.Mode == "rule" {
+			continue
+		}
+		for _, rp := range p.Profiles {
+			if rp.Name == ch.Name && rp.Managed != nil {
+				out[rp.Name] = rp.Managed.snapshot
+			}
+		}
+	}
+	return out
+}
+
+// ruleSettings is a rule without what changes on its own (sync times,
+// what the last sync found, where it points), to compare settings.
+func ruleSettings(r AutoSyncRule) string {
+	r.ID, r.Enabled, r.InstanceID, r.ArrProfileID, r.OrphanedAt = "", false, "", 0, ""
+	r.LastSyncCommit, r.LastSyncTime, r.LastSyncError, r.UpdatedAt = "", "", "", ""
+	r.PriorAvailableGroups, r.PriorSyncedCFs, r.WatchState, r.PendingChanges = nil, nil, nil, nil
+	data, _ := json.Marshal(r)
+	return string(data)
+}
+
+// ruleBackLines says how putting a rule back as in the backup changes
+// the rules here, for a profile with id targetID now (0: not in the Arr).
+func ruleBackLines(rules []AutoSyncRule, instID string, then AutoSyncRule, targetID int) []string {
+	var out []string
+	var cur *AutoSyncRule
+	for i := range rules {
+		if rules[i].ID == then.ID && rules[i].InstanceID == instID {
+			cur = &rules[i]
+		}
+	}
+	if cur == nil {
+		out = append(out, "Sync rule: added again, auto-sync "+onOff(then.Enabled))
+	} else {
+		if targetID != 0 && (cur.ArrProfileID != targetID || cur.OrphanedAt != "") {
+			out = append(out, "Sync rule: syncs this profile again")
+		}
+		if cur.Enabled != then.Enabled {
+			out = append(out, "Auto-sync: "+onOff(cur.Enabled)+" → "+onOff(then.Enabled))
+		}
+		if ruleSettings(*cur) != ruleSettings(then) {
+			out = append(out, "Sync rule settings: back as they were")
+		}
+	}
+	if targetID != 0 {
+		for _, r := range rules {
+			if r.InstanceID == instID && r.ID != then.ID && r.ArrProfileID == targetID && r.OrphanedAt == "" && r.Enabled {
+				out = append(out, "Auto-sync: turned off for the other sync rule of this profile")
+				break
+			}
+		}
+	}
+	return out
+}
+
+// PutRuleBack sets a sync rule back as it was in a backup, syncing the
+// profile with id arrID, and adds it again if it is gone. Its watch state
+// and pending changes stay as they are now; the next check renews them.
+// Other rules of this instance on that profile, which did not sync it
+// then, get auto-sync turned off: how many is returned.
+func PutRuleBack(c *Config, instID string, then AutoSyncRule, arrID int) int {
+	then.InstanceID, then.ArrProfileID, then.OrphanedAt = instID, arrID, ""
+	found, others := false, 0
+	for i := range c.AutoSync.Rules {
+		r := &c.AutoSync.Rules[i]
+		if r.InstanceID != instID {
+			continue
+		}
+		if r.ID == then.ID {
+			ws, pc := r.WatchState, r.PendingChanges
+			*r = then
+			r.WatchState, r.PendingChanges = ws, pc
+			found = true
+			continue
+		}
+		if r.ArrProfileID == arrID && r.OrphanedAt == "" && r.Enabled {
+			r.Enabled = false
+			others++
+		}
+	}
+	if !found {
+		then.WatchState, then.PendingChanges = nil, nil
+		c.AutoSync.Rules = append(c.AutoSync.Rules, then)
+	}
+	return others
+}
+
 // Missing gives the profiles chosen in rule mode that cannot be restored
 // that way (the rule state changed since the preview).
 func (p *RestorePreview) Missing(sel RestoreSelection) []string {
@@ -686,7 +798,7 @@ func ApplyArrRestore(c BackupArrReader, inst Instance, b *BackupFile, sel Restor
 	if err != nil {
 		return nil, fmt.Errorf("could not read the backup's %w", err)
 	}
-	out := &RestoreOutcome{Done: []string{}, Errors: []string{}}
+	out := &RestoreOutcome{Done: []string{}, Errors: []string{}, ProfileIDs: map[string]int{}}
 	fail := func(what string, err error) { out.Errors = append(out.Errors, what+": "+err.Error()) }
 
 	for _, name := range sel.Formats {
@@ -768,14 +880,22 @@ func ApplyArrRestore(c BackupArrReader, inst Instance, b *BackupFile, sel Restor
 				}
 				out.Done = append(out.Done, "Profile "+name+" restored")
 				out.Profiles = append(out.Profiles, name)
+				out.ProfileIDs[name] = now.profiles[ci].ID
 			} else {
 				delete(body, "id")
-				if _, err := arrWrite(c, http.MethodPost, "/qualityprofile", body); err != nil {
+				data, err := arrWrite(c, http.MethodPost, "/qualityprofile", body)
+				if err != nil {
 					fail("Profile "+name, err)
 					continue
 				}
 				out.Done = append(out.Done, "Profile "+name+" added")
 				out.Profiles = append(out.Profiles, name)
+				var made struct {
+					ID int `json:"id"`
+				}
+				if json.Unmarshal(data, &made) == nil {
+					out.ProfileIDs[name] = made.ID
+				}
 			}
 		}
 	}

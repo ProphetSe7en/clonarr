@@ -65,7 +65,7 @@
                         </label>
                         <label class="rb-mode">
                           <input type="radio" value="exact" :name="'rb-mode-' + p.name" :checked="rb.pick.modes[p.name] === 'exact'" @change="rbSetMode(p, 'exact')">
-                          <span><strong>Exactly as in the backup</strong><span x-show="p.ruleHere">, and turn off auto-sync for its rule so it is not overwritten</span><span x-show="!p.managed.ruleNow && !p.ruleHere">, without a sync rule</span>.</span>
+                          <span><strong>Exactly as in the backup</strong><span x-show="rb.preview.undo" x-text="', with its sync rule as it was then (auto-sync ' + (p.managed.enabled ? 'on' : 'off') + ')'"></span><span x-show="!rb.preview.undo && p.ruleHere">, and turn off auto-sync for its rule so it is not overwritten</span><span x-show="!rb.preview.undo && !p.managed.ruleNow && !p.ruleHere">, without a sync rule</span>.</span>
                         </label>
                         <div class="rn-error rb-note" x-show="p.managed.willError" x-text="'The sync rule from the backup cannot be used now: ' + p.managed.willError"></div>
                       </div>

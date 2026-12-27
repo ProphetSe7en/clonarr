@@ -220,11 +220,33 @@ func (s *Server) handleRestoreApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A profile written as in the file would be undone by the next sync
-	// of a rule that manages it: turn auto-sync off for that rule.
+	// Undoing a restore puts each profile's sync rule back as it was.
+	// Otherwise a profile written as in the file would be undone by the
+	// next sync of a rule that manages it: turn auto-sync off for that rule.
+	back := plan.RulesBack(sel)
 	targets := plan.ExactTargets(sel)
 	var paused []string
 	for _, name := range out.Profiles {
+		if then, ok := back[name]; ok {
+			id := out.ProfileIDs[name]
+			if id == 0 {
+				out.Errors = append(out.Errors, "Profile "+name+": its sync rule could not be put back, the Arr did not give the profile's id")
+				continue
+			}
+			others := 0
+			if err := s.Core.Config.Update(func(c *core.Config) { others = core.PutRuleBack(c, inst.ID, then, id) }); err != nil {
+				log.Printf("restore: could not save the sync rule of %s on %s: %v", name, inst.Name, err)
+			}
+			state := "off"
+			if then.Enabled {
+				state = "on"
+			}
+			out.Done = append(out.Done, "Sync rule of "+name+" back as it was, auto-sync "+state)
+			if others > 0 {
+				out.Done = append(out.Done, "Auto-sync turned off for the other sync rule of "+name)
+			}
+			continue
+		}
 		id := targets[name]
 		if id == 0 {
 			continue

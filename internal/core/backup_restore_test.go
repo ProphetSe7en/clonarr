@@ -242,3 +242,70 @@ func TestPlanArrRestoreRenamedProfileAndCase(t *testing.T) {
 		t.Errorf("score by name regardless of case:\n%s", w)
 	}
 }
+
+// A backup taken before a restore puts each profile's rule back as it
+// was when a profile is restored exactly from it.
+func TestPlanArrRestoreUndoRule(t *testing.T) {
+	f, inst, b, cfg := restoreFixture()
+	b.Kind = BackupKindBeforeRestore
+	b.Sections.SyncRules[0].Enabled = true
+	// The restore turned auto-sync off and changed a setting.
+	cfg.AutoSync.Rules[0].Enabled = false
+	cfg.AutoSync.Rules[0].ScoreOverrides = map[string]int{"a": 9}
+	p, err := PlanArrRestore(f, inst, cfg, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hd := p.Profiles[0]
+	if !p.Undo || hd.Managed == nil || !hd.Managed.Enabled {
+		t.Fatalf("undo: %v %+v", p.Undo, hd.Managed)
+	}
+	if got := strings.Join(hd.Managed.Back, "|"); got != "Auto-sync: off → on|Sync rule settings: back as they were" {
+		t.Errorf("back: %s", got)
+	}
+	sel := RestoreSelection{Profiles: []RestoreChoice{{Name: "HD", Mode: "exact"}}}
+	if back := p.RulesBack(sel); back["HD"].ID != "rule-hd" {
+		t.Errorf("rules back: %+v", back)
+	}
+	if back := p.RulesBack(RestoreSelection{Profiles: []RestoreChoice{{Name: "HD", Mode: "rule"}}}); len(back) != 0 {
+		t.Errorf("rule mode puts a rule back: %+v", back)
+	}
+	// Only bookkeeping differs: nothing to say.
+	cfg.AutoSync.Rules[0] = b.Sections.SyncRules[0]
+	cfg.AutoSync.Rules[0].LastSyncTime = "later"
+	if p, _ = PlanArrRestore(f, inst, cfg, b); len(p.Profiles[0].Managed.Back) != 0 {
+		t.Errorf("back with the same rule: %v", p.Profiles[0].Managed.Back)
+	}
+	// A manual backup is not an undo.
+	b.Kind = BackupKindManual
+	if p, _ = PlanArrRestore(f, inst, cfg, b); p.Undo || p.Profiles[0].Managed.Back != nil || len(p.RulesBack(sel)) != 0 {
+		t.Errorf("manual backup treated as undo: %+v", p.Profiles[0].Managed)
+	}
+}
+
+func TestPutRuleBack(t *testing.T) {
+	then := AutoSyncRule{ID: "r1", InstanceID: "inst1", ArrProfileID: 1, Enabled: true, TrashProfileID: "t", ScoreOverrides: map[string]int{"a": 5}}
+	ws := &WatchState{LastUpstreamFingerprint: "now"}
+	c := &Config{AutoSync: AutoSyncConfig{Rules: []AutoSyncRule{
+		{ID: "r1", InstanceID: "inst1", ArrProfileID: 1, Enabled: false, TrashProfileID: "t", ScoreOverrides: map[string]int{"a": 9}, WatchState: ws},
+		{ID: "r2", InstanceID: "inst1", ArrProfileID: 7, Enabled: true},
+		{ID: "r3", InstanceID: "other", ArrProfileID: 7, Enabled: true},
+	}}}
+	// The profile came back with id 7, where r2 syncs now.
+	if n := PutRuleBack(c, "inst1", then, 7); n != 1 {
+		t.Errorf("others: %d", n)
+	}
+	r := c.AutoSync.Rules
+	if !r[0].Enabled || r[0].ArrProfileID != 7 || r[0].ScoreOverrides["a"] != 5 || r[0].WatchState != ws {
+		t.Errorf("r1: %+v", r[0])
+	}
+	if r[1].Enabled || !r[2].Enabled {
+		t.Errorf("others: %+v %+v", r[1], r[2])
+	}
+	// A rule deleted since is added again.
+	c.AutoSync.Rules = nil
+	PutRuleBack(c, "inst1", then, 1)
+	if len(c.AutoSync.Rules) != 1 || c.AutoSync.Rules[0].ID != "r1" || !c.AutoSync.Rules[0].Enabled {
+		t.Errorf("added again: %+v", c.AutoSync.Rules)
+	}
+}
