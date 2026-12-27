@@ -361,22 +361,53 @@ func settingLabel(key string) string {
 	return l
 }
 
-func fileLabel(rel string) string {
-	base := strings.TrimSuffix(path.Base(rel), ".json")
-	switch {
-	case strings.HasPrefix(rel, "library/overview-cards"):
-		return "Overview cards"
-	case strings.HasPrefix(rel, "library/"):
-		return path.Base(path.Dir(rel)) + ": " + namingLabel(strings.ReplaceAll(base, "-", " "))
-	case strings.HasPrefix(rel, "custom/"):
-		parts := strings.Split(rel, "/")
-		kind := "format"
-		if parts[3] == "cf-groups" {
-			kind = "group"
+// fileLabels gives a function naming a file of a clonarr backup the way
+// the UI shows it: an own format or group by its name, library settings by
+// the name of their instance. raw is the file's content, used for the name;
+// the instances are looked up in the configs given, the first one first.
+func fileLabels(cfgs ...*Config) func(rel string, raw json.RawMessage) string {
+	names := map[string]string{}
+	for i := len(cfgs) - 1; i >= 0; i-- {
+		if cfgs[i] == nil {
+			continue
 		}
-		return parts[2] + " " + kind + ": " + base
+		for _, inst := range cfgs[i].Instances {
+			if inst.Name != "" {
+				names[inst.ID] = inst.Name
+			}
+		}
 	}
-	return base
+	return func(rel string, raw json.RawMessage) string {
+		base := strings.TrimSuffix(path.Base(rel), ".json")
+		switch {
+		case strings.HasPrefix(rel, "library/overview-cards"):
+			return "Overview cards"
+		case strings.HasPrefix(rel, "library/"):
+			inst := path.Base(path.Dir(rel))
+			if n := names[inst]; n != "" {
+				inst = n
+			}
+			what := map[string]string{"upgrade-settings": "Upgrade Search settings", "rename-auto": "Automatic rename"}[base]
+			if what == "" {
+				what = namingLabel(strings.ReplaceAll(base, "-", " "))
+			}
+			return inst + ": " + what
+		case strings.HasPrefix(rel, "custom/"):
+			parts := strings.Split(rel, "/")
+			kind := "format"
+			if parts[3] == "cf-groups" {
+				kind = "format group"
+			}
+			var f struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(raw, &f) == nil && strings.TrimSpace(f.Name) != "" {
+				base = f.Name
+			}
+			return map[string]string{"radarr": "Radarr", "sonarr": "Sonarr"}[parts[2]] + " " + kind + ": " + base
+		}
+		return base
+	}
 }
 
 // restoredInstanceIDs are the instances clonarr has after the restore.
@@ -508,16 +539,17 @@ func PlanClonarrRestore(configDir string, now Config, b *BackupFile) (*ClonarrPr
 	if err != nil {
 		return nil, err
 	}
+	label := fileLabels(&now, &then)
 	for _, store := range ClonarrStores[1:] {
-		p.Stores = append(p.Stores, planClonarrFiles(store, c, current, restoredInstanceIDs(&now, &then, true)))
+		p.Stores = append(p.Stores, planClonarrFiles(store, c, current, restoredInstanceIDs(&now, &then, true), label))
 	}
-	p.LibraryAlone = planClonarrFiles("library", c, current, restoredInstanceIDs(&now, &then, false))
+	p.LibraryAlone = planClonarrFiles("library", c, current, restoredInstanceIDs(&now, &then, false), label)
 	return p, nil
 }
 
 // planClonarrFiles compares one file store of a backup with the files now.
 // Library settings are compared only for the instances in keepIDs.
-func planClonarrFiles(store string, c *ClonarrSection, current map[string]json.RawMessage, keepIDs map[string]bool) ClonarrStorePreview {
+func planClonarrFiles(store string, c *ClonarrSection, current map[string]json.RawMessage, keepIDs map[string]bool, label func(string, json.RawMessage) string) ClonarrStorePreview {
 	sp := ClonarrStorePreview{Store: store, InBackup: c.Files != nil}
 	if sp.InBackup {
 		for rel, raw := range c.Files {
@@ -529,9 +561,9 @@ func planClonarrFiles(store string, c *ClonarrSection, current map[string]json.R
 				continue
 			}
 			if cur, ok := current[rel]; !ok {
-				sp.Items.Added = append(sp.Items.Added, fileLabel(rel))
+				sp.Items.Added = append(sp.Items.Added, label(rel, raw))
 			} else if !sameJSON(cur, raw) {
-				sp.Items.Changed = append(sp.Items.Changed, fileLabel(rel))
+				sp.Items.Changed = append(sp.Items.Changed, label(rel, raw))
 			}
 		}
 		for rel := range current {
@@ -539,7 +571,7 @@ func planClonarrFiles(store string, c *ClonarrSection, current map[string]json.R
 				continue
 			}
 			if _, ok := c.Files[rel]; !ok {
-				sp.Items.Removed = append(sp.Items.Removed, fileLabel(rel))
+				sp.Items.Removed = append(sp.Items.Removed, label(rel, current[rel]))
 			}
 		}
 		sort.Strings(sp.Items.Added)
@@ -636,6 +668,7 @@ func ApplyClonarrRestore(configDir string, cs *ConfigStore, b *BackupFile, store
 			return out, nil
 		}
 		keepIDs := restoredInstanceIDs(&now, &then, want["config"])
+		label := fileLabels(&now, &then)
 		for _, store := range ClonarrStores[1:] {
 			if !want[store] || c.Files == nil {
 				continue
@@ -656,7 +689,7 @@ func ApplyClonarrRestore(configDir string, cs *ConfigStore, b *BackupFile, store
 				}
 				if err := writeConfigFile(configDir, rel, raw); err != nil {
 					failed++
-					out.Errors = append(out.Errors, fileLabel(rel)+": "+err.Error())
+					out.Errors = append(out.Errors, label(rel, raw)+": "+err.Error())
 					continue
 				}
 				n++
@@ -670,7 +703,7 @@ func ApplyClonarrRestore(configDir string, cs *ConfigStore, b *BackupFile, store
 				}
 				if err := os.Remove(filepath.Join(configDir, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					failed++
-					out.Errors = append(out.Errors, fileLabel(rel)+": "+err.Error())
+					out.Errors = append(out.Errors, label(rel, current[rel])+": "+err.Error())
 					continue
 				}
 				n++

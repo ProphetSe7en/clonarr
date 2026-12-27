@@ -387,3 +387,25 @@ func TestClonarrRestoreRefusesFilesOutsideTheStores(t *testing.T) {
 		t.Fatal("restore wrote auth.json")
 	}
 }
+
+func TestFileLabels(t *testing.T) {
+	now := &Config{Instances: []Instance{{ID: "r1", Name: "Radarr 4K"}}}
+	then := &Config{Instances: []Instance{{ID: "r1", Name: "Old name"}, {ID: "s1", Name: "Sonarr"}}}
+	label := fileLabels(now, then)
+	cases := []struct {
+		rel, raw, want string
+	}{
+		{"custom/json/radarr/cf/my-format-radarr.json", `{"name":"My Format"}`, "Radarr format: My Format"},
+		{"custom/json/sonarr/cf-groups/audio-sonarr.json", `{"name":"[Audio] Channels"}`, "Sonarr format group: [Audio] Channels"},
+		{"custom/json/radarr/cf/broken-radarr.json", `not json`, "Radarr format: broken-radarr"},
+		{"library/r1/upgrade-settings.json", `{}`, "Radarr 4K: Upgrade Search settings"},
+		{"library/s1/rename-auto.json", `{}`, "Sonarr: Automatic rename"},
+		{"library/gone/upgrade-settings.json", `{}`, "gone: Upgrade Search settings"},
+		{"library/overview-cards.json", `{}`, "Overview cards"},
+	}
+	for _, c := range cases {
+		if got := label(c.rel, json.RawMessage(c.raw)); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.rel, got, c.want)
+		}
+	}
+}
