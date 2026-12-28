@@ -173,6 +173,44 @@ func TestBackupStorePrunesToKeep(t *testing.T) {
 	}
 }
 
+// Backups taken by hand, before a restore and on a schedule are counted
+// apart: a run of restores never pushes out a backup taken by hand.
+func TestBackupStoreKeepsGroupsApart(t *testing.T) {
+	s := NewBackupStore(t.TempDir())
+	s.keep = 2
+	clock := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return clock }
+	inst := Instance{ID: "inst1", Name: "Sonarr", Type: "sonarr"}
+	write := func(kind string, n int) {
+		for i := 0; i < n; i++ {
+			b, _ := BuildArrBackup(newFakeBackupArr(), inst, Config{}, "", kind)
+			if _, err := s.Write(b); err != nil {
+				t.Fatal(err)
+			}
+			clock = clock.Add(time.Hour)
+		}
+	}
+	count := func() map[string]int {
+		list, _ := s.List("sonarr")
+		n := map[string]int{}
+		for _, i := range list {
+			n[i.Kind]++
+		}
+		return n
+	}
+	write(BackupKindManual, 2)
+	write(BackupKindBeforeRestore, 4)
+	write(BackupKindScheduled, 3)
+	if n := count(); n[BackupKindManual] != 2 || n[BackupKindBeforeRestore] != 2 || n[BackupKindScheduled] != 2 {
+		t.Fatalf("kept: %v", n)
+	}
+	s.keep = 1
+	s.PruneAll()
+	if n := count(); n[BackupKindManual] != 1 || n[BackupKindBeforeRestore] != 1 || n[BackupKindScheduled] != 1 {
+		t.Fatalf("after PruneAll: %v", n)
+	}
+}
+
 func TestBackupContentHash(t *testing.T) {
 	inst := Instance{ID: "inst1", Name: "Radarr", Type: "radarr"}
 	a, _ := BuildArrBackup(newFakeBackupArr(), inst, Config{}, "1", BackupKindManual)

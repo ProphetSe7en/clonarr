@@ -67,7 +67,7 @@
                       <button type="button" class="btn btn-sm" x-show="!!bkForm.startAt" :disabled="!bkForm.auto" @click="bkForm.startAt = ''">Clear</button></div>
                   </div>
                   <div class="up-row">
-                    <span class="up-row-label">Keep <span class="up-help-icon" tabindex="0" role="img" aria-label="About Keep" x-tt="'How many backups of each instance are kept; the oldest goes when a new one is saved. Unchanged backups are not saved, so these are different versions, not days. For clonarr itself, this many automatic backups and this many others.'">?</span></span>
+                    <span class="up-row-label">Keep <span class="up-help-icon" tabindex="0" role="img" aria-label="About Keep" x-tt="'How many backups of each instance are kept; the oldest goes when a new one is saved. Unchanged backups are not saved, so these are different versions, not days. Scheduled backups, those taken by hand and those taken before a restore are counted apart, so one kind never pushes out another.'">?</span></span>
                     <div class="up-row-ctl"><input type="number" class="input up-num" min="1" :max="bkSched.limits.maxKeep" x-model="bkForm.keep" aria-label="Backups kept of each instance"><span class="rn-muted">backups of each</span></div>
                   </div>
                   <div class="bk-sched-foot">
@@ -97,7 +97,7 @@
                 </div>
                 <template x-if="backupsOpen.clonarr">
                   <div class="upi-body">
-                    <div class="rn-muted bk-note">clonarr's settings, instances, sync rules and their history, own custom formats, imported profiles, Upgrade Search and rename settings, and the Scoring Sandbox. Saved by itself a few minutes after any of them changes. As many as the schedule's Keep are kept of those, and as many again of the ones taken by hand or before a restore. Login details are never in them. The files hold your Arr API keys.</div>
+                    <div class="rn-muted bk-note">clonarr's settings, instances, sync rules and their history, own custom formats, imported profiles, Upgrade Search and rename settings, and the Scoring Sandbox. Saved by itself a few minutes after any of them changes. As many as the schedule's Keep are kept of those, and as many again of the ones taken by hand and of the ones taken before a restore. Login details are never in them. The files hold your Arr API keys.</div>
                     <div class="rn-muted bk-empty" x-show="backupsList.clonarr && !backupsList.clonarr.length">No backups of clonarr yet.</div>
                     <template x-for="b in backupsList.clonarr || []" :key="b.path">
                       <div class="bk-file">

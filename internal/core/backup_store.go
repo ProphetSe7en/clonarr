@@ -273,11 +273,22 @@ func (s *BackupStore) Write(b *BackupFile) (BackupInfo, error) {
 }
 
 // automaticKind: backups taken without anyone asking (on a schedule, or
-// when clonarr's settings changed). They are kept apart from the ones taken
-// by hand or before a restore, so frequent automatic backups never push
-// those out.
+// when clonarr's settings changed).
 func automaticKind(kind string) bool {
 	return kind == BackupKindScheduled || kind == BackupKindAutomatic
+}
+
+// keepGroup is the group a backup is counted in for Keep. Automatic
+// backups, those taken by hand and those taken before a restore are kept
+// apart, so frequent backups of one kind never push out another.
+func keepGroup(kind string) string {
+	switch {
+	case automaticKind(kind):
+		return BackupKindScheduled
+	case kind == BackupKindBeforeRestore:
+		return BackupKindBeforeRestore
+	}
+	return BackupKindManual
 }
 
 // PruneAll prunes every row's folder to the keep in force: after Keep was
@@ -299,8 +310,7 @@ func (s *BackupStore) PruneAll() {
 			continue
 		}
 		type group struct {
-			id   string
-			auto bool
+			id, kind string
 		}
 		seen := map[group]bool{}
 		for _, e := range files {
@@ -311,22 +321,18 @@ func (s *BackupStore) PruneAll() {
 			if err != nil {
 				continue
 			}
-			g := group{b.Target.InstanceID, automaticKind(b.Kind)}
+			g := group{b.Target.InstanceID, keepGroup(b.Kind)}
 			if seen[g] {
 				continue
 			}
 			seen[g] = true
-			kind := BackupKindManual
-			if g.auto {
-				kind = BackupKindScheduled
-			}
-			s.pruneLocked(dir, g.id, kind, "")
+			s.pruneLocked(dir, g.id, g.kind, "")
 		}
 	}
 }
 
 // pruneLocked removes all but the newest keep backups of the instance in
-// dir of the same group (automatic or not, see automaticKind), by the time
+// dir of the same group (see keepGroup), by the time
 // in each file. Files that are not backups, backups of anything else (put
 // there by hand) and the file just written are left.
 func (s *BackupStore) pruneLocked(dir, instanceID, kind, written string) {
@@ -347,7 +353,7 @@ func (s *BackupStore) pruneLocked(dir, instanceID, kind, written string) {
 			continue
 		}
 		b, err := readBackupHead(filepath.Join(dir, e.Name()))
-		if err != nil || b.Target.InstanceID != instanceID || automaticKind(b.Kind) != automaticKind(kind) {
+		if err != nil || b.Target.InstanceID != instanceID || keepGroup(b.Kind) != keepGroup(kind) {
 			continue
 		}
 		all = append(all, one{e.Name(), b.CreatedAt})
