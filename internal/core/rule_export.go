@@ -141,3 +141,79 @@ func BuildSyncRuleExport(rule *AutoSyncRule, app, profileName, version string, c
 	}
 	return out
 }
+
+// SandboxEdits are the Scoring Sandbox's Score Editor changes on top of the
+// profile it scores against: formats switched off, formats added, scores
+// changed, and the minimum score when it was changed.
+type SandboxEdits struct {
+	Excluded []string       `json:"excluded"`
+	Added    []string       `json:"added"`
+	Scores   map[string]int `json:"scores"`
+	MinScore *int           `json:"minScore"`
+}
+
+// ApplySandboxEdits returns a copy of rule with the sandbox edits on top, so
+// the edits travel as a sync rule: a format switched off leaves the rule's
+// opt-ins, or else becomes an opt-out from the guide's defaults; an added
+// format becomes an opt-in; a changed score becomes a score override. rule is
+// not changed.
+func ApplySandboxEdits(rule AutoSyncRule, ed SandboxEdits) AutoSyncRule {
+	out := rule
+	out.SelectedCFs = append([]string(nil), rule.SelectedCFs...)
+	out.ExcludedCFs = append([]string(nil), rule.ExcludedCFs...)
+	out.ScoreOverrides = make(map[string]int, len(rule.ScoreOverrides)+len(ed.Scores))
+	for k, v := range rule.ScoreOverrides {
+		out.ScoreOverrides[k] = v
+	}
+	if rule.Overrides != nil {
+		ov := *rule.Overrides
+		out.Overrides = &ov
+	}
+	without := func(list []string, id string) []string {
+		kept := list[:0]
+		for _, x := range list {
+			if x != id {
+				kept = append(kept, x)
+			}
+		}
+		return kept
+	}
+	has := func(list []string, id string) bool {
+		for _, x := range list {
+			if x == id {
+				return true
+			}
+		}
+		return false
+	}
+	for _, id := range ed.Excluded {
+		delete(out.ScoreOverrides, id)
+		if has(out.SelectedCFs, id) {
+			out.SelectedCFs = without(out.SelectedCFs, id)
+		} else if !has(out.ExcludedCFs, id) {
+			out.ExcludedCFs = append(out.ExcludedCFs, id)
+		}
+	}
+	for _, id := range ed.Added {
+		out.ExcludedCFs = without(out.ExcludedCFs, id)
+		if !has(out.SelectedCFs, id) {
+			out.SelectedCFs = append(out.SelectedCFs, id)
+		}
+	}
+	for id, v := range ed.Scores {
+		if !has(ed.Excluded, id) {
+			out.ScoreOverrides[id] = v
+		}
+	}
+	if ed.MinScore != nil {
+		if out.Overrides == nil {
+			out.Overrides = &SyncOverrides{}
+		}
+		v := *ed.MinScore
+		out.Overrides.MinFormatScore = &v
+	}
+	if len(out.ScoreOverrides) == 0 {
+		out.ScoreOverrides = nil
+	}
+	return out
+}

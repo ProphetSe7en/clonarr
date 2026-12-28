@@ -211,6 +211,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/scoring/parse", s.handleScoringParse)
 	mux.HandleFunc("POST /api/scoring/parse/batch", s.handleScoringParseBatch)
 	mux.HandleFunc("GET /api/scoring/profile-scores", s.handleScoringProfileScores)
+	mux.HandleFunc("POST /api/scoring/share", s.handleScoringShare)
 	mux.HandleFunc("POST /api/scoring/generate-titles", s.handleScoringGenerateTitles)
 
 	// Scoring Generator (back-solve CF scores from a ranked release list).
