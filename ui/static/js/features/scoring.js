@@ -2852,8 +2852,9 @@ export default {
           ]);
           const trashCFs = trashRes.ok ? await trashRes.json() : [];
           const customCFs = customRes.ok ? await customRes.json() : [];
-          // Merge: custom CFs use their id as trashId, marked with isCustom
-          const merged = [...(trashCFs || [])];
+          // Merge: /cfs names the id trash_id; custom CFs use their id as
+          // trashId and are marked isCustom.
+          const merged = (trashCFs || []).map(cf => ({ ...cf, trashId: cf.trashId || cf.trash_id }));
           for (const cf of (customCFs || [])) {
             merged.push({ trashId: cf.id, name: cf.name, isCustom: true });
           }
