@@ -557,10 +557,15 @@ export default {
       this.sandboxConfigModal = { show: true, appType, exportText: '', format: '', loading: true, importText: '', copied: false, error: '', note: '' };
       const m = this.sandboxConfigModal;
       const legacy = (note) => {
+        m.loading = false;
         m.exportText = JSON.stringify(this.buildSandboxConfigObject(appType), null, 2);
         m.format = 'sandbox';
         m.note = note;
       };
+      if (sb.editOriginal?.fromFile) {
+        legacy('These scores were loaded from a shared score config, so they are shared in that format. Pick the profile again and edit it to share a sync rule.');
+        return;
+      }
       try {
         const r = await fetch('/api/scoring/share', {
           method: 'POST',
@@ -657,7 +662,9 @@ export default {
           if (cf.enabled === false) editToggles[key] = false;
         }
       }
-      sb.editOriginal = { scores, minScore: data.minScore ?? 0 };
+      // fromFile: this snapshot holds the sharer's final scores, not the
+      // profile's, so Share cannot tell what was changed and keeps this format.
+      sb.editOriginal = { scores, minScore: data.minScore ?? 0, fromFile: true };
       sb.editScores = editScores;
       sb.editToggles = editToggles;
       sb.editMinScore = data.minScore ?? 0;
@@ -706,13 +713,16 @@ export default {
         if (local) remap[cf.id] = local;
         else missing.push(cf.name);
       }
+      let unknown = 0;
       const local = (id) => (id.startsWith('custom:') ? (remap[id] || (byId[id] ? id : null)) : id);
       const ru = data.rule || {};
 
+      // Read the profile before switching to it, so a failed read leaves the
+      // sandbox as it was.
+      const base = await this.fetchProfileScores('trash:' + trashId, appType);
+      if (!(base?.scores || []).length) { m.error = `Could not read the formats of ${prof.name}. Try again.`; return; }
       sb.profileKey = 'trash:' + trashId;
       this.changeSandboxProfile(appType);
-      let base;
-      try { base = await this.fetchProfileScores(sb.profileKey, appType); } catch (e) { m.error = 'Could not read the profile: ' + e.message; return; }
       sb.editOriginal = JSON.parse(JSON.stringify(base));
       const inBase = new Set((base.scores || []).map(x => x.trashId));
       const editToggles = {}, editScores = {}, names = {}, defaults = {}, dims = {};
@@ -731,7 +741,7 @@ export default {
         const k = local(id);
         if (!k || excluded.has(k) || inBase.has(k)) continue;
         const cf = byId[k];
-        if (!cf) { missing.push(id); continue; }
+        if (!cf) { unknown++; continue; }
         editToggles[k] = 'added';
         names[k] = cf.name;
         dims[k] = '';
@@ -749,6 +759,7 @@ export default {
       this.applySandboxEdit(appType);
       m.show = false;
       const notes = [];
+      if (unknown) notes.push(`${unknown} format${unknown === 1 ? ' is' : 's are'} not in your TRaSH-Guides data and left out; pulling TRaSH-Guides data may bring ${unknown === 1 ? 'it' : 'them'} in.`);
       if (missing.length) notes.push(`Left out, not in your custom formats: ${[...new Set(missing)].join(', ')}. Import sync rule on Profiles creates them.`);
       if ((ru.qualityStructure || []).length || Object.keys(ru.qualityOverrides || {}).length) notes.push('Its quality settings are not used here; the sandbox scores with the profile\'s qualities.');
       this.showToast(`Loaded ${data.baseProfile?.name || 'the rule'} into the Score Editor.` + (notes.length ? ' ' + notes.join(' ') : ''), notes.length ? 'info' : 'success', notes.length ? 11000 : 5000);
@@ -2858,7 +2869,13 @@ export default {
     _sandboxDefaultScore(appType, trashScores) {
       if (!trashScores) return 0;
       const sb = this.sandbox[appType];
-      const prof = (this.trashProfiles[appType] || []).find(p => ('trash:' + p.trashId) === sb.profileKey);
+      // A sync rule scores its opt-ins with its TRaSH profile's score set.
+      let trashKey = sb.profileKey || '';
+      if (trashKey.startsWith('rule:')) {
+        const rule = (this.autoSyncRules || []).find(r => r.id === trashKey.slice(5));
+        trashKey = rule?.trashProfileId ? 'trash:' + rule.trashProfileId : '';
+      }
+      const prof = (this.trashProfiles[appType] || []).find(p => ('trash:' + p.trashId) === trashKey);
       const scoreSet = prof?.trashScoreSet || 'default';
       return trashScores[scoreSet] ?? trashScores.default ?? 0;
     },

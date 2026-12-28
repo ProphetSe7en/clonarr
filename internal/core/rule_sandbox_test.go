@@ -30,9 +30,9 @@ func TestApplySandboxEditsOnATrashProfile(t *testing.T) {
 	}
 }
 
-// On a sync rule: switching off one of its opt-ins drops the opt-in (not an
-// opt-out), adding one of its opt-outs lifts it, and the rule itself is left
-// as it was.
+// On a sync rule: switching off one of its opt-ins drops the opt-in and opts
+// out (it may also be a guide default), adding one of its opt-outs lifts it,
+// and the rule itself is left as it was.
 func TestApplySandboxEditsOnASyncRule(t *testing.T) {
 	cutoff := 1000
 	rule := AutoSyncRule{
@@ -50,7 +50,7 @@ func TestApplySandboxEditsOnASyncRule(t *testing.T) {
 	if !reflect.DeepEqual(got.SelectedCFs, []string{"cf-y", "cf-z"}) {
 		t.Errorf("selected: %v", got.SelectedCFs)
 	}
-	if len(got.ExcludedCFs) != 0 {
+	if !reflect.DeepEqual(got.ExcludedCFs, []string{"cf-x"}) {
 		t.Errorf("excluded: %v", got.ExcludedCFs)
 	}
 	if !reflect.DeepEqual(got.ScoreOverrides, map[string]int{"cf-y": 25}) {

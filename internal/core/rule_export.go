@@ -154,7 +154,7 @@ type SandboxEdits struct {
 
 // ApplySandboxEdits returns a copy of rule with the sandbox edits on top, so
 // the edits travel as a sync rule: a format switched off leaves the rule's
-// opt-ins, or else becomes an opt-out from the guide's defaults; an added
+// opt-ins and becomes an opt-out from the guide's defaults; an added
 // format becomes an opt-in; a changed score becomes a score override. rule is
 // not changed.
 func ApplySandboxEdits(rule AutoSyncRule, ed SandboxEdits) AutoSyncRule {
@@ -187,10 +187,12 @@ func ApplySandboxEdits(rule AutoSyncRule, ed SandboxEdits) AutoSyncRule {
 		return false
 	}
 	for _, id := range ed.Excluded {
+		// An opt-in can also be a guide default (older rules kept the whole
+		// set, and the guide can make an opt-in a default later), so it is
+		// both dropped and opted out: the opt-out wins at sync.
 		delete(out.ScoreOverrides, id)
-		if has(out.SelectedCFs, id) {
-			out.SelectedCFs = without(out.SelectedCFs, id)
-		} else if !has(out.ExcludedCFs, id) {
+		out.SelectedCFs = without(out.SelectedCFs, id)
+		if !has(out.ExcludedCFs, id) {
 			out.ExcludedCFs = append(out.ExcludedCFs, id)
 		}
 	}
