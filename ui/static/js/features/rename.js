@@ -72,7 +72,7 @@ export default {
     },
 
     _renameAutoFormOf(a) {
-      return { every: a.every || '', max: String(a.max || 50), ignoreTag: a.ignoreTag || '', what: a.what || '', titleFilter: a.titleFilter || '',
+      return { every: a.every || '', max: String(a.max || 50), whole: !!a.whole, ignoreTag: a.ignoreTag || '', what: a.what || '', titleFilter: a.titleFilter || '',
         ignoreCase: !!a.ignoreCase, ignorePunctuation: !!a.ignorePunctuation,
         at: a.at || '04:00', weekday: String(a.weekday || 0), day: String(a.day || 1) };
     },
@@ -82,7 +82,7 @@ export default {
       if (!a || !f) return false;
       if ((a.every || '') !== f.every) return true;
       if (!f.every) return false;
-      return String(a.max) !== String(f.max).trim() || (a.ignoreTag || '') !== f.ignoreTag.trim().toLowerCase() || (a.what || '') !== f.what || (a.titleFilter || '') !== f.titleFilter.trim()
+      return String(a.max) !== String(f.max).trim() || !!a.whole !== f.whole || (a.ignoreTag || '') !== f.ignoreTag.trim().toLowerCase() || (a.what || '') !== f.what || (a.titleFilter || '') !== f.titleFilter.trim()
         || !!a.ignoreCase !== f.ignoreCase || !!a.ignorePunctuation !== f.ignorePunctuation
         || (a.at || '04:00') !== f.at || String(a.weekday || 0) !== f.weekday || String(a.day || 1) !== String(f.day).trim();
     },
@@ -119,7 +119,7 @@ export default {
     renameAutoSummary() {
       const a = this.renameAuto;
       if (!a || !a.every) return 'Off: files are only renamed when you start it.';
-      return this.renameAutoWhen(a) + ', at most ' + a.max + ' per run' + this.renameWhatNote(a.what) + (a.titleFilter ? ', titles containing "' + a.titleFilter + '"' : '') + (a.ignoreTag ? ', not tagged ' + a.ignoreTag : '')
+      return this.renameAutoWhen(a) + (a.whole ? ', whole library in batches of ' + a.max : ', at most ' + a.max + ' per run') + this.renameWhatNote(a.what) + (a.titleFilter ? ', titles containing "' + a.titleFilter + '"' : '') + (a.ignoreTag ? ', not tagged ' + a.ignoreTag : '')
         + this.renameIgnoreNote(a) + (a.next ? '. Next: ' + this.fmtDateTime(a.next) : '') + '.';
     },
 
@@ -137,7 +137,7 @@ export default {
         const resp = await fetch('/api/instances/' + encodeURIComponent(id) + '/rename/auto', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ every: f.every, max, ignoreTag: f.ignoreTag, what: f.what, titleFilter: f.titleFilter, ignoreCase: f.ignoreCase, ignorePunctuation: f.ignorePunctuation, at: f.at,
+          body: JSON.stringify({ every: f.every, max, whole: f.whole, ignoreTag: f.ignoreTag, what: f.what, titleFilter: f.titleFilter, ignoreCase: f.ignoreCase, ignorePunctuation: f.ignorePunctuation, at: f.at,
             weekday: parseInt(f.weekday, 10) || 0, day: f.every === 'monthly' ? (parseInt(f.day, 10) || -1) : 1 }),
         });
         const data = await resp.json().catch(() => ({}));

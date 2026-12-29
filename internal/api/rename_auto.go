@@ -2,13 +2,15 @@ package api
 
 // rename_auto.go: automatic rename runs, on a daily, weekly or monthly
 // schedule per instance. A run checks the files, renames only what is safe
-// (at most the set number of items) and reports to the notification agents.
+// (at most the set number of items, or with Whole all of it in batches of
+// that size) and reports to the notification agents.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"net/http"
 	"sync"
 	"time"
@@ -93,7 +95,19 @@ var (
 	renameSchedMu sync.Mutex
 	// renameAutoBusy: instance ids with an automatic run going.
 	renameAutoBusy sync.Map
+	// renameAutoBatch: instance id to renameBatchSum, while an automatic
+	// run with Whole goes through more than one batch.
+	renameAutoBatch sync.Map
 )
+
+// renameBatchSum is where an automatic run in batches is: batch Batch of
+// Of, Done of Total items done before this batch.
+type renameBatchSum struct {
+	Batch int `json:"batch"`
+	Of    int `json:"of"`
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
 
 // RunRenameSchedule starts the automatic rename runs that are due. Called
 // every minute; each run goes on in the background.
@@ -265,7 +279,11 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 			res.Errors++
 		}
 	}
-	picks, later, look := core.RenameAutoPicksWhat(scan, a.Max, a.Failed, a.What)
+	max := a.Max
+	if a.Whole {
+		max = math.MaxInt
+	}
+	picks, later, look := core.RenameAutoPicksWhat(scan, max, a.Failed, a.What)
 	res.Later, res.Look = later, look
 	if len(picks) == 0 {
 		log.Printf("rename: automatic run on %s: nothing safe to rename (%d to look at)", inst.Name, look)
@@ -273,8 +291,14 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 		return
 	}
 	// The check can take a while: the setting may have been turned off, or the
-	// instance edited, since it started.
-	if cur, err := s.Core.Library.RenameAutoFor(inst.ID); err != nil || cur.Interval() == 0 || cur.IgnoreTag != a.IgnoreTag || cur.What != a.What || cur.TitleFilter != a.TitleFilter || cur.IgnoreCase != a.IgnoreCase || cur.IgnorePunctuation != a.IgnorePunctuation || !s.stillArr(inst) {
+	// instance edited, since it started. With Whole this is asked again
+	// before each batch.
+	sameSetting := func() bool {
+		cur, err := s.Core.Library.RenameAutoFor(inst.ID)
+		return err == nil && cur.Interval() > 0 && cur.IgnoreTag == a.IgnoreTag && cur.What == a.What && cur.TitleFilter == a.TitleFilter &&
+			cur.IgnoreCase == a.IgnoreCase && cur.IgnorePunctuation == a.IgnorePunctuation && cur.Whole == a.Whole && s.stillArr(inst)
+	}
+	if !sameSetting() {
 		log.Printf("rename: automatic run on %s left out: the setting changed during the check", inst.Name)
 		return
 	}
@@ -284,18 +308,79 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 		report()
 		return
 	}
+	// Without Whole there is one batch: Max picks at most.
+	batches := core.RenameBatches(picks, a.Max)
+	defer renameAutoBatch.Delete(inst.ID)
+	var all *core.RenameRun
+	for i, part := range batches {
+		if i > 0 {
+			if ctx.Err() != nil {
+				return
+			}
+			if !sameSetting() {
+				log.Printf("rename: automatic run on %s stopped after batch %d of %d: the setting changed", inst.Name, i, len(batches))
+				break
+			}
+		}
+		done := 0
+		if all != nil {
+			done = len(all.Items)
+		}
+		if len(batches) > 1 {
+			renameAutoBatch.Store(inst.ID, renameBatchSum{Batch: i + 1, Of: len(batches), Done: done, Total: len(picks)})
+		}
+		run, err := s.renameAutoRun(ctx, inst, client, part, record)
+		if err != nil {
+			if errors.Is(err, core.ErrRenameBusy) {
+				if i == 0 {
+					putOff()
+					log.Printf("rename: automatic run on %s put off an hour: a rename is going on", inst.Name)
+					return
+				}
+				log.Printf("rename: automatic run on %s stopped after batch %d of %d: a check or rename was started", inst.Name, i, len(batches))
+				break
+			}
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+			res.Error = "the rename could not start: " + err.Error()
+			if i == 0 {
+				report()
+				return
+			}
+			break
+		}
+		if run == nil {
+			// Another run took its place: what that one did is not ours.
+			break
+		}
+		all = core.AddRun(all, run)
+		log.Printf("rename: automatic run %s on %s ended: %d item(s) done%s", run.ID, inst.Name, run.Done, renameStopNote(run))
+		if run.Stopped != "" || run.Cancelled || len(run.Items) < len(part) {
+			break
+		}
+	}
+	res.Run = all
+	done := 0
+	if all != nil {
+		changeAuto(func(cur *core.RenameAuto) { cur.Failed = cur.FailedAfter(all) })
+		done = len(all.Items)
+	}
+	// Picks no batch reached (stopped early) wait for the next run.
+	if n := len(picks) - done; n > 0 {
+		res.Later += n
+	}
+	report()
+}
+
+// renameAutoRun renames one batch of an automatic run and waits for it to
+// end. It returns nil, nil when another run took its place.
+func (s *Server) renameAutoRun(ctx context.Context, inst core.Instance, client core.RenameWriter, picks []core.RenamePick, record func([]core.LibraryEvent) error) (*core.RenameRun, error) {
 	runCtx, runCancel := context.WithCancel(ctx)
 	defer runCancel()
 	run, err := s.Core.RenameScans.StartRun(runCtx, inst.ID, inst.Type, client, picks, record, runCancel)
 	if err != nil {
-		if errors.Is(err, core.ErrRenameBusy) {
-			putOff()
-			log.Printf("rename: automatic run on %s put off an hour: a rename is going on", inst.Name)
-			return
-		}
-		res.Error = "the rename could not start: " + err.Error()
-		report()
-		return
+		return nil, err
 	}
 	if !s.stillArr(inst) {
 		s.Core.RenameScans.StopRun(inst.ID)
@@ -305,24 +390,15 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	for run != nil && run.Running && run.ID == runID {
 		select {
 		case <-ctx.Done():
-			return
+			return nil, ctx.Err()
 		case <-time.After(2 * time.Second):
 		}
 		run = s.Core.RenameScans.GetRun(inst.ID)
 	}
 	if run != nil && run.ID != runID {
-		run = nil
+		return nil, nil
 	}
-	res.Run = run
-	if run != nil {
-		changeAuto(func(cur *core.RenameAuto) { cur.Failed = cur.FailedAfter(run) })
-		// Picks the run never reached (stopped early) wait for the next.
-		if n := len(picks) - len(run.Items); n > 0 {
-			res.Later += n
-		}
-		log.Printf("rename: automatic run %s on %s ended: %d item(s) done%s", run.ID, inst.Name, run.Done, renameStopNote(run))
-	}
-	report()
+	return run, nil
 }
 
 func renameStopNote(run *core.RenameRun) string {

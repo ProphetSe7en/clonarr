@@ -67,6 +67,7 @@ type renameSummary struct {
 	Weekday     int        `json:"weekday"`
 	Day         int        `json:"day,omitempty"`
 	Max         int        `json:"max,omitempty"`
+	Whole       bool       `json:"whole,omitempty"`
 	IgnoreTag   string     `json:"ignoreTag,omitempty"`
 	What        string     `json:"what,omitempty"`
 	TitleFilter string     `json:"titleFilter,omitempty"`
@@ -75,7 +76,9 @@ type renameSummary struct {
 	IgnoreCase        bool `json:"ignoreCase,omitempty"`
 	IgnorePunctuation bool `json:"ignorePunctuation,omitempty"`
 	// AutoGoing: an automatic run is checking or renaming now.
-	AutoGoing bool              `json:"autoGoing,omitempty"`
+	AutoGoing bool `json:"autoGoing,omitempty"`
+	// AutoBatch: where an automatic run in batches is.
+	AutoBatch *renameBatchSum   `json:"autoBatch,omitempty"`
 	Offer     *core.RenameOffer `json:"offer,omitempty"`
 	Check     *renameCheckSum   `json:"check,omitempty"`
 	Run       *renameRunSum     `json:"run,omitempty"`
@@ -99,9 +102,13 @@ func (s *Server) handleRenameSummary(w http.ResponseWriter, r *http.Request) {
 			e.Error = "could not read the setting"
 		} else {
 			e.Every, e.At, e.Weekday, e.Day, e.Max, e.IgnoreTag, e.What, e.TitleFilter, e.Next = a.Every, a.At, a.Weekday, a.Day, a.Max, a.IgnoreTag, a.What, a.TitleFilter, a.Next
-			e.IgnoreCase, e.IgnorePunctuation = a.IgnoreCase, a.IgnorePunctuation
+			e.IgnoreCase, e.IgnorePunctuation, e.Whole = a.IgnoreCase, a.IgnorePunctuation, a.Whole
 		}
 		_, e.AutoGoing = renameAutoBusy.Load(inst.ID)
+		if b, ok := renameAutoBatch.Load(inst.ID); ok {
+			sum := b.(renameBatchSum)
+			e.AutoBatch = &sum
+		}
 		if o, err := s.Core.Library.RenameOfferFor(inst.ID); err == nil {
 			e.Offer = o
 		}

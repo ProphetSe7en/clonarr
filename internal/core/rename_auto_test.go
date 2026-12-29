@@ -199,3 +199,43 @@ func TestRenameAutoFailedItemsGoLast(t *testing.T) {
 		t.Errorf("after it went well: %v", got)
 	}
 }
+
+func TestRenameBatches(t *testing.T) {
+	var picks []RenamePick
+	for i := 1; i <= 7; i++ {
+		picks = append(picks, RenamePick{ID: i})
+	}
+	got := RenameBatches(picks, 3)
+	if len(got) != 3 || len(got[0]) != 3 || len(got[1]) != 3 || len(got[2]) != 1 {
+		t.Fatalf("batches of 3: %v", got)
+	}
+	if got[0][0].ID != 1 || got[1][0].ID != 4 || got[2][0].ID != 7 {
+		t.Errorf("order: %v", got)
+	}
+	if n := len(RenameBatches(picks, 50)); n != 1 {
+		t.Errorf("one batch when it fits, got %d", n)
+	}
+	if n := len(RenameBatches(nil, 5)); n != 0 {
+		t.Errorf("no picks, got %d batches", n)
+	}
+}
+
+func TestAddRun(t *testing.T) {
+	first := &RenameRun{Total: 2, Done: 2, Parts: 3, PartsDone: 3, Items: []RenameRunItem{{ID: 1, Status: RenameRenamed}, {ID: 2, Status: RenameFailed}}}
+	all := AddRun(nil, first)
+	first.Items[0].Title = "changed"
+	if all.Items[0].Title != "" {
+		t.Fatal("the sum shares items with the batch")
+	}
+	second := &RenameRun{Total: 3, Done: 1, Parts: 3, PartsDone: 1, Cancelled: true, Items: []RenameRunItem{{ID: 3, Status: RenameRenamed}}}
+	all = AddRun(all, second)
+	if all.Total != 5 || all.Done != 3 || all.Parts != 6 || all.PartsDone != 4 || len(all.Items) != 3 || !all.Cancelled {
+		t.Fatalf("sum: %+v", all)
+	}
+	if got := (RenameAuto{}).FailedAfter(all); len(got) != 1 || got[0] != 2 {
+		t.Errorf("failed after both batches: %v", got)
+	}
+	if AddRun(all, nil) != all {
+		t.Error("nil batch changes the sum")
+	}
+}

@@ -51,7 +51,11 @@ func ValidRenameWhat(what, appType string) bool {
 type RenameAuto struct {
 	Every string `json:"every,omitempty"`
 	// Max is the most items renamed per run; the rest wait for the next.
+	// With Whole it is the size of each batch instead.
 	Max int `json:"max,omitempty"`
+	// Whole: a run goes on through the whole library, Max items at a time,
+	// until everything safe to rename is done.
+	Whole bool `json:"whole,omitempty"`
 	// IgnoreTag: items with this Arr tag are left alone.
 	IgnoreTag string `json:"ignoreTag,omitempty"`
 	// What is what the run renames: RenameWhatAll, Files, Folders or TBA.
@@ -283,6 +287,42 @@ func RenameAutoPicksWhat(scan *RenameScan, max int, last []int, what string) (pi
 		picks = append(picks, p)
 	}
 	return picks, later, look
+}
+
+// RenameBatches splits picks into batches of at most size, in order.
+func RenameBatches(picks []RenamePick, size int) [][]RenamePick {
+	if size < 1 {
+		size = 1
+	}
+	var out [][]RenamePick
+	for from := 0; from < len(picks); from += size {
+		out = append(out, picks[from:min(from+size, len(picks))])
+	}
+	return out
+}
+
+// AddRun adds a finished batch to the runs so far, for one report: its
+// items follow the earlier ones, and how it ended is how the whole ended.
+// all may be nil; the result never shares memory with r.
+func AddRun(all, r *RenameRun) *RenameRun {
+	if r == nil {
+		return all
+	}
+	if all == nil {
+		cp := *r
+		cp.Items = append([]RenameRunItem(nil), r.Items...)
+		return &cp
+	}
+	all.Items = append(all.Items, r.Items...)
+	all.Total += r.Total
+	all.Done += r.Done
+	all.Parts += r.Parts
+	all.PartsDone += r.PartsDone
+	all.Running = r.Running
+	all.Finished = r.Finished
+	all.Stopped = r.Stopped
+	all.Cancelled = r.Cancelled
+	return all
 }
 
 func renameItemName(it RenameItem) string {

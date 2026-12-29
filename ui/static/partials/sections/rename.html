@@ -102,8 +102,12 @@
                       </select></div>
                     </div>
                     <div class="up-row">
-                      <span class="up-row-label">Per run <span class="up-help-icon" tabindex="0" role="img" aria-label="About the limit per run" x-tt="'At most this many renamed in one run. The rest waits for the next run.'">?</span></span>
+                      <span class="up-row-label">Per run <span class="up-help-icon" tabindex="0" role="img" aria-label="About the limit per run" x-tt="'At most this many renamed in one run. The rest waits for the next run, unless Whole library is on.'">?</span></span>
                       <div class="up-row-ctl"><input type="number" class="input up-num" min="1" :max="renameAuto.maxLimit" x-model="renameAutoForm.max" aria-label="At most, per run"></div>
+                    </div>
+                    <div class="up-row" x-show="renameAutoForm.every">
+                      <span class="up-row-label">Whole library <span class="up-help-icon" tabindex="0" role="img" aria-label="About Whole library" x-tt="'Each run goes on through the whole library in batches of Per run, until everything that is safe to rename is done. One item is renamed at a time, and the Arr finishes it before the next starts. Stop ends the run after the item it is on; the rest waits for the next run.'">?</span></span>
+                      <div class="up-row-ctl"><label class="up-check"><input type="checkbox" x-model="renameAutoForm.whole"> <span>In batches of Per run</span></label></div>
                     </div>
                   </div>
                   <div class="up-col">

@@ -364,13 +364,19 @@ export default {
       if (e.loading) return ['', ''];
       if (!e.every) return ['Only when you start it', ''];
       const sub = [e.next ? 'next ' + this._renameTime(e.next) : '', e.titleFilter ? 'titles containing "' + e.titleFilter + '"' : '', this.renameIgnoreNote(e).slice(2)].filter(Boolean).join(' · ');
-      return [this.renameAutoWhen(e) + ', at most ' + (e.max || 50) + this.renameWhatNote(e.what), sub];
+      return [this.renameAutoWhen(e) + (e.whole ? ', whole library, ' + (e.max || 50) + ' at a time' : ', at most ' + (e.max || 50)) + this.renameWhatNote(e.what), sub];
     },
 
     // { text, pct } while a check or rename goes, else null.
     renameRowProgress(e) {
       const x = (e.run && e.run.running) ? e.run : (e.check && e.check.running) ? e.check : null;
       if (!x || !x.total) return null;
+      // An automatic run in batches: the whole run, not just this batch.
+      const b = e.autoBatch;
+      if (b && x === e.run && b.total) {
+        const done = b.done + x.done;
+        return { text: done.toLocaleString() + ' of ' + b.total.toLocaleString() + ', batch ' + b.batch + ' of ' + b.of, pct: Math.min(100, Math.round(done * 100 / b.total)) };
+      }
       return { text: x.done.toLocaleString() + ' of ' + x.total.toLocaleString(), pct: Math.min(100, Math.round(x.done * 100 / x.total)) };
     },
 
