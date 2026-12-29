@@ -98,6 +98,10 @@ var (
 	// renameAutoBatch: instance id to renameBatchSum, while an automatic
 	// run with Whole goes through more than one batch.
 	renameAutoBatch sync.Map
+	// renameAutoStop: instance ids whose automatic run in batches the user
+	// stopped. A Stop on a batch's last item, or between two batches, has
+	// no run left to stop; this keeps the next batch from starting.
+	renameAutoStop sync.Map
 )
 
 // renameBatchSum is where an automatic run in batches is: batch Batch of
@@ -293,12 +297,12 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	// The check can take a while: the setting may have been turned off, or the
 	// instance edited, since it started. With Whole this is asked again
 	// before each batch.
-	sameSetting := func() bool {
+	sameSetting := func(whole bool) bool {
 		cur, err := s.Core.Library.RenameAutoFor(inst.ID)
 		return err == nil && cur.Interval() > 0 && cur.IgnoreTag == a.IgnoreTag && cur.What == a.What && cur.TitleFilter == a.TitleFilter &&
-			cur.IgnoreCase == a.IgnoreCase && cur.IgnorePunctuation == a.IgnorePunctuation && cur.Whole == a.Whole && s.stillArr(inst)
+			cur.IgnoreCase == a.IgnoreCase && cur.IgnorePunctuation == a.IgnorePunctuation && (!whole || cur.Whole == a.Whole) && s.stillArr(inst)
 	}
-	if !sameSetting() {
+	if !sameSetting(false) {
 		log.Printf("rename: automatic run on %s left out: the setting changed during the check", inst.Name)
 		return
 	}
@@ -310,14 +314,26 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 	}
 	// Without Whole there is one batch: Max picks at most.
 	batches := core.RenameBatches(picks, a.Max)
+	renameAutoStop.Delete(inst.ID)
+	defer renameAutoStop.Delete(inst.ID)
 	defer renameAutoBatch.Delete(inst.ID)
 	var all *core.RenameRun
+	// unknown: picks of a batch whose end another run hid; they may well be
+	// renamed, so they are not counted as waiting.
+	unknown := 0
 	for i, part := range batches {
 		if i > 0 {
 			if ctx.Err() != nil {
 				return
 			}
-			if !sameSetting() {
+			if _, stop := renameAutoStop.Load(inst.ID); stop {
+				log.Printf("rename: automatic run on %s stopped after batch %d of %d by the user", inst.Name, i, len(batches))
+				if all != nil {
+					all.Cancelled = true
+				}
+				break
+			}
+			if !sameSetting(true) {
 				log.Printf("rename: automatic run on %s stopped after batch %d of %d: the setting changed", inst.Name, i, len(batches))
 				break
 			}
@@ -352,6 +368,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 		}
 		if run == nil {
 			// Another run took its place: what that one did is not ours.
+			unknown = len(part)
 			break
 		}
 		all = core.AddRun(all, run)
@@ -367,7 +384,7 @@ func (s *Server) runRenameAuto(inst core.Instance, a core.RenameAuto) {
 		done = len(all.Items)
 	}
 	// Picks no batch reached (stopped early) wait for the next run.
-	if n := len(picks) - done; n > 0 {
+	if n := len(picks) - done - unknown; n > 0 {
 		res.Later += n
 	}
 	report()
@@ -389,8 +406,15 @@ func (s *Server) renameAutoRun(ctx context.Context, inst core.Instance, client c
 	runID := run.ID
 	for run != nil && run.Running && run.ID == runID {
 		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		case <-runCtx.Done():
+			// Ended (done is called after the run stops) or clonarr is
+			// shutting down: one last look, before another run can take
+			// its place.
+			run = s.Core.RenameScans.GetRun(inst.ID)
+			if run != nil && run.ID == runID && run.Running {
+				return nil, context.Canceled
+			}
+			continue
 		case <-time.After(2 * time.Second):
 		}
 		run = s.Core.RenameScans.GetRun(inst.ID)

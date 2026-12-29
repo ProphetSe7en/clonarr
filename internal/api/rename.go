@@ -249,5 +249,11 @@ func (s *Server) handleRenameRunStop(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Instance not found")
 		return
 	}
-	writeJSON(w, map[string]bool{"stopping": s.Core.RenameScans.StopRun(id)})
+	stopping := s.Core.RenameScans.StopRun(id)
+	// An automatic run in batches stops before its next batch too.
+	if _, going := renameAutoBatch.Load(id); going {
+		renameAutoStop.Store(id, true)
+		stopping = true
+	}
+	writeJSON(w, map[string]bool{"stopping": stopping})
 }
