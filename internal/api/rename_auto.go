@@ -399,7 +399,8 @@ func (s *Server) renameAutoRun(ctx context.Context, inst core.Instance, client c
 	if err != nil {
 		return nil, err
 	}
-	if !s.stillArr(inst) {
+	// A Stop that came while this batch was starting found no run to stop.
+	if _, stop := renameAutoStop.Load(inst.ID); stop || !s.stillArr(inst) {
 		s.Core.RenameScans.StopRun(inst.ID)
 	}
 	log.Printf("rename: automatic run %s on %s: renaming %d item(s)", run.ID, inst.Name, len(picks))
