@@ -587,7 +587,7 @@ export default {
           m.whole = !d?.baseProfile?.trashId;
           m.fileName = d?.baseProfile?.name || appType;
         } else if (d.notTrash) {
-          legacy('This profile is not built on a TRaSH profile, so this config can only be loaded in the Scoring Sandbox.');
+          legacy('This profile cannot be shared as a sync rule (a profile read from Radarr or Sonarr, or one without qualities), so this config can only be loaded in the Scoring Sandbox.');
         } else {
           legacy((d.error || 'Could not make a sync rule from this profile.') + ' Showing the Scoring Sandbox config instead.');
         }

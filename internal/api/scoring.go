@@ -489,11 +489,13 @@ func (s *Server) handleScoringProfileScores(w http.ResponseWriter, r *http.Reque
 			writeError(w, 404, "Sync rule not found")
 			return
 		}
+		// Sync uses the imported profile when the rule has one, even one
+		// backed by a TRaSH profile, so the sandbox scores with it too.
 		switch {
-		case rule.TrashProfileID != "":
-			baseKey = "trash:" + rule.TrashProfileID
 		case rule.ImportedProfileID != "":
 			baseKey = "imported:" + rule.ImportedProfileID
+		case rule.TrashProfileID != "":
+			baseKey = "trash:" + rule.TrashProfileID
 		default:
 			writeError(w, 422, "This sync rule has no base profile to score against.")
 			return
@@ -611,6 +613,9 @@ func (s *Server) handleScoringProfileScores(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		result.MinScore = prof.MinFormatScore
+		// A rule's opt-ins take their score from the profile's score set,
+		// as sync does.
+		scoreCtx = prof.ScoreSet
 		// Quality ranks - only Allowed items. Imported profiles inherit
 		// TRaSH/Recyclarr's HIGHEST-FIRST item order, so invert idx to
 		// match the "high rank = high priority" convention (see top
@@ -635,6 +640,11 @@ func (s *Server) handleScoringProfileScores(w http.ResponseWriter, r *http.Reque
 			name := trashID
 			if ad != nil {
 				if cf, ok := ad.CustomFormats[trashID]; ok {
+					name = cf.Name
+				}
+			}
+			if strings.HasPrefix(trashID, "custom:") {
+				if cf, ok := s.Core.CustomCFs.Get(trashID); ok {
 					name = cf.Name
 				}
 			}

@@ -199,6 +199,7 @@ export default {
               this.profileDetail = { instance: inst, profile: { name: profile.name, trashId: profile.trashProfileId }, detail };
               this.initDetailSections(detail);
               this.initSelectedCFs(detail);
+              this._importedEditorFresh(detail);
               return;
             }
           } catch (e) { console.error('loadImportedProfileDetail:', e); }
@@ -219,9 +220,32 @@ export default {
           };
           this.initDetailSections(detail);
           this.initSelectedCFs(detail);
+          this._importedEditorFresh(detail);
           return;
         }
       } catch (e) { console.error('loadImportedProfileDetail:', e); }
+    },
+
+    // The same fresh start openProfileDetail gives the editor: no search
+    // left over, the first section, no per-profile sizes from an earlier
+    // profile, and the settings (min score, upgrades, language, cutoff)
+    // seeded from this profile, so Create New sends this profile's values
+    // and not those of whatever was open before.
+    _importedEditorFresh(detail) {
+      this.spSearchFilter = '';
+      this.spActiveGroup = '__required';
+      this.spActiveParent = null;
+      this.spExpandedSection = null;
+      this.pdQSSource = '';
+      this.pdQSOverrides = {};
+      this.pdQSRows = [];
+      this.pdQSPerProfile = false;
+      this.pdQSLoadedKey = null;
+      this.pdQSShowAll = false;
+      this.pdQSSaveSetName = '';
+      this._pdQSTouched = false;
+      this.pdResetDetailState();
+      this.pdInitOverrides(detail.profile || null);
     },
 
     openExportModalFromList(appType, profile) {

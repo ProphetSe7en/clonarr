@@ -169,7 +169,9 @@ func BuildExportProfile(base ProfileBase, rule *AutoSyncRule, minScore *int, for
 			if o.CutoffFormatScore != nil {
 				p.CutoffScore = *o.CutoffFormatScore
 			}
-			if o.CutoffQuality != nil {
+			// "Don't sync cutoff" only means something as a sync request;
+			// as a profile's cutoff it would match no quality.
+			if o.CutoffQuality != nil && *o.CutoffQuality != "__skip__" {
 				p.Cutoff = *o.CutoffQuality
 			}
 		}

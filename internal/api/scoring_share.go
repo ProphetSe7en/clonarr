@@ -80,11 +80,16 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fromRule = true
-		if rule.TrashProfileID == "" {
-			if rule.ImportedProfileID == "" || !importedProfile(rule.ImportedProfileID) {
+		// Sync uses the imported profile when the rule has one, even one
+		// that is backed by a TRaSH profile, so the share does too.
+		if rule.ImportedProfileID != "" {
+			if !importedProfile(rule.ImportedProfileID) {
 				notTrash()
 				return
 			}
+		} else if rule.TrashProfileID == "" {
+			notTrash()
+			return
 		}
 	default:
 		notTrash()
@@ -124,7 +129,7 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 		exp := core.BuildSyncRuleExport(&core.AutoSyncRule{ProfileSource: "imported", Description: rule.Description},
 			body.AppType, imported.Name, s.Core.Version, customByID, nil)
 		exp.Profile = core.BuildExportProfile(base, ruleOn, body.Edits.MinScore, body.Final, formatName)
-		if len(exp.Profile.FormatItems) == 0 {
+		if core.ValidateExportProfile(exp.Profile) != nil {
 			notTrash()
 			return
 		}
@@ -153,7 +158,7 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 	// TRaSH profile (a guide branch, a profile not published yet).
 	if len(body.Final) > 0 {
 		exp.Profile = core.BuildExportProfile(core.ProfileBaseFromTrash(trashProfile), ruleOn, body.Edits.MinScore, body.Final, formatName)
-		if len(exp.Profile.FormatItems) == 0 {
+		if core.ValidateExportProfile(exp.Profile) != nil {
 			exp.Profile = nil
 		} else {
 			core.AddProfileCustomFormats(&exp, customByID)

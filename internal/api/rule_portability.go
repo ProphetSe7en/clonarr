@@ -119,14 +119,37 @@ func (s *Server) handleImportRule(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Without its TRaSH base, a file shared from the Scoring Sandbox still
-	// carries the whole profile, which is saved as an imported profile.
-	asProfile := !baseFound && exp.Profile != nil
+	// carries the whole profile, which is saved as an imported profile. With
+	// no TRaSH data here at all, a Pull comes first: the profile's TRaSH
+	// formats could not be told apart from unknown ones.
+	asProfile := !baseFound && exp.Profile != nil && ad != nil
 	switch {
 	case asProfile:
 		if err := core.ValidateExportProfile(exp.Profile); err != nil {
 			writeError(w, 400, err.Error())
 			return
 		}
+		// Something of it must be usable here before anything is written:
+		// a TRaSH format this install has, or a custom format the file
+		// brings along.
+		bundled := map[string]bool{}
+		for _, cf := range exp.CustomFormats {
+			bundled[cf.ID] = true
+		}
+		usable := false
+		for id := range exp.Profile.FormatItems {
+			if _, ok := ad.CustomFormats[id]; ok || bundled[id] {
+				usable = true
+				break
+			}
+		}
+		if !usable {
+			writeError(w, 422, "None of the shared profile's custom formats are in your TRaSH-Guides data. Pull TRaSH-Guides data for "+exp.App+", then import again.")
+			return
+		}
+	case ad == nil:
+		writeError(w, 422, "There is no TRaSH-Guides data for "+exp.App+" yet. Pull TRaSH-Guides data, then import again.")
+		return
 	case exp.BaseProfile.TrashID == "":
 		writeError(w, 422, "This export has no base TRaSH-Guides profile and cannot be imported.")
 		return
