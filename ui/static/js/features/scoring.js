@@ -524,9 +524,14 @@ export default {
     // The formats the Score Editor scores with now, switched-off ones left
     // out: the whole profile a share carries.
     sandboxFinalFormats(appType) {
-      return (this.buildSandboxConfigObject(appType).cfs || [])
+      const out = (this.buildSandboxConfigObject(appType).cfs || [])
         .filter(cf => cf.enabled && cf.trashId)
         .map(cf => ({ id: cf.trashId, score: cf.score ?? 0 }));
+      // Scores a loaded rule file gave formats the sandbox does not list.
+      for (const [id, score] of Object.entries(this.sandbox[appType]._hiddenEdits?.scores || {})) {
+        if (!out.some(f => f.id === id)) out.push({ id, score });
+      }
+      return out;
     },
 
     // The Score Editor's changes as a sync rule sees them: formats switched
@@ -552,6 +557,11 @@ export default {
         if (key.startsWith('custom:') || score !== (sb._addedCFDefaults || {})[key]) edits.scores[key] = score;
       }
       if (sb.editMinScore != null && sb.editMinScore !== (orig.minScore ?? 0)) edits.minScore = sb.editMinScore;
+      const hidden = sb._hiddenEdits;
+      if (hidden) {
+        for (const k of hidden.excluded || []) if (!edits.excluded.includes(k)) edits.excluded.push(k);
+        for (const [k, v] of Object.entries(hidden.scores || {})) if (edits.scores[k] === undefined) edits.scores[k] = v;
+      }
       return edits;
     },
 
@@ -756,8 +766,17 @@ export default {
         const ov = Object.entries(ru.scoreOverrides || {}).find(([oid]) => local(oid) === k);
         editScores[k] = ov ? ov[1] : defaults[k];
       }
+      // The file's choices on formats the sandbox leaves out of its list
+      // (language formats) are kept aside, so sharing again carries them.
+      const selected = new Set((ru.selectedCFs || []).map(local).filter(Boolean));
+      const hidden = { excluded: [...excluded].filter(k => !inBase.has(k)), scores: {} };
+      for (const [id, v] of Object.entries(ru.scoreOverrides || {})) {
+        const k = local(id);
+        if (k && !inBase.has(k) && !excluded.has(k) && !selected.has(k)) hidden.scores[k] = v;
+      }
       sb.editToggles = editToggles;
       sb.editScores = editScores;
+      sb._hiddenEdits = (hidden.excluded.length || Object.keys(hidden.scores).length) ? hidden : null;
       sb.editMinScore = ru.overrides?.minFormatScore ?? null;
       sb._addedCFNames = names;
       sb._addedCFDefaults = defaults;
@@ -2508,6 +2527,7 @@ export default {
       sb.editOriginal = JSON.parse(JSON.stringify(profileData));
       sb.editScores = {};
       sb.editToggles = {};
+      sb._hiddenEdits = null;
       sb.editMinScore = null;
       sb.editOpen = true;
     },
@@ -2520,6 +2540,7 @@ export default {
       sb.editOriginal = null;
       sb.editScores = {};
       sb.editToggles = {};
+      sb._hiddenEdits = null;
       sb.editMinScore = null;
       sb._addedCFNames = {};
       sb._addedCFDefaults = {};
@@ -2533,6 +2554,7 @@ export default {
       const sb = this.sandbox[appType];
       sb.editScores = {};
       sb.editToggles = {};
+      sb._hiddenEdits = null;
       sb.editMinScore = null;
       this.applySandboxEdit(appType);
     },

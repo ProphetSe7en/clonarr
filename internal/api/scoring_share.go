@@ -124,7 +124,18 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 	// The sandbox leaves the profile's language formats out of its list, so
 	// final lacks them; a whole profile needs them. They go first, so one
 	// the user added in the Score Editor keeps the score given there.
-	final := append(s.profileLanguageFormats(body.AppType, body.ProfileKey), body.Final...)
+	// A language format the edits switch off stays out.
+	off := map[string]bool{}
+	for _, id := range body.Edits.Excluded {
+		off[id] = true
+	}
+	var final []core.ScoredFormat
+	for _, f := range s.profileLanguageFormats(body.AppType, body.ProfileKey) {
+		if !off[f.ID] {
+			final = append(final, f)
+		}
+	}
+	final = append(final, body.Final...)
 
 	if imported != nil {
 		// Not built on a TRaSH profile: the whole profile is what travels.
