@@ -31,7 +31,11 @@ export async function copyToClipboard(text) {
   // modal is open, and inert ancestors prevent execCommand('copy') from
   // reading the selection.
   const active = document.activeElement;
-  const host = (active && active.closest && active.closest('[aria-modal="true"], [role="dialog"]')) || document.documentElement;
+  // The dialog the focus is in, else the last open one (a click on text in
+  // the dialog, or Safari not focusing a clicked button, leaves focus on
+  // body).
+  const visible = [...document.querySelectorAll('[aria-modal="true"]')].filter(el => el.offsetParent !== null || el.getClientRects().length);
+  const host = (active && active.closest && active.closest('[aria-modal="true"], [role="dialog"]')) || visible[visible.length - 1] || document.documentElement;
   host.appendChild(ta);
   const prevSelection = document.getSelection();
   const savedRanges = [];
@@ -45,6 +49,11 @@ export async function copyToClipboard(text) {
     ok = document.activeElement === ta && document.execCommand('copy');
   } catch (_) { ok = false; }
   ta.remove();
+  // Give focus back to what had it (the Copy button), so a keyboard user
+  // keeps their place in the dialog.
+  if (active && active !== document.body && typeof active.focus === 'function') {
+    try { active.focus({ preventScroll: true }); } catch (_) { /* gone */ }
+  }
   if (prevSelection) {
     prevSelection.removeAllRanges();
     for (const r of savedRanges) prevSelection.addRange(r);

@@ -562,7 +562,11 @@ export default {
 
     async cfgbCopyJSON() {
       try {
-        await copyToClipboard(this.cfgbGenerateJSON());
+        if (!(await copyToClipboard(this.cfgbGenerateJSON()))) {
+          this.cfgbCopyLabel = 'Copy failed';
+          setTimeout(() => { this.cfgbCopyLabel = 'Copy JSON'; }, 2500);
+          return;
+        }
         this.cfgbCopyLabel = 'Copied!';
         setTimeout(() => { this.cfgbCopyLabel = 'Copy JSON'; }, 1500);
       } catch (e) {

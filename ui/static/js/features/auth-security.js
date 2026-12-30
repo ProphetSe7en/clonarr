@@ -104,7 +104,10 @@ export default {
     async copyApiKey() {
       if (!this.securityApiKey) return;
       try {
-        await copyToClipboard(this.securityApiKey);
+        if (!(await copyToClipboard(this.securityApiKey))) {
+          this.showToast('Could not copy automatically (browser blocked it). Select the key and copy it instead.', 'warning', 6000);
+          return;
+        }
         this.securityApiKeyCopied = true;
         setTimeout(() => { this.securityApiKeyCopied = false; }, 2000);
       } catch (e) { console.error('copyApiKey:', e); }

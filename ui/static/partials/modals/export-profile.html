@@ -15,7 +15,7 @@
       <div style="position:relative">
         <pre style="background:var(--bg-page);border:1px solid var(--border-subtle);border-radius:6px;padding:12px 16px;font-size:13px;font-family:monospace;color:var(--text-body);max-height:400px;overflow:auto;white-space:pre;margin:0;line-height:1.5"><code x-text="exportContent"></code></pre>
         <button class="btn btn-sm" style="position:absolute;top:8px;right:8px;font-size:13px"
-                @click="copyToClipboard(exportContent); exportCopied = true; setTimeout(() => exportCopied = false, 2000)">
+                @click="copyToClipboard(exportContent).then(ok => { if (ok) { exportCopied = true; setTimeout(() => exportCopied = false, 2000); } else { showToast('Could not copy automatically (browser blocked it). Select the text and copy it instead.', 'warning', 6000); } })">
           <span x-show="!exportCopied">Copy</span>
           <span x-show="exportCopied" style="color:var(--accent-green)">Copied!</span>
         </button>
@@ -39,7 +39,7 @@
                 <div style="position:relative">
                   <pre style="background:var(--bg-page);border:1px solid var(--bg-muted);border-radius:4px;padding:6px 10px;font-size:13px;font-family:monospace;color:var(--code-string);margin:0"><code x-text="gi.snippet"></code></pre>
                   <button class="btn btn-sm" style="position:absolute;top:4px;right:4px;font-size:12px;padding:1px 6px"
-                          @click="copyToClipboard(gi.snippet)">Copy</button>
+                          @click="copyToClipboard(gi.snippet).then(ok => { if (!ok) showToast('Could not copy automatically (browser blocked it). Select the text and copy it instead.', 'warning', 6000); })">Copy</button>
                 </div>
               </div>
             </template>

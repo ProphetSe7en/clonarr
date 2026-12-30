@@ -395,7 +395,7 @@
                           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
                             <span style="font-size:12px;font-weight:600;color:var(--text-body)" x-text="scheme.label"></span>
                             <span style="margin-left:auto;display:flex;gap:14px;align-items:center">
-                              <button type="button" class="inline-action" style="font-size:11px;color:var(--accent-blue)" @click="copyToClipboard(scheme.pattern)">Copy</button>
+                              <button type="button" class="inline-action" style="font-size:11px;color:var(--accent-blue)" @click="copyToClipboard(scheme.pattern).then(ok => { if (!ok) showToast('Could not copy automatically (browser blocked it). Select the text and copy it instead.', 'warning', 6000); })">Copy</button>
                               <template x-if="mediaInstanceId[activeAppType]">
                                 <button type="button" class="inline-action" style="font-size:11px;color:var(--text-secondary)"
                                   @click="compareNamingScheme(activeAppType, section.key, scheme)"
