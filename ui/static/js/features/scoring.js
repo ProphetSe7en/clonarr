@@ -528,8 +528,9 @@ export default {
         .filter(cf => cf.enabled && cf.trashId)
         .map(cf => ({ id: cf.trashId, score: cf.score ?? 0 }));
       // Scores a loaded rule file gave formats the sandbox does not list.
-      for (const [id, score] of Object.entries(this.sandbox[appType]._hiddenEdits?.scores || {})) {
-        if (!out.some(f => f.id === id)) out.push({ id, score });
+      const sb = this.sandbox[appType];
+      for (const [id, score] of Object.entries(sb._hiddenEdits?.scores || {})) {
+        if (sb.editToggles[id] !== 'added' && !out.some(f => f.id === id)) out.push({ id, score });
       }
       return out;
     },
@@ -558,9 +559,10 @@ export default {
       }
       if (sb.editMinScore != null && sb.editMinScore !== (orig.minScore ?? 0)) edits.minScore = sb.editMinScore;
       const hidden = sb._hiddenEdits;
+      // A format the user added by hand since then follows the editor.
       if (hidden) {
-        for (const k of hidden.excluded || []) if (!edits.excluded.includes(k)) edits.excluded.push(k);
-        for (const [k, v] of Object.entries(hidden.scores || {})) if (edits.scores[k] === undefined) edits.scores[k] = v;
+        for (const k of hidden.excluded || []) if (sb.editToggles[k] !== 'added' && !edits.excluded.includes(k)) edits.excluded.push(k);
+        for (const [k, v] of Object.entries(hidden.scores || {})) if (sb.editToggles[k] !== 'added' && edits.scores[k] === undefined) edits.scores[k] = v;
       }
       return edits;
     },
@@ -769,10 +771,11 @@ export default {
       // The file's choices on formats the sandbox leaves out of its list
       // (language formats) are kept aside, so sharing again carries them.
       const selected = new Set((ru.selectedCFs || []).map(local).filter(Boolean));
-      const hidden = { excluded: [...excluded].filter(k => !inBase.has(k)), scores: {} };
+      const isLang = (k) => { const n = (byId[k]?.name || '').toLowerCase(); return n === 'wrong language' || n.startsWith('language:'); };
+      const hidden = { excluded: [...excluded].filter(k => !inBase.has(k) && isLang(k)), scores: {} };
       for (const [id, v] of Object.entries(ru.scoreOverrides || {})) {
         const k = local(id);
-        if (k && !inBase.has(k) && !excluded.has(k) && !selected.has(k)) hidden.scores[k] = v;
+        if (k && !inBase.has(k) && !excluded.has(k) && !selected.has(k) && isLang(k)) hidden.scores[k] = v;
       }
       sb.editToggles = editToggles;
       sb.editScores = editScores;
