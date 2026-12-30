@@ -788,6 +788,10 @@ export default {
       const names = p.formatNames || {};
       const cfs = [], missing = [];
       for (const [id, score] of Object.entries(p.formatItems || {})) {
+        // Language formats stay out of the Score Editor, as for any profile:
+        // a release title cannot tell its language.
+        const nm = (names[id] || fileName[id] || '').toLowerCase();
+        if (nm === 'wrong language' || nm.startsWith('language:')) continue;
         let key = id;
         if (id.startsWith('custom:')) {
           key = customByName[(fileName[id] || names[id] || '').toLowerCase()];
