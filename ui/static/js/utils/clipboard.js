@@ -2,10 +2,13 @@
 // callers can show success / failure UI. Two paths:
 //   1. navigator.clipboard.writeText — modern, works on HTTPS and on
 //      localhost over HTTP. Tried first.
-//   2. execCommand('copy') fallback — for plain HTTP over LAN, where
-//      clipboard API is rejected. The textarea is attached to
-//      documentElement (above body) so it survives modal focus-trap
-//      `inert` regions that would otherwise block selection / copy.
+//   2. execCommand('copy') fallback, for plain HTTP over LAN, where
+//      clipboard API is rejected. Inside an open dialog the textarea goes
+//      in the dialog: its focus trap pulls focus back from anything outside
+//      it, and a textarea without focus copies nothing. Outside a dialog it
+//      goes on documentElement (above body), clear of `inert` regions.
+//      When the textarea still does not get focus, the copy counts as
+//      failed, so the caller does not say Copied for an empty clipboard.
 //      Selection state is also saved + restored so the user's text
 //      selection inside the modal isn't clobbered by the copy.
 export async function copyToClipboard(text) {
@@ -27,7 +30,9 @@ export async function copyToClipboard(text) {
   // documentElement, not body — body becomes inert when a focus-trapped
   // modal is open, and inert ancestors prevent execCommand('copy') from
   // reading the selection.
-  document.documentElement.appendChild(ta);
+  const active = document.activeElement;
+  const host = (active && active.closest && active.closest('[aria-modal="true"], [role="dialog"]')) || document.documentElement;
+  host.appendChild(ta);
   const prevSelection = document.getSelection();
   const savedRanges = [];
   if (prevSelection) {
@@ -37,9 +42,9 @@ export async function copyToClipboard(text) {
   try {
     ta.focus({ preventScroll: true });
     ta.select();
-    ok = document.execCommand('copy');
+    ok = document.activeElement === ta && document.execCommand('copy');
   } catch (_) { ok = false; }
-  document.documentElement.removeChild(ta);
+  ta.remove();
   if (prevSelection) {
     prevSelection.removeAllRanges();
     for (const r of savedRanges) prevSelection.addRange(r);
