@@ -10,15 +10,20 @@ import (
 // handleScoringShare turns the Scoring Sandbox's Score Editor changes into a
 // sync-rule export, the same file Export sync rule gives, so it can be
 // imported as a profile on the Profiles page or loaded back into the sandbox.
-// Only profiles built on a TRaSH profile can travel this way; for any other
-// the answer is 422 with notTrash set, and the sandbox shares its own format.
+// When the browser sends the formats it scores with (final), the file also
+// carries the whole profile, so it can be imported where its TRaSH base is
+// missing, or when it is not built on a TRaSH profile at all (an imported
+// profile, or a sync rule on one). Only a raw Arr profile cannot travel this
+// way: the answer is 422 with notTrash set, and the sandbox shares its own
+// format.
 //
 //	POST /api/scoring/share
 func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 	body, ok := decodeJSON[struct {
-		AppType    string            `json:"appType"`
-		ProfileKey string            `json:"profileKey"`
-		Edits      core.SandboxEdits `json:"edits"`
+		AppType    string              `json:"appType"`
+		ProfileKey string              `json:"profileKey"`
+		Edits      core.SandboxEdits   `json:"edits"`
+		Final      []core.ScoredFormat `json:"final"`
 	}](w, r, 1<<20)
 	if !ok {
 		return
@@ -29,16 +34,34 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 	}
 	notTrash := func() {
 		writeJSONStatus(w, 422, map[string]any{
-			"error":    "This profile is not built on a TRaSH profile, so it can only be shared for the Scoring Sandbox.",
+			"error":    "This profile cannot be shared as a sync rule, so it can only be shared for the Scoring Sandbox.",
 			"notTrash": true,
 		})
 	}
 
 	cfg := s.Core.Config.Get()
-	var rule core.AutoSyncRule
+	ad := s.Core.Trash.GetAppData(body.AppType)
+	var (
+		rule     core.AutoSyncRule
+		fromRule bool
+		imported *core.ImportedProfile
+	)
+	importedProfile := func(id string) bool {
+		p, ok := s.Core.Profiles.Get(id)
+		if !ok || p.AppType != body.AppType {
+			return false
+		}
+		imported = &p
+		return true
+	}
 	switch {
 	case strings.HasPrefix(body.ProfileKey, "trash:"):
 		rule = core.AutoSyncRule{ProfileSource: "trash", TrashProfileID: strings.TrimPrefix(body.ProfileKey, "trash:")}
+	case strings.HasPrefix(body.ProfileKey, "imported:"):
+		if !importedProfile(strings.TrimPrefix(body.ProfileKey, "imported:")) {
+			writeError(w, 404, "Imported profile not found")
+			return
+		}
 	case strings.HasPrefix(body.ProfileKey, "rule:"):
 		id := strings.TrimPrefix(body.ProfileKey, "rule:")
 		found := false
@@ -56,33 +79,85 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "This sync rule is not for "+body.AppType)
 			return
 		}
+		fromRule = true
 		if rule.TrashProfileID == "" {
-			notTrash()
-			return
+			if rule.ImportedProfileID == "" || !importedProfile(rule.ImportedProfileID) {
+				notTrash()
+				return
+			}
 		}
 	default:
 		notTrash()
 		return
 	}
 
-	profileName := ""
-	if ad := s.Core.Trash.GetAppData(body.AppType); ad != nil {
+	customByID := make(map[string]core.CustomCF)
+	for _, cf := range s.Core.CustomCFs.List(body.AppType) {
+		customByID[cf.ID] = cf
+	}
+	formatName := func(id string) (string, bool) {
+		if strings.HasPrefix(id, "custom:") {
+			cf, ok := customByID[id]
+			return cf.Name, ok
+		}
+		if ad == nil {
+			return "", false
+		}
+		cf, ok := ad.CustomFormats[id]
+		if !ok {
+			return "", false
+		}
+		return cf.Name, true
+	}
+	var ruleOn *core.AutoSyncRule
+	if fromRule {
+		ruleOn = &rule
+	}
+
+	if imported != nil {
+		// Not built on a TRaSH profile: the whole profile is what travels.
+		if len(body.Final) == 0 {
+			notTrash()
+			return
+		}
+		base := core.ProfileBaseFromImported(imported)
+		exp := core.BuildSyncRuleExport(&core.AutoSyncRule{ProfileSource: "imported", Description: rule.Description},
+			body.AppType, imported.Name, s.Core.Version, customByID, nil)
+		exp.Profile = core.BuildExportProfile(base, ruleOn, body.Edits.MinScore, body.Final, formatName)
+		if len(exp.Profile.FormatItems) == 0 {
+			notTrash()
+			return
+		}
+		core.AddProfileCustomFormats(&exp, customByID)
+		writeJSON(w, exp)
+		return
+	}
+
+	var trashProfile *core.TrashQualityProfile
+	if ad != nil {
 		for _, p := range ad.Profiles {
 			if p.TrashID == rule.TrashProfileID {
-				profileName = p.Name
+				trashProfile = p
 				break
 			}
 		}
 	}
-	if profileName == "" {
+	if trashProfile == nil {
 		writeError(w, 404, "The TRaSH profile is not in the guide data. Pull TRaSH-Guides data and try again.")
 		return
 	}
 
 	edited := core.ApplySandboxEdits(rule, body.Edits)
-	customByID := make(map[string]core.CustomCF)
-	for _, cf := range s.Core.CustomCFs.List(body.AppType) {
-		customByID[cf.ID] = cf
+	exp := core.BuildSyncRuleExport(&edited, body.AppType, trashProfile.Name, s.Core.Version, customByID, cfg.QualitySizeSets)
+	// The whole profile goes along, for a receiver who does not have this
+	// TRaSH profile (a guide branch, a profile not published yet).
+	if len(body.Final) > 0 {
+		exp.Profile = core.BuildExportProfile(core.ProfileBaseFromTrash(trashProfile), ruleOn, body.Edits.MinScore, body.Final, formatName)
+		if len(exp.Profile.FormatItems) == 0 {
+			exp.Profile = nil
+		} else {
+			core.AddProfileCustomFormats(&exp, customByID)
+		}
 	}
-	writeJSON(w, core.BuildSyncRuleExport(&edited, body.AppType, profileName, s.Core.Version, customByID, cfg.QualitySizeSets))
+	writeJSON(w, exp)
 }

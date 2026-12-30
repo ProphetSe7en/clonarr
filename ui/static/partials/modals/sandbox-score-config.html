@@ -1,8 +1,8 @@
 {{define "modals/sandbox-score-config"}}
-  <!-- Scoring Sandbox: share / import the Score Editor config. A profile
-       built on a TRaSH profile is shared as a sync-rule export (the file
-       Export sync rule gives), which Import sync rule on Profiles and the
-       sandbox both read; any other profile as the sandbox's own config.
+  <!-- Scoring Sandbox: share / import the Score Editor config. The share is
+       a sync-rule export (the file Export sync rule gives) that also carries
+       the whole profile, which Import sync rule on Profiles and the sandbox
+       both read; a raw Arr profile goes out as the sandbox's own config.
        Import reads both. Never writes to a profile or to Arr. -->
   <div class="modal-overlay" x-show="sandboxConfigModal.show" @keydown.escape.window="sandboxConfigModal.show = false" x-cloak>
     <div class="modal" style="max-width:760px;width:calc(92vw / var(--ui-scale, 1))" role="dialog" aria-modal="true" aria-labelledby="modal-title-sandbox-config" x-trap.noscroll.inert="sandboxConfigModal.show">
@@ -10,7 +10,8 @@
 
       <div style="font-size:13px;color:var(--text-muted);margin:4px 0 6px">
         <span x-show="sandboxConfigModal.loading">Making the config...</span>
-        <span x-show="!sandboxConfigModal.loading && sandboxConfigModal.format === 'rule'">Your edited scores as a sync rule. Keep it as a backup or share it: load it here in the Scoring Sandbox, or use <strong>Import sync rule</strong> on Profiles to make it a profile in Radarr or Sonarr. Formats you did not change keep following the guide.</span>
+        <span x-show="!sandboxConfigModal.loading && sandboxConfigModal.format === 'rule' && !sandboxConfigModal.whole">Your edited scores as a sync rule. Keep it as a backup or share it: load it here in the Scoring Sandbox, or use <strong>Import sync rule</strong> on Profiles to make it a profile in Radarr or Sonarr. Formats you did not change keep following the guide. Where this TRaSH profile is missing, it is added as an imported profile with these scores.</span>
+        <span x-show="!sandboxConfigModal.loading && sandboxConfigModal.format === 'rule' && sandboxConfigModal.whole">Your edited profile, whole. Keep it as a backup or share it: load it here in the Scoring Sandbox, or use <strong>Import sync rule</strong> on Profiles to add it as an imported profile and make it a profile in Radarr or Sonarr. It is not built on a TRaSH profile, so it keeps these scores and does not follow guide updates.</span>
         <span x-show="!sandboxConfigModal.loading && sandboxConfigModal.format === 'sandbox'" x-text="sandboxConfigModal.note"></span>
       </div>
       <pre id="sandbox-config-pre" x-show="!sandboxConfigModal.loading" style="background:var(--bg-page);border:1px solid var(--border-subtle);border-radius:6px;padding:10px 12px;margin:0;max-height:calc(30vh / var(--ui-scale, 1));overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.5;color:var(--text-body);white-space:pre;user-select:text" x-text="sandboxConfigModal.exportText"></pre>

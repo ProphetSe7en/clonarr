@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // errImportCFNotStored is returned when a bundled custom format could not be
@@ -107,12 +108,9 @@ func (s *Server) handleImportRule(w http.ResponseWriter, r *http.Request) {
 	// only then discovering the base profile or instance is missing leaves a
 	// half-import behind (orphaned or clobbered CFs, no rule). Re-importing then
 	// trips fresh collisions on the just-created CFs.
-	if exp.BaseProfile.TrashID == "" {
-		writeError(w, 422, "This export has no base TRaSH-Guides profile and cannot be imported.")
-		return
-	}
 	baseFound := false
-	if ad := s.Core.Trash.GetAppData(exp.App); ad != nil {
+	ad := s.Core.Trash.GetAppData(exp.App)
+	if exp.BaseProfile.TrashID != "" && ad != nil {
 		for _, p := range ad.Profiles {
 			if p.TrashID == exp.BaseProfile.TrashID {
 				baseFound = true
@@ -120,7 +118,19 @@ func (s *Server) handleImportRule(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if !baseFound {
+	// Without its TRaSH base, a file shared from the Scoring Sandbox still
+	// carries the whole profile, which is saved as an imported profile.
+	asProfile := !baseFound && exp.Profile != nil
+	switch {
+	case asProfile:
+		if err := core.ValidateExportProfile(exp.Profile); err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+	case exp.BaseProfile.TrashID == "":
+		writeError(w, 422, "This export has no base TRaSH-Guides profile and cannot be imported.")
+		return
+	case !baseFound:
 		name := exp.BaseProfile.Name
 		if name == "" {
 			name = exp.BaseProfile.TrashID
@@ -244,7 +254,74 @@ func (s *Server) handleImportRule(w http.ResponseWriter, r *http.Request) {
 		exp.Rule.QualitySizeSource = newSource
 	}
 
+	if asProfile {
+		prof, dropped, err := s.saveSharedProfile(exp, remap, ad)
+		if err != nil {
+			writeError(w, 500, "Failed to save the profile: "+err.Error())
+			return
+		}
+		writeJSON(w, map[string]any{"export": exp, "baseProfileFound": false, "importedProfile": prof, "dropped": dropped})
+		return
+	}
+
 	writeJSON(w, map[string]any{"export": exp, "baseProfileFound": true})
+}
+
+// saveSharedProfile saves the whole profile a shared file carries as an
+// imported profile, with its custom formats moved to their local ids (remap,
+// from the import of the bundled ones). Formats this install does not know
+// are left out and returned by name. The name is made unique among the app's
+// imported profiles.
+func (s *Server) saveSharedProfile(exp *core.SyncRuleExport, remap map[string]string, ad *core.AppData) (core.ImportedProfile, []string, error) {
+	known := func(id string) bool {
+		if strings.HasPrefix(id, "custom:") {
+			_, ok := s.Core.CustomCFs.Get(id)
+			return ok
+		}
+		if ad == nil {
+			return false
+		}
+		_, ok := ad.CustomFormats[id]
+		return ok
+	}
+	// A bundled custom format that was skipped keeps its own id in the file;
+	// one with the same name here stands in for it.
+	local := make(map[string]string, len(remap))
+	for k, v := range remap {
+		local[k] = v
+	}
+	byName := map[string]string{}
+	for _, cf := range s.Core.CustomCFs.List(exp.App) {
+		byName[strings.ToLower(cf.Name)] = cf.ID
+	}
+	for _, cf := range exp.CustomFormats {
+		if local[cf.ID] == "" {
+			local[cf.ID] = byName[strings.ToLower(strings.TrimSpace(cf.Name))]
+		}
+	}
+	prof, dropped := core.ImportedProfileFromExport(exp.Profile, exp.App, local, known)
+	if len(prof.FormatItems) == 0 {
+		return prof, dropped, errors.New("none of its custom formats are known here")
+	}
+	taken := map[string]bool{}
+	for _, p := range s.Core.Profiles.List(exp.App) {
+		taken[strings.ToLower(p.Name)] = true
+	}
+	name := strings.TrimSpace(exp.Profile.Name)
+	for i := 2; taken[strings.ToLower(name)]; i++ {
+		name = strings.TrimSpace(exp.Profile.Name) + " (" + strconv.Itoa(i) + ")"
+	}
+	prof.ID = core.GenerateID()
+	prof.Name = name
+	prof.ImportedAt = time.Now().UTC().Format(time.RFC3339)
+	added, _, err := s.Core.Profiles.Add([]core.ImportedProfile{prof})
+	if err != nil {
+		return prof, dropped, err
+	}
+	if added != 1 {
+		return prof, dropped, errors.New("a profile with that name already exists")
+	}
+	return prof, dropped, nil
 }
 
 // importQualitySizeSets stores the export's bundled size set, reusing a local

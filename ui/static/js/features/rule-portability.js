@@ -119,12 +119,33 @@ export default {
         }
         const d = await r.json();
         this.showImportRuleModal = false;
+        if (d.importedProfile) { await this.loadSharedProfileIntoEditor(d); return; }
         await this.loadImportedRuleIntoEditor(d.export, d.baseProfileFound);
       } catch (e) {
         this.importRuleError = 'Import error: ' + e.message;
       } finally {
         this.importRuleBusy = false;
       }
+    },
+
+    // A file shared from the Scoring Sandbox whose TRaSH base is missing here,
+    // or that is not built on a TRaSH profile, was saved as an imported
+    // profile: open it in the editor, where Create New makes it a profile in
+    // Radarr or Sonarr.
+    async loadSharedProfileIntoEditor(d) {
+      const prof = d.importedProfile;
+      const app = prof.appType;
+      if (this.instancesOfType(app).length === 0) { this.showToast(`Saved ${prof.name} as an imported profile. Add a ${app} instance to sync it.`, 'info', 9000); return; }
+      await this.loadImportedProfiles(app);
+      await this.openImportedProfileDetail(app, prof);
+      const base = d.export?.baseProfile || {};
+      const why = base.trashId
+        ? `The TRaSH profile it is built on (${base.name || base.trashId}) is not in your TRaSH-Guides data, so it`
+        : 'It is not built on a TRaSH profile, so it';
+      const dropped = (d.dropped || []).length
+        ? ` Left out, not known here: ${d.dropped.slice(0, 10).join(', ')}${d.dropped.length > 10 ? ` and ${d.dropped.length - 10} more` : ''}.`
+        : '';
+      this.showToast(`${why} was saved as the imported profile ${prof.name}, with the shared scores. It does not follow guide updates. Use Create New to make it a profile in ${app === 'sonarr' ? 'Sonarr' : 'Radarr'}.${dropped}`, 'success', 14000);
     },
 
     // Open the profile editor pre-filled from a validated import. Reuses the

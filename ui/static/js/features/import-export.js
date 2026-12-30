@@ -210,8 +210,10 @@ export default {
         const r = await fetch(`/api/import/profiles/${profile.id}/detail`);
         if (r.ok) {
           const detail = await r.json();
+          // A real instance, so Apply & Sync and Create New, which need a
+          // connected one, are not disabled.
           this.profileDetail = {
-            instance: { type: profile.appType, name: profile.appType },
+            instance: this.instancesOfType(profile.appType)[0] || { type: profile.appType, name: profile.appType },
             profile: { name: profile.name },
             detail
           };

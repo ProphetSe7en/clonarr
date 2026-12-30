@@ -521,6 +521,14 @@ export default {
       return { clonarrScoreConfig: 1, appType, profile: sb.profileKey || '', minScore: sb.editMinScore ?? orig.minScore ?? 0, cfs };
     },
 
+    // The formats the Score Editor scores with now, switched-off ones left
+    // out: the whole profile a share carries.
+    sandboxFinalFormats(appType) {
+      return (this.buildSandboxConfigObject(appType).cfs || [])
+        .filter(cf => cf.enabled && cf.trashId)
+        .map(cf => ({ id: cf.trashId, score: cf.score ?? 0 }));
+    },
+
     // The Score Editor's changes as a sync rule sees them: formats switched
     // off, formats added, scores that differ from the profile (and, for an
     // added format, from its guide default), and the minimum score when it
@@ -554,7 +562,7 @@ export default {
     async openSandboxConfigModal(appType) {
       if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur();
       const sb = this.sandbox[appType];
-      this.sandboxConfigModal = { show: true, appType, exportText: '', format: '', loading: true, importText: '', copied: false, error: '', note: '' };
+      this.sandboxConfigModal = { show: true, appType, exportText: '', format: '', whole: false, loading: true, importText: '', copied: false, error: '', note: '' };
       const m = this.sandboxConfigModal;
       const legacy = (note) => {
         m.loading = false;
@@ -570,12 +578,13 @@ export default {
         const r = await fetch('/api/scoring/share', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ appType, profileKey: sb.profileKey || '', edits: this.sandboxEditsFor(appType) }),
+          body: JSON.stringify({ appType, profileKey: sb.profileKey || '', edits: this.sandboxEditsFor(appType), final: this.sandboxFinalFormats(appType) }),
         });
         const d = await r.json().catch(() => ({}));
         if (r.ok) {
           m.exportText = JSON.stringify(d, null, 2);
           m.format = 'rule';
+          m.whole = !d?.baseProfile?.trashId;
           m.fileName = d?.baseProfile?.name || appType;
         } else if (d.notTrash) {
           legacy('This profile is not built on a TRaSH profile, so this config can only be loaded in the Scoring Sandbox.');
@@ -639,13 +648,22 @@ export default {
     },
 
     applySandboxConfigImport(appType) {
-      const sb = this.sandbox[appType];
       const m = this.sandboxConfigModal;
       m.error = '';
       let data;
       try { data = JSON.parse(m.importText); } catch (e) { m.error = 'Could not read that - it is not valid JSON.'; return; }
       if (data && data.clonarrExport != null) { this.applySandboxRuleImport(appType, data); return; }
       if (!data || !Array.isArray(data.cfs) || data.clonarrScoreConfig == null) { m.error = 'That is not a Clonarr score config or sync-rule export.'; return; }
+      this._applySandboxScoreList(appType, data.cfs, data.minScore);
+    },
+
+    // Load a list of formats with scores into the Score Editor, on top of the
+    // profile picked now: an old score config, or the whole profile a shared
+    // sync rule carries when its TRaSH base is not here.
+    _applySandboxScoreList(appType, cfs, minScore) {
+      const sb = this.sandbox[appType];
+      const m = this.sandboxConfigModal;
+      const data = { cfs, minScore };
       const scores = [], editToggles = {}, editScores = {}, addedNames = {}, addedDefaults = {};
       for (const cf of data.cfs) {
         if (!cf || !cf.name) continue;
@@ -693,6 +711,7 @@ export default {
       }
       const trashId = data.baseProfile?.trashId;
       const prof = (this.trashProfiles[appType] || []).find(p => p.trashId === trashId);
+      if ((!trashId || !prof) && data.profile?.formatItems) { await this._applySandboxSharedProfile(appType, data); return; }
       if (!trashId || !prof) {
         m.error = `The TRaSH profile this rule is built on (${data.baseProfile?.name || trashId || 'none'}) is not available here. Pull TRaSH-Guides data, then try again.`;
         return;
@@ -763,6 +782,36 @@ export default {
       if (missing.length) notes.push(`Left out, not in your custom formats: ${[...new Set(missing)].join(', ')}. Import sync rule on Profiles creates them.`);
       if ((ru.qualityStructure || []).length || Object.keys(ru.qualityOverrides || {}).length) notes.push('Its quality settings are not used here; the sandbox scores with the profile\'s qualities.');
       this.showToast(`Loaded ${data.baseProfile?.name || 'the rule'} into the Score Editor.` + (notes.length ? ' ' + notes.join(' ') : ''), notes.length ? 'info' : 'success', notes.length ? 11000 : 5000);
+    },
+
+    // A shared sync rule whose TRaSH base is not here, or that is not built on
+    // one, still carries the whole profile: load its formats and scores on top
+    // of the profile picked now. Custom formats are matched to yours by name.
+    async _applySandboxSharedProfile(appType, data) {
+      const m = this.sandboxConfigModal;
+      const sb = this.sandbox[appType];
+      if (!sb.profileKey) { m.error = 'Pick a profile to score against first; the shared scores are loaded on top of it.'; return; }
+      await this._sandboxLoadCFCache(appType);
+      const customByName = {};
+      for (const cf of this._sandboxCFCache[appType] || []) if (cf.isCustom) customByName[cf.name.toLowerCase()] = cf.trashId;
+      const fileName = {};
+      for (const cf of data.customFormats || []) fileName[cf.id] = cf.name || '';
+      const p = data.profile;
+      const names = p.formatNames || {};
+      const cfs = [], missing = [];
+      for (const [id, score] of Object.entries(p.formatItems || {})) {
+        let key = id;
+        if (id.startsWith('custom:')) {
+          key = customByName[(fileName[id] || names[id] || '').toLowerCase()];
+          if (!key) { missing.push(names[id] || fileName[id] || id); continue; }
+        }
+        cfs.push({ trashId: key, name: names[id] || key, score, enabled: true, added: false });
+      }
+      this._applySandboxScoreList(appType, cfs, p.minFormatScore ?? 0);
+      const base = data.baseProfile || {};
+      const why = base.trashId ? `its TRaSH profile (${base.name || base.trashId}) is not in your TRaSH-Guides data` : 'it is not built on a TRaSH profile';
+      const left = missing.length ? ` Left out, not in your custom formats: ${missing.join(', ')}. Import sync rule on Profiles creates them.` : '';
+      this.showToast(`Loaded the shared scores of ${p.name || 'the profile'} on top of the profile picked here, since ${why}.${left}`, 'info', 11000);
     },
 
     // Build the export string. Two independent toggles drive the
