@@ -630,8 +630,10 @@ func (s *Server) handleScoringProfileScores(w http.ResponseWriter, r *http.Reque
 				for _, sub := range it.Items {
 					result.QualityRanks[sub] = rank
 				}
+				result.QualityItems = append(result.QualityItems, QualityItem{Name: it.Name, Members: it.Items})
 			} else {
 				result.QualityRanks[it.Name] = rank
+				result.QualityItems = append(result.QualityItems, QualityItem{Name: it.Name})
 			}
 		}
 
@@ -780,13 +782,16 @@ func (s *Server) handleScoringProfileScores(w http.ResponseWriter, r *http.Reque
 	// sandbox's "Unmatched (in profile, not in release)" list either. Same
 	// rationale as the parse-side filter: without movie context, language CFs
 	// are noise that confuses the total.
-	filtered := result.Scores[:0]
-	for _, s := range result.Scores {
-		if !isLanguageCF(s.Name) {
-			filtered = append(filtered, s)
+	// languages=1 keeps them: Share needs the whole profile.
+	if r.URL.Query().Get("languages") != "1" {
+		filtered := result.Scores[:0]
+		for _, s := range result.Scores {
+			if !isLanguageCF(s.Name) {
+				filtered = append(filtered, s)
+			}
 		}
+		result.Scores = filtered
 	}
-	result.Scores = filtered
 
 	// Deterministic alphabetical order (case-insensitive) so the Scoring
 	// Sandbox editor lists the same CFs in the same place on every fetch,

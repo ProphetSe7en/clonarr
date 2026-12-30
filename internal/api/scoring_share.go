@@ -1,7 +1,10 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 
 	"clonarr/internal/core"
@@ -118,6 +121,10 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 	if fromRule {
 		ruleOn = &rule
 	}
+	// The sandbox leaves language formats out of its list, so final has
+	// none; a whole profile needs them. They cannot be edited in the
+	// sandbox, so the profile's own scores are the ones that travel.
+	final := append(append([]core.ScoredFormat(nil), body.Final...), s.profileLanguageFormats(body.AppType, body.ProfileKey)...)
 
 	if imported != nil {
 		// Not built on a TRaSH profile: the whole profile is what travels.
@@ -128,7 +135,7 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 		base := core.ProfileBaseFromImported(imported)
 		exp := core.BuildSyncRuleExport(&core.AutoSyncRule{ProfileSource: "imported", Description: rule.Description},
 			body.AppType, imported.Name, s.Core.Version, customByID, nil)
-		exp.Profile = core.BuildExportProfile(base, ruleOn, body.Edits.MinScore, body.Final, formatName)
+		exp.Profile = core.BuildExportProfile(base, ruleOn, body.Edits.MinScore, final, formatName)
 		if core.ValidateExportProfile(exp.Profile) != nil {
 			notTrash()
 			return
@@ -157,7 +164,7 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 	// The whole profile goes along, for a receiver who does not have this
 	// TRaSH profile (a guide branch, a profile not published yet).
 	if len(body.Final) > 0 {
-		exp.Profile = core.BuildExportProfile(core.ProfileBaseFromTrash(trashProfile), ruleOn, body.Edits.MinScore, body.Final, formatName)
+		exp.Profile = core.BuildExportProfile(core.ProfileBaseFromTrash(trashProfile), ruleOn, body.Edits.MinScore, final, formatName)
 		if core.ValidateExportProfile(exp.Profile) != nil {
 			exp.Profile = nil
 		} else {
@@ -165,4 +172,33 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, exp)
+}
+
+// profileLanguageFormats returns the language formats ("Language: ...",
+// "Wrong Language") of a sandbox profile with their scores, read from the
+// same profile-scores answer the sandbox gets, with them kept in.
+func (s *Server) profileLanguageFormats(appType, profileKey string) []core.ScoredFormat {
+	q := url.Values{"appType": {appType}, "profileKey": {profileKey}, "languages": {"1"}}
+	rec := httptest.NewRecorder()
+	s.handleScoringProfileScores(rec, httptest.NewRequest(http.MethodGet, "/api/scoring/profile-scores?"+q.Encode(), nil))
+	if rec.Code != http.StatusOK {
+		return nil
+	}
+	var res struct {
+		Scores []struct {
+			TrashID string `json:"trashId"`
+			Name    string `json:"name"`
+			Score   int    `json:"score"`
+		} `json:"scores"`
+	}
+	if json.Unmarshal(rec.Body.Bytes(), &res) != nil {
+		return nil
+	}
+	var out []core.ScoredFormat
+	for _, sc := range res.Scores {
+		if sc.TrashID != "" && isLanguageCF(sc.Name) {
+			out = append(out, core.ScoredFormat{ID: sc.TrashID, Score: sc.Score})
+		}
+	}
+	return out
 }

@@ -626,24 +626,12 @@ export default {
     },
 
     async copySandboxConfigText() {
-      const text = this.sandboxConfigModal.exportText || '';
-      try {
-        if (navigator.clipboard && window.isSecureContext) {
-          await navigator.clipboard.writeText(text);
-          this.sandboxConfigModal.copied = true;
-          setTimeout(() => { this.sandboxConfigModal.copied = false; }, 1500);
-          return;
-        }
-      } catch (_) { /* fall through to selection copy */ }
-      const pre = document.getElementById('sandbox-config-pre');
-      if (pre) {
-        const sel = document.getSelection();
-        const range = document.createRange();
-        range.selectNodeContents(pre);
-        sel.removeAllRanges();
-        sel.addRange(range);
-        try { document.execCommand('copy'); this.sandboxConfigModal.copied = true; setTimeout(() => { this.sandboxConfigModal.copied = false; }, 1500); } catch (_) { /* noop */ }
-        sel.removeAllRanges();
+      const m = this.sandboxConfigModal;
+      if (await copyToClipboard(m.exportText || '')) {
+        m.copied = true;
+        setTimeout(() => { m.copied = false; }, 1500);
+      } else {
+        this.showToast('Could not copy automatically (browser blocked it). Use Download instead, or select the text and copy.', 'warning', 6000);
       }
     },
 
@@ -2919,14 +2907,23 @@ export default {
     _sandboxDefaultScore(appType, trashScores) {
       if (!trashScores) return 0;
       const sb = this.sandbox[appType];
-      // A sync rule scores its opt-ins with its TRaSH profile's score set.
+      // A sync rule scores its opt-ins with its profile's score set: the
+      // imported profile's when it has one (as sync does), else its TRaSH
+      // profile's.
       let trashKey = sb.profileKey || '';
       if (trashKey.startsWith('rule:')) {
         const rule = (this.autoSyncRules || []).find(r => r.id === trashKey.slice(5));
-        trashKey = rule?.trashProfileId ? 'trash:' + rule.trashProfileId : '';
+        trashKey = rule?.importedProfileId ? 'imported:' + rule.importedProfileId
+          : rule?.trashProfileId ? 'trash:' + rule.trashProfileId : '';
       }
-      const prof = (this.trashProfiles[appType] || []).find(p => ('trash:' + p.trashId) === trashKey);
-      const scoreSet = prof?.trashScoreSet || 'default';
+      let scoreSet = 'default';
+      if (trashKey.startsWith('imported:')) {
+        const imp = (this.importedProfiles[appType] || []).find(p => p.id === trashKey.slice(9));
+        scoreSet = imp?.scoreSet || 'default';
+      } else {
+        const prof = (this.trashProfiles[appType] || []).find(p => ('trash:' + p.trashId) === trashKey);
+        scoreSet = prof?.trashScoreSet || 'default';
+      }
       return trashScores[scoreSet] ?? trashScores.default ?? 0;
     },
 

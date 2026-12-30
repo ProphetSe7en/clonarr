@@ -246,6 +246,7 @@ export default {
       this._pdQSTouched = false;
       this.pdResetDetailState();
       this.pdInitOverrides(detail.profile || null);
+      this.pdQSLoad(true);
     },
 
     openExportModalFromList(appType, profile) {
