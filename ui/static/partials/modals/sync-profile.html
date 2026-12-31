@@ -40,6 +40,22 @@
            locked profile when editing a rule, else creates. No radio here, the
            choice was already made. -->
 
+      <!-- After Import sync rule: create a new profile, or put the import on
+           one that already exists (its sync rule is replaced). -->
+      <div class="form-group" x-show="syncForm._canUpdateExisting" x-cloak>
+        <label>Profile in <span x-text="syncForm.instanceName"></span></label>
+        <div style="display:flex;gap:16px;flex-wrap:wrap">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:normal">
+            <input type="radio" name="sync-import-target" :checked="syncMode === 'create'" @change="syncMode = 'create'; syncForm.arrProfileId = '0'; syncPreview = null; updateAutoSyncRuleForSync()">
+            Create a new profile
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:normal">
+            <input type="radio" name="sync-import-target" :checked="syncMode === 'update'" @change="syncMode = 'update'; syncForm.arrProfileId = '0'; syncPreview = null; updateAutoSyncRuleForSync()">
+            Update an existing profile
+          </label>
+        </div>
+      </div>
+
       <!-- Create mode: profile name input -->
       <div class="form-group" x-show="syncMode === 'create'">
         <label>Profile name</label>
@@ -60,7 +76,8 @@
             <option :value="String(p.id)" x-text="p.name"></option>
           </template>
         </select>
-        <div style="font-size:13px;color:var(--text-muted);margin-top:4px">CFs and scores will be synced according to the Custom Formats rules below. Use overrides on the profile page for score adjustments.</div>
+        <div x-show="!syncForm._canUpdateExisting" style="font-size:13px;color:var(--text-muted);margin-top:4px">CFs and scores will be synced according to the Custom Formats rules below. Use overrides on the profile page for score adjustments.</div>
+        <div x-show="syncForm._canUpdateExisting" style="font-size:13px;color:var(--text-muted);margin-top:4px">The profile gets this import's formats, scores, qualities and settings. If Clonarr already syncs it, that sync rule is replaced by this one.</div>
       </div>
 
       <!-- Create mode: static summary -->

@@ -138,6 +138,8 @@ export default {
       if (this.instancesOfType(app).length === 0) { this.showToast(`Saved ${prof.name} as an imported profile. Add a ${app} instance to sync it.`, 'info', 9000); return; }
       await this.loadImportedProfiles(app);
       await this.openImportedProfileDetail(app, prof);
+      // Apply & Sync may then put it on a profile that already exists in Arr.
+      if (this.profileDetail) this.profileDetail._fromImport = true;
       const base = d.export?.baseProfile || {};
       const why = base.trashId
         ? `The TRaSH profile it is built on (${base.name || base.trashId}) is not in your TRaSH-Guides data, so it`
@@ -165,6 +167,8 @@ export default {
 
       await this.openProfileDetail(insts[0], profile, false);
       if (!this.profileDetail?.detail) { this.showToast('Could not open the editor.', 'error', 6000); return; }
+      // Apply & Sync may then put it on a profile that already exists in Arr.
+      this.profileDetail._fromImport = true;
 
       const ru = exp.rule || {};
       this.applyRuleStateToEditor({

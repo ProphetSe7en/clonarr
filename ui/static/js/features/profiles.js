@@ -1628,7 +1628,16 @@ export default {
         this.resyncTargetArrProfileId = this.profileDetail._editLockedArrProfileId;
       }
       await this._loadSyncInstanceData(inst.id, profile.trashId);
+      this._offerUpdateExisting();
       this.showSyncModal = true;
+    },
+
+    // After Import sync rule, Apply & Sync may also put the imported rule on
+    // a profile that already exists in Arr (replacing that profile's rule),
+    // not only create a new one. The choice starts on Create; the edit-rule
+    // flow never shows it, since it already has its target.
+    _offerUpdateExisting() {
+      this.syncForm._canUpdateExisting = !!this.profileDetail?._fromImport && !this.syncForm._editFlow;
     },
 
     async openSyncModalAsNew(inst, profile) {
@@ -1794,6 +1803,7 @@ export default {
         behavior: { addMode: 'add_missing', removeMode: 'remove_custom', resetMode: 'reset_to_zero' }
       };
       await this._loadSyncInstanceData(inst.id, raw.trashProfileId || raw.id);
+      this._offerUpdateExisting();
       this.showSyncModal = true;
     },
 
@@ -2249,8 +2259,18 @@ export default {
         const ruleSummary = existingRule
           ? `${existingRule.selectedCFs?.length || 0} CFs and ${Object.keys(existingRule.scoreOverrides || {}).length} score overrides`
           : 'its existing settings';
+        const fromImport = !!this.syncForm._canUpdateExisting;
         const ok = await new Promise(resolve => {
-          this.confirmModal = {
+          this.confirmModal = fromImport ? {
+            show: true,
+            title: 'Update an existing profile?',
+            message: `"${profileName}" in ${this.syncForm.instanceName} gets the formats, scores, qualities and settings from this import.` +
+              (existingRule ? `\n\nIts sync rule in Clonarr (${ruleSummary}) is replaced by this one.` : '') +
+              `\n\nWhatever uses the profile in ${this.syncForm.instanceName} keeps using it.\n\nUpdate the profile?`,
+            confirmLabel: 'Update',
+            onConfirm: () => resolve(true),
+            onCancel: () => resolve(false)
+          } : {
             show: true,
             title: 'Overwrite existing sync rule?',
             message: `You're about to overwrite the sync rule for "${profileName}" with the current sync form state.\n\nThe saved rule (${ruleSummary}) will be replaced. To edit the saved rule without losing customizations, cancel and use the pencil (edit) icon next to the rule in the Sync Rules list.\n\nProceed with overwrite?`,
