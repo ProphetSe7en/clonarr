@@ -665,6 +665,10 @@ export default {
       try { data = JSON.parse(m.importText); } catch (e) { m.error = 'Could not read that - it is not valid JSON.'; return; }
       if (data && data.clonarrExport != null) { this.applySandboxRuleImport(appType, data); return; }
       if (!data || !Array.isArray(data.cfs) || data.clonarrScoreConfig == null) { m.error = 'That is not a Clonarr score config or sync-rule export.'; return; }
+      if (data.appType && data.appType !== appType) {
+        m.error = `This is a ${data.appType === 'sonarr' ? 'Sonarr' : 'Radarr'} config; switch to ${data.appType === 'sonarr' ? 'Sonarr' : 'Radarr'} to load it.`;
+        return;
+      }
       // The profile the config was made on, when it is here too; else the
       // profile picked now.
       let key = (typeof data.profile === 'string' && /^(trash|imported|rule):/.test(data.profile)) ? data.profile : '';
