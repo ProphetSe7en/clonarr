@@ -64,6 +64,17 @@ export default {
 
     // --- Notifications ---
 
+    // The formats a sync rule stores as explicitly chosen. For an imported
+    // profile the profile's own formats are its base (sync always includes
+    // them), so only what was added on top is stored; a format later removed
+    // from the profile then stops syncing instead of living on in the rule.
+    _ruleSelectedCFIds() {
+      const ids = this.getAllSelectedCFIds();
+      const detail = this.profileDetail?.detail;
+      const own = detail?.imported ? (detail.importedRaw?.formatItems || null) : null;
+      return own ? ids.filter(id => !(id in own)) : ids;
+    },
+
     getAllSelectedCFIds() {
       const ids = this.getSelectedCFIds();
       const sel = this.selectedOptionalCFs || {};
@@ -1963,7 +1974,7 @@ export default {
         instanceId: this.syncForm.instanceId,
         profileTrashId: this.syncForm.profileTrashId,
         arrProfileId: this.syncMode === 'create' ? 0 : parseInt(this.syncForm.arrProfileId),
-        selectedCFs: this.getAllSelectedCFIds(),
+        selectedCFs: this._ruleSelectedCFIds(),
         // Explicit opt-outs - trash_ids the user has toggled OFF among
         // CFs that ARE in current TRaSH defaults for this profile. Backend
         // subtracts these from `ComputeTrashDefaults ∪ selectedCFs` so the
@@ -2444,7 +2455,7 @@ export default {
         if (existingRule && !hadErrors) {
           const updated = {
             ...existingRule,
-            selectedCFs: this.getAllSelectedCFIds(),
+            selectedCFs: this._ruleSelectedCFIds(),
             // Echo whatever the sync body just sent - without this, the spread
             // of `...existingRule` (loaded BEFORE this sync ran) silently
             // overwrites the excludedCFs that /api/sync/apply just persisted
