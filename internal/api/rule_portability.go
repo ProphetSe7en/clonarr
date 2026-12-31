@@ -70,8 +70,40 @@ func (s *Server) handleExportRule(w http.ResponseWriter, r *http.Request) {
 		customByID[cf.ID] = cf
 	}
 
+	// A rule that syncs from an imported profile has no TRaSH base another
+	// install could look up, so the file carries the whole profile, the same
+	// file a Scoring Sandbox share of the rule gives.
+	if rule.ImportedProfileID != "" {
+		if exp, ok := s.importedRuleExport(rule, inst.Type, customByID); ok {
+			writeJSON(w, exp)
+			return
+		}
+	}
+
 	export := core.BuildSyncRuleExport(rule, inst.Type, profileName, s.Core.Version, customByID, s.Core.Config.Get().QualitySizeSets)
 	writeJSON(w, export)
+}
+
+// importedRuleExport builds the export of a rule that syncs from an imported
+// profile: the profile's settings with the rule's quality and settings
+// changes on top, and every format with the score the rule syncs. Import
+// saves it as an imported profile. ok is false when the profile is gone or
+// is not a usable whole profile; the caller then exports the rule alone.
+func (s *Server) importedRuleExport(rule *core.AutoSyncRule, app string, customByID map[string]core.CustomCF) (core.SyncRuleExport, bool) {
+	prof, ok := s.Core.Profiles.Get(rule.ImportedProfileID)
+	if !ok || prof.AppType != app {
+		return core.SyncRuleExport{}, false
+	}
+	formats := s.profileScoredFormats(app, "rule:"+rule.ID, false)
+	exp := core.BuildSyncRuleExport(&core.AutoSyncRule{ProfileSource: "imported", Description: rule.Description},
+		app, prof.Name, s.Core.Version, customByID, nil)
+	exp.Profile = core.BuildExportProfile(core.ProfileBaseFromImported(&prof), rule, nil, formats,
+		formatNamer(s.Core.Trash.GetAppData(app), customByID))
+	if core.ValidateExportProfile(exp.Profile) != nil {
+		return core.SyncRuleExport{}, false
+	}
+	core.AddProfileCustomFormats(&exp, customByID)
+	return exp, true
 }
 
 // handleImportRule validates a portable sync-rule export, recreates its bundled

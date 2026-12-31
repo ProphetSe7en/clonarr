@@ -103,20 +103,7 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 	for _, cf := range s.Core.CustomCFs.List(body.AppType) {
 		customByID[cf.ID] = cf
 	}
-	formatName := func(id string) (string, bool) {
-		if strings.HasPrefix(id, "custom:") {
-			cf, ok := customByID[id]
-			return cf.Name, ok
-		}
-		if ad == nil {
-			return "", false
-		}
-		cf, ok := ad.CustomFormats[id]
-		if !ok {
-			return "", false
-		}
-		return cf.Name, true
-	}
+	formatName := formatNamer(ad, customByID)
 	var ruleOn *core.AutoSyncRule
 	if fromRule {
 		ruleOn = &rule
@@ -185,10 +172,36 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, exp)
 }
 
+// formatNamer gives a format's name and whether it is known here: a custom
+// format from customByID, otherwise a TRaSH format from ad.
+func formatNamer(ad *core.AppData, customByID map[string]core.CustomCF) func(id string) (string, bool) {
+	return func(id string) (string, bool) {
+		if strings.HasPrefix(id, "custom:") {
+			cf, ok := customByID[id]
+			return cf.Name, ok
+		}
+		if ad == nil {
+			return "", false
+		}
+		cf, ok := ad.CustomFormats[id]
+		if !ok {
+			return "", false
+		}
+		return cf.Name, true
+	}
+}
+
 // profileLanguageFormats returns the language formats ("Language: ...",
 // "Wrong Language") of a sandbox profile with their scores, read from the
 // same profile-scores answer the sandbox gets, with them kept in.
 func (s *Server) profileLanguageFormats(appType, profileKey string) []core.ScoredFormat {
+	return s.profileScoredFormats(appType, profileKey, true)
+}
+
+// profileScoredFormats returns the formats a sandbox profile scores with,
+// language formats included, read from the profile-scores answer. With
+// onlyLanguage set, only the language formats.
+func (s *Server) profileScoredFormats(appType, profileKey string, onlyLanguage bool) []core.ScoredFormat {
 	q := url.Values{"appType": {appType}, "profileKey": {profileKey}, "languages": {"1"}}
 	rec := httptest.NewRecorder()
 	s.handleScoringProfileScores(rec, httptest.NewRequest(http.MethodGet, "/api/scoring/profile-scores?"+q.Encode(), nil))
@@ -207,7 +220,7 @@ func (s *Server) profileLanguageFormats(appType, profileKey string) []core.Score
 	}
 	var out []core.ScoredFormat
 	for _, sc := range res.Scores {
-		if sc.TrashID != "" && isLanguageCF(sc.Name) {
+		if sc.TrashID != "" && (!onlyLanguage || isLanguageCF(sc.Name)) {
 			out = append(out, core.ScoredFormat{ID: sc.TrashID, Score: sc.Score})
 		}
 	}
