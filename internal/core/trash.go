@@ -2966,19 +2966,26 @@ func ImportedProfileDetailData(ad *AppData, imported *ImportedProfile) *ProfileD
 			ShortName:        shortName,
 			Category:         category,
 			TrashDescription: group.TrashDescription,
-			DefaultEnabled:   true,
 			Exclusive:        exclusive,
 			Group:            group.Group,
 		}
 
+		// An imported profile syncs exactly its own formats (FormatItems),
+		// plus what the user adds, minus what the user switches off; the
+		// guide's group flags play no part. So a format is "on" here when the
+		// profile has it, never required, and a group is on when it holds at
+		// least one of the profile's formats. Taking the guide's required and
+		// default flags instead showed formats of the profile as off and made
+		// the editor send the guide's group formats along.
 		for _, cfEntry := range group.CustomFormats {
+			inProfile := importedSet[cfEntry.TrashID]
 			entry := ProfileCFGroupEntry{
-				TrashID:  cfEntry.TrashID,
-				Name:     cfEntry.Name,
-				Required: cfEntry.Required,
+				TrashID: cfEntry.TrashID,
+				Name:    cfEntry.Name,
+				Default: inProfile,
 			}
-			if cfEntry.Default != nil && *cfEntry.Default {
-				entry.Default = true
+			if inProfile {
+				cg.DefaultEnabled = true
 			}
 
 			// Score: use imported profile's score if CF is in profile, else TRaSH default

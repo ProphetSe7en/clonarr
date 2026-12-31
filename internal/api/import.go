@@ -131,33 +131,10 @@ func (s *Server) handleImportedProfileDetail(w http.ResponseWriter, r *http.Requ
 	snap := s.Core.Trash.Snapshot()
 	ad := core.SnapshotAppData(snap, profile.AppType)
 
-	// If profile has a trashProfileId and TRaSH data is available, use the standard path
-	if profile.TrashProfileID != "" && ad != nil {
-		detailData := core.ProfileDetailData(ad, profile.TrashProfileID)
-		if detailData != nil {
-			writeJSON(w, map[string]any{
-				"profile": map[string]any{
-					"name":                  profile.Name,
-					"upgradeAllowed":        profile.UpgradeAllowed,
-					"cutoff":                profile.Cutoff,
-					"minFormatScore":        profile.MinFormatScore,
-					"cutoffFormatScore":     profile.CutoffScore,
-					"minUpgradeFormatScore": profile.MinUpgradeFormatScore,
-					"language":              profile.Language,
-					"scoreSet":              profile.ScoreSet,
-					"items":                 profile.Qualities,
-				},
-				"trashGroups":     detailData.Groups,
-				"formatItemNames": detailData.FormatItemNames,
-				"totalCoreCFs":    len(profile.FormatItems),
-				"imported":        true,
-				"importedRaw":     profile,
-			})
-			return
-		}
-	}
-
-	// No trashProfileId or TRaSH lookup failed — build from imported data + TRaSH groups
+	// Build from the imported profile's own formats and the guide's groups. A
+	// trashProfileId only decides which groups are offered (those that include
+	// that TRaSH profile); what is on and the scores come from the profile,
+	// which is what sync writes.
 	var detailData *core.ProfileDetailResult
 	if ad != nil {
 		detailData = core.ImportedProfileDetailData(ad, &profile)
@@ -201,8 +178,12 @@ func (s *Server) handleImportedProfileDetail(w http.ResponseWriter, r *http.Requ
 			"minUpgradeFormatScore": profile.MinUpgradeFormatScore,
 			"language":              profile.Language,
 			"scoreSet":              profile.ScoreSet,
+			"trashScoreSet":         profile.ScoreSet,
 			"items":                 allItems,
 		},
+		// Formats added in the editor take their score from the profile's
+		// score set, as sync does.
+		"scoreCtx":     scoreCtxOf(profile.ScoreSet),
 		"totalCoreCFs": len(profile.FormatItems),
 		"imported":     true,
 		"importedRaw":  profile,
@@ -254,4 +235,13 @@ func (s *Server) handleDeleteImportedProfile(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, map[string]string{"status": "deleted"})
+}
+
+// scoreCtxOf is the score set a profile scores with: its own, or the guide's
+// default set.
+func scoreCtxOf(set string) string {
+	if set == "" {
+		return "default"
+	}
+	return set
 }

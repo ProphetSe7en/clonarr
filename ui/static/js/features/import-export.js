@@ -174,39 +174,10 @@ export default {
       this.syncResult = null;
       this.selectedOptionalCFs = {};
 
-      // If this imported profile has a trashProfileId, use TRaSH detail endpoint
-      // for proper categorization (Required, Optional groups, descriptions, etc.)
-      if (profile.trashProfileId) {
-        // Need an instance to call the API — use first of this type
-        const inst = this.instancesOfType(appType)[0];
-        if (inst) {
-          this.profileDetail = { instance: inst, profile: { name: profile.name, trashId: profile.trashProfileId }, detail: null };
-          try {
-            const r = await fetch(`/api/trash/${appType}/profiles/${profile.trashProfileId}`);
-            if (r.ok) {
-              const detail = await r.json();
-              // Overlay imported profile settings onto TRaSH detail
-              detail.imported = true;
-              detail.importedRaw = profile;
-              // Use imported profile's settings (may differ from TRaSH defaults)
-              detail.profile.upgradeAllowed = profile.upgradeAllowed;
-              detail.profile.cutoff = profile.cutoff || detail.profile.cutoff;
-              detail.profile.minFormatScore = profile.minFormatScore;
-              detail.profile.cutoffFormatScore = profile.cutoffScore || detail.profile.cutoffFormatScore;
-              detail.profile.minUpgradeFormatScore = profile.minUpgradeFormatScore;
-              detail.profile.language = profile.language || detail.profile.language;
-              if (profile.scoreSet) detail.profile.scoreSet = profile.scoreSet;
-              this.profileDetail = { instance: inst, profile: { name: profile.name, trashId: profile.trashProfileId }, detail };
-              this.initDetailSections(detail);
-              this.initSelectedCFs(detail);
-              this._importedEditorFresh(detail);
-              return;
-            }
-          } catch (e) { console.error('loadImportedProfileDetail:', e); }
-        }
-      }
-
-      // Fallback: use imported profile detail endpoint (builds TRaSH groups from CF membership)
+      // The imported detail shows the profile's own formats with its own
+      // scores, which is what sync writes. A trashProfileId only decides which
+      // guide groups are offered; the TRaSH profile's view would show the
+      // guide's formats and scores instead.
       try {
         const r = await fetch(`/api/import/profiles/${profile.id}/detail`);
         if (r.ok) {
@@ -215,7 +186,7 @@ export default {
           // connected one, are not disabled.
           this.profileDetail = {
             instance: this.instancesOfType(profile.appType)[0] || { type: profile.appType, name: profile.appType },
-            profile: { name: profile.name },
+            profile: profile.trashProfileId ? { name: profile.name, trashId: profile.trashProfileId } : { name: profile.name },
             detail
           };
           this.initDetailSections(detail);
