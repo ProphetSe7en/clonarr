@@ -33,14 +33,20 @@ export default {
       }
       this.sandboxCheckMissingCFs(appType);
       // The profile scored against last time, with its Score Editor changes.
-      if (!sb.profileKey) {
+      if (!sb.profileKey) (async () => {
         let last = '';
         try { last = localStorage.getItem('clonarr-sandbox-profile-' + appType) || ''; } catch (_) {}
-        if (last && ((await this.fetchProfileScores(last, appType))?.scores || []).length && !sb.profileKey) {
+        // Wait for the profile lists, so the picker has the option before
+        // it is selected (a value set first stays blank in the picker).
+        const listed = () => last.startsWith('trash:') ? (this.trashProfiles[appType] || []).some(p => 'trash:' + p.trashId === last)
+          : last.startsWith('imported:') ? (this.importedProfiles[appType] || []).some(p => 'imported:' + p.id === last)
+          : last.startsWith('rule:') ? this.sandboxSyncRules(appType).some(p => 'rule:' + p.id === last) : false;
+        for (let i = 0; last && i < 50 && !listed(); i++) await new Promise(r => setTimeout(r, 200));
+        if (last && listed() && !sb.profileKey && ((await this.fetchProfileScores(last, appType))?.scores || []).length && !sb.profileKey) {
           sb.profileKey = last;
           this.changeSandboxProfile(appType);
         }
-      }
+      })();
       // Load Prowlarr indexers if enabled and not loaded
       if (this.config.prowlarr?.enabled && sb.indexers.length === 0) {
         try {
@@ -591,10 +597,6 @@ export default {
         m.format = 'sandbox';
         m.note = note;
       };
-      if (sb.editOriginal?.fromFile) {
-        legacy('These scores were loaded from a shared score config, so they are shared in that format. Pick the profile again and edit it to share a sync rule.');
-        return;
-      }
       try {
         const r = await fetch('/api/scoring/share', {
           method: 'POST',
@@ -665,7 +667,7 @@ export default {
       if (!data || !Array.isArray(data.cfs) || data.clonarrScoreConfig == null) { m.error = 'That is not a Clonarr score config or sync-rule export.'; return; }
       // The profile the config was made on, when it is here too; else the
       // profile picked now.
-      let key = (typeof data.profile === 'string' && /^(trash|imported|rule|inst):/.test(data.profile)) ? data.profile : '';
+      let key = (typeof data.profile === 'string' && /^(trash|imported|rule):/.test(data.profile)) ? data.profile : '';
       if (key) {
         const base = await this.fetchProfileScores(key, appType);
         if (!(base?.scores || []).length) key = '';
@@ -859,20 +861,33 @@ export default {
       for (const cf of data.customFormats || []) fileName[cf.id] = cf.name || '';
       const p = data.profile;
       const names = p.formatNames || {};
-      const cfs = [], missing = [];
+      const cfs = [], missing = [], lang = {};
       for (const [id, score] of Object.entries(p.formatItems || {})) {
-        // Language formats stay out of the Score Editor, as for any profile:
-        // a release title cannot tell its language.
-        const nm = (names[id] || fileName[id] || '').toLowerCase();
-        if (nm === 'wrong language' || nm.startsWith('language:')) continue;
         let key = id;
         if (id.startsWith('custom:')) {
           key = customByName[(fileName[id] || names[id] || '').toLowerCase()];
           if (!key) { missing.push(names[id] || fileName[id] || id); continue; }
         }
+        // Language formats stay out of the Score Editor, as for any profile
+        // (a release title cannot tell its language), but are kept aside so
+        // sharing again carries the file's and not the picked profile's.
+        const nm = (names[id] || fileName[id] || '').toLowerCase();
+        if (nm === 'wrong language' || nm.startsWith('language:')) { lang[key] = score; continue; }
         cfs.push({ trashId: key, name: names[id] || key, score, enabled: true, added: false });
       }
       if (!(await this._applySandboxScoreList(appType, cfs, p.minFormatScore ?? 0))) return;
+      const hidden = { excluded: [], scores: lang };
+      try {
+        const r = await fetch('/api/scoring/profile-scores?' + new URLSearchParams({ profileKey: sb.profileKey, appType, languages: '1' }));
+        if (r.ok) {
+          for (const f of (await r.json())?.scores || []) {
+            const n = (f.name || '').toLowerCase();
+            if (f.trashId && (n === 'wrong language' || n.startsWith('language:')) && !(f.trashId in lang)) hidden.excluded.push(f.trashId);
+          }
+        }
+      } catch (_) { /* the picked profile's language formats then stay */ }
+      sb._hiddenEdits = (hidden.excluded.length || Object.keys(lang).length) ? hidden : null;
+      this._sandboxSaveEdits(appType);
       const base = data.baseProfile || {};
       const why = base.trashId ? `its TRaSH profile (${base.name || base.trashId}) is not in your TRaSH-Guides data` : 'it is not built on a TRaSH profile';
       const left = missing.length ? ` Left out, not in your custom formats: ${missing.join(', ')}. Import sync rule on Profiles creates them.` : '';
@@ -2633,9 +2648,6 @@ export default {
           editScores: sb.editScores, editToggles: sb.editToggles, editMinScore: sb.editMinScore,
           addedNames: sb._addedCFNames || {}, addedDefaults: sb._addedCFDefaults || {}, addedDims: sb._addedCFDims || {},
           hidden: sb._hiddenEdits || null,
-          // Scores loaded the old way have no profile to compare with, so
-          // their snapshot is kept too.
-          original: sb.editOriginal.fromFile ? sb.editOriginal : null,
         };
         // Keep the 20 most recent profiles.
         const keys = Object.keys(store).sort((a, b) => (store[b].at || 0) - (store[a].at || 0));
@@ -2648,14 +2660,40 @@ export default {
       const key = sb.profileKey;
       const saved = key && this._sandboxReadEditsStore(appType)[key];
       if (!saved) return;
-      const original = saved.original || await this.fetchProfileScores(key, appType);
+      const original = await this.fetchProfileScores(key, appType);
+      await this._sandboxLoadCFCache(appType);
       if (sb.profileKey !== key || sb.editOpen || !(original?.scores || []).length) return;
+      const editScores = { ...(saved.editScores || {}) };
+      const editToggles = { ...(saved.editToggles || {}) };
+      const defaults = { ...(saved.addedDefaults || {}) };
+      const inBase = {};
+      for (const f of original.scores || []) inBase[f.trashId || f.name] = f;
+      const cache = {};
+      for (const cf of this._sandboxCFCache[appType] || []) cache[cf.trashId] = cf;
+      for (const [k, t] of Object.entries(editToggles)) {
+        if (t !== 'added') continue;
+        if (inBase[k]) {
+          // The guide has put a format you added into the profile since.
+          delete editToggles[k];
+          delete defaults[k];
+          if (editScores[k] === inBase[k].score) delete editScores[k];
+          continue;
+        }
+        // A guide default that changed since: an untouched added format
+        // follows it.
+        const cf = cache[k];
+        if (cf && !cf.isCustom) {
+          const now = this._sandboxDefaultScore(appType, cf.trash_scores);
+          if (editScores[k] === defaults[k]) editScores[k] = now;
+          defaults[k] = now;
+        }
+      }
       sb.editOriginal = JSON.parse(JSON.stringify(original));
-      sb.editScores = saved.editScores || {};
-      sb.editToggles = saved.editToggles || {};
+      sb.editScores = editScores;
+      sb.editToggles = editToggles;
       sb.editMinScore = saved.editMinScore ?? null;
       sb._addedCFNames = saved.addedNames || {};
-      sb._addedCFDefaults = saved.addedDefaults || {};
+      sb._addedCFDefaults = defaults;
       sb._addedCFDims = saved.addedDims || {};
       sb._hiddenEdits = saved.hidden || null;
       sb.editOpen = true;
