@@ -32,6 +32,15 @@ export default {
         if (pick) sb.instanceId = pick.id;
       }
       this.sandboxCheckMissingCFs(appType);
+      // The profile scored against last time, with its Score Editor changes.
+      if (!sb.profileKey) {
+        let last = '';
+        try { last = localStorage.getItem('clonarr-sandbox-profile-' + appType) || ''; } catch (_) {}
+        if (last && ((await this.fetchProfileScores(last, appType))?.scores || []).length && !sb.profileKey) {
+          sb.profileKey = last;
+          this.changeSandboxProfile(appType);
+        }
+      }
       // Load Prowlarr indexers if enabled and not loaded
       if (this.config.prowlarr?.enabled && sb.indexers.length === 0) {
         try {
@@ -647,50 +656,90 @@ export default {
       }
     },
 
-    applySandboxConfigImport(appType) {
+    async applySandboxConfigImport(appType) {
       const m = this.sandboxConfigModal;
       m.error = '';
       let data;
       try { data = JSON.parse(m.importText); } catch (e) { m.error = 'Could not read that - it is not valid JSON.'; return; }
       if (data && data.clonarrExport != null) { this.applySandboxRuleImport(appType, data); return; }
       if (!data || !Array.isArray(data.cfs) || data.clonarrScoreConfig == null) { m.error = 'That is not a Clonarr score config or sync-rule export.'; return; }
-      this._applySandboxScoreList(appType, data.cfs, data.minScore);
+      // The profile the config was made on, when it is here too; else the
+      // profile picked now.
+      let key = (typeof data.profile === 'string' && /^(trash|imported|rule|inst):/.test(data.profile)) ? data.profile : '';
+      if (key) {
+        const base = await this.fetchProfileScores(key, appType);
+        if (!(base?.scores || []).length) key = '';
+      }
+      if (await this._applySandboxScoreList(appType, data.cfs, data.minScore, key)) {
+        this.showToast('Loaded the score config as changes to the profile' + (key ? '' : ' picked here') + '. Share now gives a sync rule.', 'success', 6000);
+      }
     },
 
-    // Load a list of formats with scores into the Score Editor, on top of the
-    // profile picked now: an old score config, or the whole profile a shared
-    // sync rule carries when its TRaSH base is not here.
-    _applySandboxScoreList(appType, cfs, minScore) {
+    // Load a list of formats with scores into the Score Editor as changes to
+    // a profile (key, else the profile picked now): formats the list leaves
+    // out or switches off are switched off, other scores become score edits,
+    // and formats the profile lacks are added. Share then knows what was
+    // changed. Used for an old score config and for the whole profile a
+    // shared sync rule carries when its TRaSH base is not here.
+    async _applySandboxScoreList(appType, cfs, minScore, key) {
       const sb = this.sandbox[appType];
       const m = this.sandboxConfigModal;
-      const data = { cfs, minScore };
-      const scores = [], editToggles = {}, editScores = {}, addedNames = {}, addedDefaults = {};
-      for (const cf of data.cfs) {
-        if (!cf || !cf.name) continue;
-        const key = cf.trashId || cf.name;
-        if (cf.added) {
-          editToggles[key] = 'added';
-          editScores[key] = cf.score ?? 0;
-          addedNames[key] = cf.name;
-          // An imported config carries no separate default; treat the
-          // imported score as the baseline so the reset icon stays hidden.
-          addedDefaults[key] = cf.score ?? 0;
-        } else {
-          scores.push({ trashId: cf.trashId || '', name: cf.name, score: cf.score ?? 0 });
-          if (cf.enabled === false) editToggles[key] = false;
-        }
+      key = key || sb.profileKey;
+      if (!key) { m.error = 'Pick a profile to score against first; the scores are loaded on top of it.'; return false; }
+      const base = await this.fetchProfileScores(key, appType);
+      if (!(base?.scores || []).length) { m.error = 'Could not read the formats of the profile to load the scores on. Try again.'; return false; }
+      await this._sandboxLoadCFCache(appType);
+      const cache = this._sandboxCFCache[appType] || [];
+      const byId = {}, customByName = {};
+      for (const cf of cache) {
+        byId[cf.trashId] = cf;
+        if (cf.isCustom) customByName[(cf.name || '').toLowerCase()] = cf.trashId;
       }
-      // fromFile: this snapshot holds the sharer's final scores, not the
-      // profile's, so Share cannot tell what was changed and keeps this format.
-      sb.editOriginal = { scores, minScore: data.minScore ?? 0, fromFile: true };
-      sb.editScores = editScores;
+      const fileById = {}, fileByName = {};
+      for (const cf of cfs || []) {
+        if (!cf || !cf.name) continue;
+        let id = cf.trashId || '';
+        // A custom format id from another install: match yours by name.
+        if (id.startsWith('custom:') && !byId[id]) id = customByName[cf.name.toLowerCase()] || '';
+        const e = { id, name: cf.name, score: cf.score ?? 0, on: cf.enabled !== false };
+        if (id) fileById[id] = e;
+        fileByName[cf.name.toLowerCase()] = e;
+      }
+      this._sandboxSkipRestore = true;
+      sb.profileKey = key;
+      this.changeSandboxProfile(appType);
+      this._sandboxSkipRestore = false;
+      sb.editOriginal = JSON.parse(JSON.stringify(base));
+      const editToggles = {}, editScores = {}, names = {}, defaults = {}, dims = {};
+      const used = new Set();
+      for (const s of base.scores || []) {
+        const k = s.trashId || s.name;
+        const f = (s.trashId && fileById[s.trashId]) || fileByName[(s.name || '').toLowerCase()];
+        if (f) used.add(f);
+        if (!f || !f.on) editToggles[k] = false;
+        else if (f.score !== s.score) editScores[k] = f.score;
+      }
+      const missing = [];
+      for (const f of new Set([...Object.values(fileById), ...Object.values(fileByName)])) {
+        if (used.has(f) || !f.on) continue;
+        if (!f.id || !byId[f.id]) { missing.push(f.name); continue; }
+        editToggles[f.id] = 'added';
+        editScores[f.id] = f.score;
+        names[f.id] = f.name;
+        dims[f.id] = '';
+        defaults[f.id] = byId[f.id].isCustom ? 0 : this._sandboxDefaultScore(appType, byId[f.id].trash_scores);
+      }
       sb.editToggles = editToggles;
-      sb.editMinScore = data.minScore ?? 0;
-      sb._addedCFNames = { ...(sb._addedCFNames || {}), ...addedNames };
-      sb._addedCFDefaults = { ...(sb._addedCFDefaults || {}), ...addedDefaults };
+      sb.editScores = editScores;
+      sb.editMinScore = (minScore != null && minScore !== (base.minScore ?? 0)) ? minScore : null;
+      sb._addedCFNames = names;
+      sb._addedCFDefaults = defaults;
+      sb._addedCFDims = dims;
       sb.editOpen = true;
       this.applySandboxEdit(appType);
       m.show = false;
+      if (missing.length) this.showToast(`Left out, not in your TRaSH-Guides data or custom formats: ${missing.join(', ')}.`, 'info', 9000);
+      return true;
     },
 
     // Load a sync-rule export (from Share or from Export sync rule) into the
@@ -741,7 +790,9 @@ export default {
       const base = await this.fetchProfileScores('trash:' + trashId, appType);
       if (!(base?.scores || []).length) { m.error = `Could not read the formats of ${prof.name}. Try again.`; return; }
       sb.profileKey = 'trash:' + trashId;
+      this._sandboxSkipRestore = true;
       this.changeSandboxProfile(appType);
+      this._sandboxSkipRestore = false;
       sb.editOriginal = JSON.parse(JSON.stringify(base));
       const inBase = new Set((base.scores || []).map(x => x.trashId));
       const editToggles = {}, editScores = {}, names = {}, defaults = {}, dims = {};
@@ -821,7 +872,7 @@ export default {
         }
         cfs.push({ trashId: key, name: names[id] || key, score, enabled: true, added: false });
       }
-      this._applySandboxScoreList(appType, cfs, p.minFormatScore ?? 0);
+      if (!(await this._applySandboxScoreList(appType, cfs, p.minFormatScore ?? 0))) return;
       const base = data.baseProfile || {};
       const why = base.trashId ? `its TRaSH profile (${base.name || base.trashId}) is not in your TRaSH-Guides data` : 'it is not built on a TRaSH profile';
       const left = missing.length ? ` Left out, not in your custom formats: ${missing.join(', ')}. Import sync rule on Profiles creates them.` : '';
@@ -2520,6 +2571,7 @@ export default {
       const sb = this.sandbox[appType];
       if (sb.editOpen) {
         sb.editOpen = false;
+        this._sandboxSaveEdits(appType);
         // Re-score with original profile to undo edits
         await this.rescoreSandbox(appType);
         this.sandboxCheckMissingCFs(appType);
@@ -2539,6 +2591,7 @@ export default {
     // were made against the previous profile's scores.
     changeSandboxProfile(appType) {
       const sb = this.sandbox[appType];
+      try { localStorage.setItem('clonarr-sandbox-profile-' + appType, sb.profileKey || ''); } catch (_) {}
       sb.editOpen = false;
       sb.editOriginal = null;
       sb.editScores = {};
@@ -2551,6 +2604,62 @@ export default {
       this.rescoreSandbox(appType);
       this.loadGenQualities(appType);
       this.sandboxCheckMissingCFs(appType);
+      if (!this._sandboxSkipRestore) this._sandboxRestoreEdits(appType);
+    },
+
+    // Score Editor changes are kept in this browser per profile, so a reload
+    // or an update does not lose them. Closing the editor or Reset clears
+    // them, as before.
+    _sandboxSkipRestore: false,
+    _sandboxEditsStoreKey(appType) { return 'clonarr-sandbox-edits-' + appType; },
+    _sandboxReadEditsStore(appType) {
+      try {
+        const v = JSON.parse(localStorage.getItem(this._sandboxEditsStoreKey(appType)) || '{}');
+        return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+      } catch (_) { return {}; }
+    },
+    _sandboxSaveEdits(appType) {
+      const sb = this.sandbox[appType];
+      const key = sb?.profileKey;
+      if (!key) return;
+      const store = this._sandboxReadEditsStore(appType);
+      const has = sb.editOpen && sb.editOriginal && (Object.keys(sb.editToggles || {}).length || Object.keys(sb.editScores || {}).length || sb.editMinScore != null || sb._hiddenEdits);
+      if (!has) {
+        if (!(key in store)) return;
+        delete store[key];
+      } else {
+        store[key] = {
+          at: Date.now(),
+          editScores: sb.editScores, editToggles: sb.editToggles, editMinScore: sb.editMinScore,
+          addedNames: sb._addedCFNames || {}, addedDefaults: sb._addedCFDefaults || {}, addedDims: sb._addedCFDims || {},
+          hidden: sb._hiddenEdits || null,
+          // Scores loaded the old way have no profile to compare with, so
+          // their snapshot is kept too.
+          original: sb.editOriginal.fromFile ? sb.editOriginal : null,
+        };
+        // Keep the 20 most recent profiles.
+        const keys = Object.keys(store).sort((a, b) => (store[b].at || 0) - (store[a].at || 0));
+        for (const k of keys.slice(20)) delete store[k];
+      }
+      try { localStorage.setItem(this._sandboxEditsStoreKey(appType), JSON.stringify(store)); } catch (_) {}
+    },
+    async _sandboxRestoreEdits(appType) {
+      const sb = this.sandbox[appType];
+      const key = sb.profileKey;
+      const saved = key && this._sandboxReadEditsStore(appType)[key];
+      if (!saved) return;
+      const original = saved.original || await this.fetchProfileScores(key, appType);
+      if (sb.profileKey !== key || sb.editOpen || !(original?.scores || []).length) return;
+      sb.editOriginal = JSON.parse(JSON.stringify(original));
+      sb.editScores = saved.editScores || {};
+      sb.editToggles = saved.editToggles || {};
+      sb.editMinScore = saved.editMinScore ?? null;
+      sb._addedCFNames = saved.addedNames || {};
+      sb._addedCFDefaults = saved.addedDefaults || {};
+      sb._addedCFDims = saved.addedDims || {};
+      sb._hiddenEdits = saved.hidden || null;
+      sb.editOpen = true;
+      this.applySandboxEdit(appType);
     },
 
     resetSandboxEdit(appType) {
@@ -2595,6 +2704,7 @@ export default {
 
     applySandboxEdit(appType) {
       const sb = this.sandbox[appType];
+      this._sandboxSaveEdits(appType);
       if (!sb.editOriginal || !sb.results?.length) return;
       const modified = this.sandboxScoringProfile(appType, sb.editOriginal);
       // A new array, so the memoized sort (keyed on the array) picks up the
