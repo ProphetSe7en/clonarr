@@ -2265,7 +2265,7 @@ export default {
             show: true,
             title: 'Update an existing profile?',
             message: `"${profileName}" in ${this.syncForm.instanceName} gets the formats, scores, qualities and settings from this import.` +
-              (existingRule ? `\n\nIts sync rule in Clonarr (${ruleSummary}) is replaced by this one.` : '') +
+              (existingRule ? `\n\nIts sync rule in Clonarr (${ruleSummary}) is replaced by this one. Auto-sync stays ${existingRule.enabled ? 'on' : 'off'}, as it was.` : `\n\nAuto-sync is off for it; switch it on from Sync Rules.`) +
               `\n\nWhatever uses the profile in ${this.syncForm.instanceName} keeps using it.\n\nUpdate the profile?`,
             confirmLabel: 'Update',
             onConfirm: () => resolve(true),

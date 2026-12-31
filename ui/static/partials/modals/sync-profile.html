@@ -46,7 +46,7 @@
         <label>Profile in <span x-text="syncForm.instanceName"></span></label>
         <div style="display:flex;gap:16px;flex-wrap:wrap">
           <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:normal">
-            <input type="radio" name="sync-import-target" :checked="syncMode === 'create'" @change="syncMode = 'create'; syncForm.arrProfileId = '0'; syncPreview = null; updateAutoSyncRuleForSync()">
+            <input type="radio" name="sync-import-target" :checked="syncMode === 'create'" @change="syncMode = 'create'; syncForm.arrProfileId = '0'; syncPreview = null; syncForm.behavior = { addMode: 'add_missing', removeMode: 'remove_custom', resetMode: 'reset_to_zero' }; updateAutoSyncRuleForSync()">
             Create a new profile
           </label>
           <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:normal">
@@ -176,8 +176,11 @@
         </div>
       </div>
 
-      <!-- Auto-sync toggle (hidden for builder profiles) -->
-      <template x-if="!syncForm.importedProfileId">
+      <!-- Auto-sync toggle (hidden for builder profiles). Also hidden while an
+           import is being put on an existing profile: the toggle writes the
+           rule at once, before the update is confirmed. Auto-sync stays as it
+           was for that profile; it is switched from Sync Rules afterwards. -->
+      <template x-if="!syncForm.importedProfileId && !(syncForm._canUpdateExisting && syncMode === 'update')">
         <div style="margin-bottom:12px;padding:8px 12px;background:var(--bg-card);border:1px solid var(--border-subtle);border-radius:6px">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text-primary)">
             <input type="checkbox" :checked="autoSyncRuleForSync?.enabled" @change="toggleAutoSyncForProfile($event.target.checked)" style="accent-color:var(--accent-blue)">
