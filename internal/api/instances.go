@@ -602,12 +602,30 @@ func (s *Server) handleInstanceProfileExport(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	imported, unmapped, status, msg := s.instanceProfileAsImported(inst, profileId)
+	if status != 0 {
+		writeError(w, status, msg)
+		return
+	}
+
+	// Return data without saving — user decides to save via Create Profile button
+	writeJSON(w, map[string]any{
+		"profile":  imported,
+		"unmapped": unmapped,
+	})
+}
+
+// instanceProfileAsImported reads quality profile profileId from an
+// instance and turns it into an imported profile: formats matched by name to
+// TRaSH-Guides formats and your own custom formats, scores, qualities in the
+// guide's order, cutoff and language. unmapped names formats in the profile
+// that match neither. A status other than 0 is an HTTP status with msg.
+func (s *Server) instanceProfileAsImported(inst core.Instance, profileId int) (core.ImportedProfile, []string, int, string) {
 	client := core.NewArrClientFor(inst, s.Core.HTTPClient)
 
 	profiles, err := client.ListProfiles()
 	if err != nil {
-		writeError(w, 502, "Failed to fetch profiles: "+err.Error())
-		return
+		return core.ImportedProfile{}, nil, 502, "Failed to fetch profiles: " + err.Error()
 	}
 
 	var profile *arr.ArrQualityProfile
@@ -618,14 +636,12 @@ func (s *Server) handleInstanceProfileExport(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	if profile == nil {
-		writeError(w, 404, "Profile not found in instance")
-		return
+		return core.ImportedProfile{}, nil, 404, "Profile not found in instance"
 	}
 
 	arrCFs, err := client.ListCustomFormats()
 	if err != nil {
-		writeError(w, 502, "Failed to fetch custom formats: "+err.Error())
-		return
+		return core.ImportedProfile{}, nil, 502, "Failed to fetch custom formats: " + err.Error()
 	}
 
 	// Build Arr CF ID → name map
@@ -829,11 +845,7 @@ func (s *Server) handleInstanceProfileExport(w http.ResponseWriter, r *http.Requ
 		ImportedAt:            time.Now().UTC().Format(time.RFC3339),
 	}
 
-	// Return data without saving — user decides to save via Create Profile button
-	writeJSON(w, map[string]any{
-		"profile":  imported,
-		"unmapped": unmapped,
-	})
+	return imported, unmapped, 0, ""
 }
 
 func (s *Server) handleInstanceLanguages(w http.ResponseWriter, r *http.Request) {

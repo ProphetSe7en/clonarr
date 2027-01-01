@@ -357,12 +357,13 @@
               { id: 'trash', label: 'A TRaSH-Guides profile', help: 'Its formats, scores, groups and qualities.' },
               { id: 'rule', label: 'A sync rule', help: 'What the rule syncs: its formats and scores, with your changes.' },
               { id: 'imported', label: 'One of your profiles', help: 'A copy of a profile on this page.' },
+              { id: 'arr', label: 'A profile in ' + (bldStart.app === 'radarr' ? 'Radarr' : 'Sonarr'), help: 'Read from your instance: its formats (matched by name), scores and qualities.' },
               { id: 'file', label: 'A file', help: 'A sync rule export, a Scoring Sandbox share, or a TRaSH-Guides or Clonarr profile file.' },
               { id: 'blank', label: 'Empty', help: 'No formats. Pick qualities from a preset.' }
             ]" :key="k.id">
             <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">
               <input type="radio" name="bld-start-kind" :checked="bldStart.kind === k.id"
-                     @change="bldStart.kind = k.id; bldStart.id = ''; bldStart.error = ''"
+                     @change="bldStartKindChange(k.id)"
                      style="margin-top:2px;accent-color:var(--accent-blue)">
               <span><strong x-text="k.label"></strong><br><span style="color:var(--text-secondary)" x-text="k.help"></span></span>
             </label>
@@ -388,7 +389,11 @@
             </template>
           </select>
           <div x-show="bldStart.kind !== 'blank' && bldStart.kind !== 'file' && !bldStartChoices().length" style="font-size:12px;color:var(--text-muted);margin-top:4px"
-               x-text="bldStart.kind === 'rule' ? 'No sync rules for ' + (bldStart.app === 'radarr' ? 'Radarr' : 'Sonarr') + ' yet.' : 'None yet.'"></div>
+               x-text="bldStart.kind === 'rule' ? 'No sync rules for ' + (bldStart.app === 'radarr' ? 'Radarr' : 'Sonarr') + ' yet.'
+                 : bldStart.kind === 'arr' ? (bldArrProfiles.loading ? 'Reading profiles...' : 'No ' + (bldStart.app === 'radarr' ? 'Radarr' : 'Sonarr') + ' instance could be read.')
+                 : 'None yet.'"></div>
+          <div x-show="bldStart.kind === 'arr' && bldArrProfiles.failed.length && bldStartChoices().length" style="font-size:12px;color:var(--accent-orange);margin-top:4px"
+               x-text="'Could not read: ' + bldArrProfiles.failed.join(', ')"></div>
         </div>
         <div x-show="bldStart.error" x-cloak
              style="margin-top:12px;padding:8px 12px;background:color-mix(in srgb, var(--accent-red) 12%, transparent);border:1px solid color-mix(in srgb, var(--accent-red) 40%, transparent);border-radius:4px;color:var(--accent-red);font-size:12px"

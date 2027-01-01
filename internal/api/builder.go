@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -50,9 +51,47 @@ func (s *Server) handleBuilderStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, p)
+	case "arr":
+		res, status, msg := s.builderStartFromArr(app, id, ad)
+		if status != 0 {
+			writeError(w, status, msg)
+			return
+		}
+		writeJSON(w, res)
 	default:
-		writeError(w, 400, "from must be blank, trash:<id>, imported:<id> or rule:<id>")
+		writeError(w, 400, "from must be blank, trash:<id>, imported:<id>, rule:<id> or arr:<instance>:<profile>")
 	}
+}
+
+// builderStartFromArr makes a builder profile from a quality profile in
+// Radarr or Sonarr (id is "<instance>:<profile id>"), read the same way as
+// the instance profile export: formats matched by name to TRaSH-Guides
+// formats and your own, scores, qualities, cutoff and language. Formats it
+// cannot match are left out and listed in Dropped.
+func (s *Server) builderStartFromArr(app, id string, ad *core.AppData) (builderFileStart, int, string) {
+	instID, pidStr, _ := strings.Cut(id, ":")
+	pid, err := strconv.Atoi(pidStr)
+	if instID == "" || err != nil {
+		return builderFileStart{}, 400, "from must be arr:<instance>:<profile id>"
+	}
+	inst, ok := s.Core.Config.GetInstance(instID)
+	if !ok {
+		return builderFileStart{}, 404, "Instance not found"
+	}
+	if inst.Type != app {
+		return builderFileStart{}, 400, "This instance is not " + appLabel(app)
+	}
+	imported, unmapped, status, msg := s.instanceProfileAsImported(inst, pid)
+	if status != 0 {
+		return builderFileStart{}, status, msg
+	}
+	p := core.BuilderStartFromProfile(ad, imported)
+	p.ID = ""
+	p.Source = "custom"
+	p.ImportedAt = ""
+	p.Builder.StartedFrom = "arr:" + id
+	sort.Strings(unmapped)
+	return builderFileStart{Profile: p, Dropped: unmapped}, 0, ""
 }
 
 // builderStartFromRule makes a builder profile from a sync rule's result:

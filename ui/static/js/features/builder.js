@@ -30,6 +30,7 @@ export default {
     bldPresets: [],
     bldSearch: '',
     bldStart: { show: false, app: 'radarr', kind: 'trash', id: '', text: '', loading: false, error: '' },
+    bldArrProfiles: { app: '', loading: false, list: [], failed: [] },
     bldSaveAs: { show: false, name: '', error: '' },
     bldExport: { show: false, loading: false, data: null, error: '', open: {}, confirmed: false, downloading: false },
   },
@@ -61,6 +62,7 @@ export default {
       if (!confirmed && !this._bldConfirmLeave(() => this.openBuilderStart(appType, true))) return;
       const app = appType || this.activeAppType || 'radarr';
       this.bldStart = { show: true, app, kind: 'trash', id: '', text: '', loading: false, error: '' };
+      this.bldArrProfiles = { app: '', loading: false, list: [], failed: [] };
       if (!this.importedProfiles?.[app]) this.loadImportedProfiles?.(app);
     },
 
@@ -74,9 +76,38 @@ export default {
           return (this.importedProfiles?.[app] || []).map(p => ({ id: p.id, name: p.name })).sort(byName);
         case 'rule':
           return typeof this.sandboxSyncRules === 'function' ? this.sandboxSyncRules(app) : [];
+        case 'arr':
+          return this.bldArrProfiles.app === app ? this.bldArrProfiles.list : [];
         default:
           return [];
       }
+    },
+
+    // The quality profiles in each Radarr or Sonarr instance of the start
+    // dialog's app, read when "A profile in Radarr/Sonarr" is picked.
+    async bldLoadArrProfiles() {
+      const app = this.bldStart.app;
+      const st = this.bldArrProfiles;
+      if (st.loading || (st.app === app && st.list.length)) return;
+      this.bldArrProfiles = { app, loading: true, list: [], failed: [] };
+      const insts = (this.instances || []).filter(i => i.type === app);
+      const list = [], failed = [];
+      await Promise.all(insts.map(async inst => {
+        try {
+          const r = await fetch('/api/instances/' + encodeURIComponent(inst.id) + '/profiles');
+          if (!r.ok) throw new Error();
+          for (const p of (await r.json()) || []) list.push({ id: inst.id + ':' + p.id, name: (insts.length > 1 ? inst.name + ': ' : '') + p.name });
+        } catch (_) { failed.push(inst.name); }
+      }));
+      list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+      if (this.bldStart.app === app) this.bldArrProfiles = { app, loading: false, list, failed };
+    },
+
+    bldStartKindChange(kind) {
+      this.bldStart.kind = kind;
+      this.bldStart.id = '';
+      this.bldStart.error = '';
+      if (kind === 'arr') this.bldLoadArrProfiles();
     },
 
     async bldStartConfirm() {
@@ -137,8 +168,9 @@ export default {
           : await fetch(`/api/builder/${app}/start?from=${encodeURIComponent(from)}`);
         const res = await r.json().catch(() => ({}));
         if (!r.ok) return res.error || 'Could not open the Profile Builder.';
-        const data = fileContent !== null ? res.profile : res;
-        const dropped = fileContent !== null ? (res.dropped || []) : [];
+        const wrapped = fileContent !== null || from.startsWith('arr:');
+        const data = wrapped ? res.profile : res;
+        const dropped = wrapped ? (res.dropped || []) : [];
         await this._bldLoadCatalog(app);
         this.loadConflicts?.(app);
         if (!this.autoSyncRules?.length) this.loadAutoSyncRules?.();
@@ -533,6 +565,10 @@ export default {
         return 'sync rule ' + (r?.name || id);
       }
       if (kind === 'file') return 'a file';
+      if (kind === 'arr') {
+        const inst = (this.instances || []).find(i => i.id === id.split(':')[0]);
+        return 'a profile in ' + (inst?.name || (this.bldApp === 'radarr' ? 'Radarr' : 'Sonarr'));
+      }
       if (kind === 'imported') {
         if (id === this.bldEditId) return '';
         const p = (this.importedProfiles?.[this.bldApp] || []).find(x => x.id === id);
