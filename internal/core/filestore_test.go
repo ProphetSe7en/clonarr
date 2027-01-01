@@ -414,3 +414,53 @@ func TestFileStore_MigrateFilenames_CollisionPreserved(t *testing.T) {
 		t.Error("expected loser to remain at ID-based filename bbbb...json")
 	}
 }
+
+// Two names that map to the same file keep both items, on add and on a
+// rename, and a migration leaves the second file alone.
+func TestFileStore_NamesMappingToOneFile(t *testing.T) {
+	fs := newTestStore(t)
+	if _, _, err := fs.Add([]testItem{{ID: "id-one-1111", Name: "X (Copy)", AppType: "radarr", Value: "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fs.Add([]testItem{{ID: "id-two-2222", Name: "X Copy", AppType: "radarr", Value: "b"}}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		a, okA := fs.Get("id-one-1111")
+		b, okB := fs.Get("id-two-2222")
+		if !okA || !okB || a.Value != "a" || b.Value != "b" {
+			t.Fatalf("%s: got %+v %v / %+v %v, want both kept", when, a, okA, b, okB)
+		}
+	}
+	check("after add")
+
+	// Rename a third item onto the same file.
+	if _, _, err := fs.Add([]testItem{{ID: "id-three-3333", Name: "Other", AppType: "radarr", Value: "c"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.Update(testItem{ID: "id-three-3333", Name: "X copy!", AppType: "radarr", Value: "c2"}); err != nil {
+		t.Fatal(err)
+	}
+	// "X copy!" keeps the '!', so it is its own file; use one that maps to x-copy.
+	if err := fs.Update(testItem{ID: "id-three-3333", Name: "X.Copy", AppType: "radarr", Value: "c3"}); err != nil {
+		t.Fatal(err)
+	}
+	check("after rename")
+	if c, ok := fs.Get("id-three-3333"); !ok || c.Value != "c3" {
+		t.Fatalf("renamed item: %+v %v", c, ok)
+	}
+	if n := len(fs.List("radarr")); n != 3 {
+		t.Fatalf("want 3 items, got %d", n)
+	}
+
+	// Renaming the first one again keeps everything.
+	if err := fs.Update(testItem{ID: "id-one-1111", Name: "X (Copy)", AppType: "radarr", Value: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	check("after saving the first again")
+	if n := fs.MigrateFilenames(); n != 0 {
+		t.Errorf("migration moved %d files, want 0", n)
+	}
+	check("after migration")
+}

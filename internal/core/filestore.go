@@ -196,7 +196,11 @@ func (fs *FileStore[T, PT]) Update(item T) error {
 				continue
 			}
 			if e.Name() == newFilename {
-				found = true
+				// The file for the new name can belong to another item whose
+				// name maps to the same file ("X (Copy)" and "X Copy").
+				if fs.fileOwnerLocked(e.Name()) == p.GetID() {
+					found = true
+				}
 				continue
 			}
 			path := filepath.Join(fs.dir, e.Name())
@@ -240,7 +244,12 @@ func (fs *FileStore[T, PT]) writeItem(item *T) error {
 
 	// Use sanitized name as filename for readability. Falls back to ID if name is empty.
 	// The file contains the full item JSON (including ID), so the filename is purely cosmetic.
-	filename := sanitizeFilename(p.GetName(), p.GetAppType(), id) + ".json"
+	base := sanitizeFilename(p.GetName(), p.GetAppType(), id)
+	filename := base + ".json"
+	if owner := fs.fileOwnerLocked(filename); owner != "" && owner != id {
+		// Another item's name maps to the same file: keep both.
+		filename = collisionFilename(base, id)
+	}
 	path := filepath.Join(fs.dir, filename)
 
 	tmp := path + ".tmp"
@@ -248,6 +257,36 @@ func (fs *FileStore[T, PT]) writeItem(item *T) error {
 		return fmt.Errorf("write item: %w", err)
 	}
 	return os.Rename(tmp, path)
+}
+
+// fileOwnerLocked returns the ID of the item stored in filename, or "" when
+// there is no such file or it cannot be read. Caller must hold mu.
+func (fs *FileStore[T, PT]) fileOwnerLocked(filename string) string {
+	data, err := os.ReadFile(filepath.Join(fs.dir, filename))
+	if err != nil {
+		return ""
+	}
+	var item T
+	if json.Unmarshal(data, &item) != nil {
+		return ""
+	}
+	return PT(&item).GetID()
+}
+
+// collisionFilename is the file for an item whose name maps to a file
+// another item has: the name with the end of the item's id added.
+func collisionFilename(base, id string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(id) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	short := b.String()
+	if len(short) > 8 {
+		short = short[len(short)-8:]
+	}
+	return base + "-" + short + ".json"
 }
 
 // sanitizeFilename converts a name to a safe filesystem filename.
@@ -348,8 +387,9 @@ func (fs *FileStore[T, PT]) MigrateFilenames() int {
 			continue
 		}
 		p := PT(&item)
-		expectedFilename := sanitizeFilename(p.GetName(), p.GetAppType(), p.GetID()) + ".json"
-		if name == expectedFilename {
+		base := sanitizeFilename(p.GetName(), p.GetAppType(), p.GetID())
+		expectedFilename := base + ".json"
+		if name == expectedFilename || name == collisionFilename(base, p.GetID()) {
 			continue
 		}
 		if claimed[expectedFilename] {

@@ -63,8 +63,13 @@ func (s *Server) handleCreateCustomProfile(w http.ResponseWriter, r *http.Reques
 	p.Source = "custom"
 	p.ImportedAt = time.Now().UTC().Format(time.RFC3339)
 
-	if _, _, err := s.Core.Profiles.Add([]core.ImportedProfile{p}); err != nil {
+	added, _, err := s.Core.Profiles.Add([]core.ImportedProfile{p})
+	if err != nil {
 		writeError(w, 500, "Failed to save: "+err.Error())
+		return
+	}
+	if added == 0 {
+		writeError(w, 409, "A profile with this name exists. Pick another name.")
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
