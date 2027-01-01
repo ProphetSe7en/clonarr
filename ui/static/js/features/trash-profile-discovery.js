@@ -1543,6 +1543,9 @@ export default {
       const updated = { ...(this.selectedOptionalCFs || {}) };
       if (updated[trashId] === false) {
         delete updated[trashId];
+        // Re-including turns its group back on, as turning on an
+        // optional format does (see _clearStaleGroupOff in profiles.js).
+        this._clearStaleGroupOff(updated, trashId);
       } else {
         updated[trashId] = false;
       }

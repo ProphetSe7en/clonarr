@@ -1239,6 +1239,7 @@ export default {
         for (const cf of groupCFs) {
           updated[cf.trashId] = (cf.trashId === trashId);
         }
+        this._clearStaleGroupOff(updated, trashId);
         // Also deactivate cross-group conflicts from conflicts.json
         const appType = this.profileDetail?.instance?.type || this.currentTab;
         for (const conflictId of this.getConflictingCFs(appType, trashId)) {
@@ -1352,26 +1353,31 @@ export default {
       }, 200);
     },
 
+    // Turning a format on in a default-on group also turns the group
+    // back on. A rule whose every default-on member is excluded reads
+    // as "group off" (__grp_<name>=false) when it is opened. Without
+    // clearing that flag, getExcludedCFIds would still see the group
+    // as off and emit the format into excludedCFs even though the user
+    // just turned it on: the save would carry it as both selected and
+    // excluded, and sync (defaults + selected - excluded) would leave
+    // it off. The aggregate _groupOn already shows the group as on once
+    // a format is on; this brings the save in line with the display.
+    // Pick-one groups (e.g. Golden Rule HD) have no group toggle, so
+    // this is the only way their flag comes back.
+    _clearStaleGroupOff(updated, trashId) {
+      const groups = this.profileDetail?.detail?.trashGroups || [];
+      for (const g of groups) {
+        if (!g.defaultEnabled) continue;
+        if (!(g.cfs || []).some(cf => cf.trashId === trashId)) continue;
+        const grpKey = '__grp_' + g.name;
+        if (updated[grpKey] === false) delete updated[grpKey];
+      }
+    },
+
     toggleOptionalCF(trashId) {
       const updated = { ...this.selectedOptionalCFs, [trashId]: !this.selectedOptionalCFs[trashId] };
       if (updated[trashId]) {
-        // Clean up stale __grp_<name>=false flags on default-on
-        // groups containing this CF. Without this, getExcludedCFIds
-        // would still see the group as off and emit the CF into
-        // excludedCFs even though the user just opted in - the
-        // resulting save would carry both selected and excluded
-        // entries for the same CF, and the backend's
-        // selected ∪ defaults - excluded math would drop it,
-        // leaving the activation as a no-op sync. The aggregate-
-        // based _groupOn already renders the group as on once any
-        // CF flips on; this just brings save in line with display.
-        const groups = this.profileDetail?.detail?.trashGroups || [];
-        for (const g of groups) {
-          if (!g.defaultEnabled) continue;
-          if (!(g.cfs || []).some(cf => cf.trashId === trashId)) continue;
-          const grpKey = '__grp_' + g.name;
-          if (updated[grpKey] === false) delete updated[grpKey];
-        }
+        this._clearStaleGroupOff(updated, trashId);
         // Existing conflict handling: deactivate any cross-group
         // conflicts from conflicts.json so the new opt-in is not
         // masked by a previously-active conflicting CF.
