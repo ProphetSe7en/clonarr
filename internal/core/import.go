@@ -116,6 +116,9 @@ type ImportedProfile struct {
 	TrashDescription      string            `json:"trashDescription,omitempty"`  // TRaSH schema: profile description for export
 	GroupNum              int               `json:"groupNum,omitempty"`          // TRaSH schema: profile group number
 	ImportedAt            string            `json:"importedAt"`
+	// Builder is the Profile Builder's own data (roles, guide fields). Sync
+	// never reads it; see BuilderData.
+	Builder *BuilderData `json:"builder,omitempty"`
 }
 
 // FileItem interface methods for ImportedProfile.

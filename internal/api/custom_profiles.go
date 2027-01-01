@@ -54,6 +54,11 @@ func (s *Server) handleCreateCustomProfile(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	if err := core.ValidateBuilder(&p); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+
 	p.ID = core.GenerateID()
 	p.Source = "custom"
 	p.ImportedAt = time.Now().UTC().Format(time.RFC3339)
@@ -81,12 +86,10 @@ func (s *Server) handleUpdateCustomProfile(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	p.ID = id
-	if p.Source == "" {
-		p.Source = existing.Source
-	}
-	if p.ImportedAt == "" {
-		p.ImportedAt = existing.ImportedAt
+	p = core.MergeProfileUpdate(existing, p)
+	if err := core.ValidateBuilder(&p); err != nil {
+		writeError(w, 400, err.Error())
+		return
 	}
 
 	if err := s.Core.Profiles.Update(p); err != nil {

@@ -1,0 +1,268 @@
+package core
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+)
+
+// BuilderData is what the Profile Builder keeps about a profile on top of
+// what sync reads. Sync never looks at it: FormatItems on the profile stays
+// the one list of formats that are on, with their scores. The builder block
+// only says how those formats are meant to sit in the guide (formatItems or
+// a cf-group, required or optional, on by default) and carries the guide
+// fields a TRaSH-Guides export needs.
+type BuilderData struct {
+	// StartedFrom records what the profile was built from: "trash:<id>",
+	// "imported:<id>", "rule:<id>", "arr:<instance>:<id>", "file" or "".
+	StartedFrom string `json:"startedFrom,omitempty"`
+	// UpdateOf is the guide trash_id when the profile was saved as a change
+	// to an existing TRaSH-Guides profile rather than as a new one.
+	UpdateOf string `json:"updateOf,omitempty"`
+	// QualityPresetID is the quality preset the qualities came from, if any.
+	QualityPresetID string `json:"qualityPresetId,omitempty"`
+	// Roles holds each format's place in the guide, keyed by format id.
+	// A format can have a role without being on (an optional format that
+	// is off by default still belongs to its group).
+	Roles map[string]CFRole `json:"roles,omitempty"`
+	// Groups holds the cf-groups this profile takes part in, keyed by the
+	// group's trash_id.
+	Groups map[string]GroupRole `json:"groups,omitempty"`
+	// FormatItemsOrder is the order formatItems are written in on export,
+	// as format ids. Formats missing from it go last.
+	FormatItemsOrder []string `json:"formatItemsOrder,omitempty"`
+	// Guide holds the TRaSH-Guides fields of the profile itself.
+	Guide *GuideMeta `json:"guide,omitempty"`
+}
+
+// Role values for CFRole.Role.
+const (
+	BuilderRoleFormatItem = "formatItem"
+	BuilderRoleGroup      = "group"
+)
+
+// CFRole is one format's place in the guide.
+type CFRole struct {
+	Role     string `json:"role"`            // BuilderRoleFormatItem or BuilderRoleGroup
+	Group    string `json:"group,omitempty"` // cf-group trash_id when Role is BuilderRoleGroup
+	Required bool   `json:"required,omitempty"`
+	Default  bool   `json:"default,omitempty"` // on by default (optional formats)
+}
+
+// GroupRole is one cf-group's place in the profile.
+type GroupRole struct {
+	Included bool `json:"included"`
+	Default  bool `json:"default,omitempty"` // group on by default
+}
+
+// GuideMeta holds the fields of the TRaSH-Guides profile file that are not
+// settings clonarr syncs.
+type GuideMeta struct {
+	TrashID           string            `json:"trashId,omitempty"`
+	IDLocked          bool              `json:"idLocked,omitempty"` // keep TrashID when the name changes
+	Description       string            `json:"description,omitempty"`
+	URL               string            `json:"url,omitempty"`
+	Group             int               `json:"group,omitempty"`
+	ScoreSet          string            `json:"scoreSet,omitempty"` // trash_score_set written to the file
+	QualityDefinition map[string]string `json:"qualityDefinition,omitempty"`
+	Slug              string            `json:"slug,omitempty"`         // file name without .json
+	DisplayGroup      string            `json:"displayGroup,omitempty"` // groups.json group name
+}
+
+var trashIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// Caps on what a builder block may hold, so a bad request cannot store
+// something huge. The guide has a few hundred formats per app.
+const (
+	builderMaxRoles  = 2000
+	builderMaxGroups = 500
+)
+
+// ValidateBuilder checks a profile's builder block. A profile without one
+// passes. Format and group ids are not checked against the guide here: a
+// role may name a format the guide has since dropped, and the export is
+// where that gets reported.
+func ValidateBuilder(p *ImportedProfile) error {
+	b := p.Builder
+	if b == nil {
+		return nil
+	}
+	if len(b.Roles) > builderMaxRoles {
+		return fmt.Errorf("too many format roles (%d, at most %d)", len(b.Roles), builderMaxRoles)
+	}
+	if len(b.Groups) > builderMaxGroups {
+		return fmt.Errorf("too many groups (%d, at most %d)", len(b.Groups), builderMaxGroups)
+	}
+	if len(b.FormatItemsOrder) > builderMaxRoles {
+		return fmt.Errorf("formatItems order is too long")
+	}
+	for id, r := range b.Roles {
+		if id == "" {
+			return fmt.Errorf("a format role has no format id")
+		}
+		switch r.Role {
+		case BuilderRoleFormatItem:
+			if r.Group != "" || r.Required || r.Default {
+				return fmt.Errorf("format %s is in formatItems and cannot also have group settings", id)
+			}
+		case BuilderRoleGroup:
+			if r.Group == "" {
+				return fmt.Errorf("format %s is in a group but names no group", id)
+			}
+		default:
+			return fmt.Errorf("format %s has an unknown role %q", id, r.Role)
+		}
+	}
+	for id := range b.Groups {
+		if id == "" {
+			return fmt.Errorf("a group has no trash_id")
+		}
+	}
+	if g := b.Guide; g != nil {
+		if g.TrashID != "" && !trashIDPattern.MatchString(g.TrashID) {
+			return fmt.Errorf("trash_id must be 32 lowercase hex characters")
+		}
+		if b.UpdateOf != "" && !trashIDPattern.MatchString(b.UpdateOf) {
+			return fmt.Errorf("the profile it updates must be a 32 character trash_id")
+		}
+	}
+	if p.Cutoff != "" && len(p.Qualities) > 0 && !cutoffAllowed(p.Cutoff, p.Qualities) {
+		return fmt.Errorf("cutoff %q is not an allowed quality in this profile", p.Cutoff)
+	}
+	return nil
+}
+
+// cutoffAllowed reports whether name is an allowed quality or an allowed
+// quality group in items, the only kinds Radarr and Sonarr accept as cutoff.
+func cutoffAllowed(name string, items []QualityItem) bool {
+	for _, q := range items {
+		if q.Name == name && q.Allowed {
+			return true
+		}
+	}
+	return false
+}
+
+// MergeProfileUpdate returns the profile to store when a builder save
+// replaces existing. Fields the builder never edits keep their stored
+// values: where the profile came from, when, and the Recyclarr import
+// settings. A save without a builder block keeps the stored block, so an
+// older page that does not know the block cannot wipe it.
+func MergeProfileUpdate(existing, incoming ImportedProfile) ImportedProfile {
+	out := incoming
+	out.ID = existing.ID
+	out.AppType = existing.AppType
+	if existing.Source != "" {
+		out.Source = existing.Source
+	}
+	out.ImportedAt = existing.ImportedAt
+	out.QualityType = existing.QualityType
+	out.ResetUnmatchedScores = existing.ResetUnmatchedScores
+	out.ResetExcept = existing.ResetExcept
+	if out.Builder == nil {
+		out.Builder = existing.Builder
+	}
+	return out
+}
+
+// BuilderFromLegacy builds a builder block from the fields the old Profile
+// Builder saved (formatItemCFs, enabledGroups, cfStateOverrides, ...). It is
+// used when a profile saved by the old builder is opened and has no block
+// yet; the stored file is not changed until the profile is saved again.
+// ad may be nil; then group membership of formats cannot be worked out and
+// only formatItems roles and group choices carry over.
+func BuilderFromLegacy(p *ImportedProfile, ad *AppData) *BuilderData {
+	b := &BuilderData{
+		Roles:  map[string]CFRole{},
+		Groups: map[string]GroupRole{},
+	}
+	if p.TrashProfileID != "" {
+		b.StartedFrom = "trash:" + p.TrashProfileID
+	}
+
+	groupByID := map[string]*TrashCFGroup{}
+	if ad != nil {
+		for _, g := range ad.CFGroups {
+			groupByID[g.TrashID] = g
+		}
+	}
+
+	enabled := make([]string, 0, len(p.EnabledGroups))
+	for gid, on := range p.EnabledGroups {
+		if on {
+			enabled = append(enabled, gid)
+		}
+	}
+	sort.Strings(enabled)
+	for _, gid := range enabled {
+		gr := GroupRole{Included: true}
+		if g := groupByID[gid]; g != nil {
+			gr.Default = g.Default == "true"
+		}
+		b.Groups[gid] = gr
+	}
+
+	required := map[string]bool{}
+	for _, id := range p.RequiredCFs {
+		required[id] = true
+	}
+	defaultOn := map[string]bool{}
+	for _, id := range p.DefaultOnCFs {
+		defaultOn[id] = true
+	}
+
+	for id, on := range p.FormatItemCFs {
+		if on {
+			b.Roles[id] = CFRole{Role: BuilderRoleFormatItem}
+		}
+	}
+
+	// Every other format of an included group gets the group role, with
+	// required/optional from the old override, else the profile's own list,
+	// else the guide's setting.
+	for _, gid := range enabled {
+		g := groupByID[gid]
+		if g == nil {
+			continue
+		}
+		for _, e := range g.CustomFormats {
+			if _, done := b.Roles[e.TrashID]; done {
+				continue
+			}
+			r := CFRole{Role: BuilderRoleGroup, Group: gid, Required: e.Required}
+			switch p.CfStateOverrides[e.TrashID] {
+			case "required":
+				r.Required = true
+			case "optional":
+				r.Required = false
+			default:
+				if required[e.TrashID] {
+					r.Required = true
+				}
+			}
+			if !r.Required {
+				r.Default = defaultOn[e.TrashID] || (e.Default != nil && *e.Default)
+			}
+			b.Roles[e.TrashID] = r
+		}
+	}
+
+	// A profile format the old builder kept outside any included group can
+	// only have been a formatItem.
+	for id := range p.FormatItems {
+		if _, done := b.Roles[id]; !done {
+			b.Roles[id] = CFRole{Role: BuilderRoleFormatItem}
+		}
+	}
+
+	if p.TrashDescription != "" || p.GroupNum != 0 {
+		b.Guide = &GuideMeta{Description: p.TrashDescription, Group: p.GroupNum}
+	}
+	if len(b.Roles) == 0 {
+		b.Roles = nil
+	}
+	if len(b.Groups) == 0 {
+		b.Groups = nil
+	}
+	return b
+}
