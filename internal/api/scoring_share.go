@@ -209,9 +209,19 @@ func (s *Server) profileLanguageFormats(appType, profileKey string) []core.Score
 // language formats included, read from the profile-scores answer. With
 // onlyLanguage set, only the language formats.
 func (s *Server) profileScoredFormats(appType, profileKey string, onlyLanguage bool) []core.ScoredFormat {
+	return s.scoredFormats(appType, profileKey, onlyLanguage, nil)
+}
+
+// ruleScoredFormats returns the formats a rule that is not stored (one read
+// from a file) syncs, scored the same way as a stored rule.
+func (s *Server) ruleScoredFormats(appType string, rule *core.AutoSyncRule) []core.ScoredFormat {
+	return s.scoredFormats(appType, "rule:file", false, rule)
+}
+
+func (s *Server) scoredFormats(appType, profileKey string, onlyLanguage bool, fileRule *core.AutoSyncRule) []core.ScoredFormat {
 	q := url.Values{"appType": {appType}, "profileKey": {profileKey}, "languages": {"1"}}
 	rec := httptest.NewRecorder()
-	s.handleScoringProfileScores(rec, httptest.NewRequest(http.MethodGet, "/api/scoring/profile-scores?"+q.Encode(), nil))
+	s.scoringProfileScores(rec, httptest.NewRequest(http.MethodGet, "/api/scoring/profile-scores?"+q.Encode(), nil), fileRule)
 	if rec.Code != http.StatusOK {
 		return nil
 	}

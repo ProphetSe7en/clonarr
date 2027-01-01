@@ -235,6 +235,7 @@
               { id: 'trash', label: 'A TRaSH-Guides profile', help: 'Its formats, scores, groups and qualities.' },
               { id: 'rule', label: 'A sync rule', help: 'What the rule syncs: its formats and scores, with your changes.' },
               { id: 'imported', label: 'One of your profiles', help: 'A copy of a profile on this page.' },
+              { id: 'file', label: 'A file', help: 'A sync rule export, a Scoring Sandbox share, or a TRaSH-Guides or Clonarr profile file.' },
               { id: 'blank', label: 'Empty', help: 'No formats. Pick qualities from a preset.' }
             ]" :key="k.id">
             <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">
@@ -245,7 +246,17 @@
             </label>
           </template>
         </div>
-        <div class="form-group" x-show="bldStart.kind !== 'blank'">
+        <div class="form-group" x-show="bldStart.kind === 'file'">
+          <label for="bld-start-file">File</label>
+          <textarea id="bld-start-file" class="input" rows="6" placeholder="Paste the file here, or upload it."
+                    style="font-family:monospace;font-size:12px;width:100%;resize:vertical"
+                    x-model="bldStart.text" @input="bldStart.error = ''"></textarea>
+          <label class="btn btn-sm" style="margin-top:6px;display:inline-block;cursor:pointer">
+            Upload file
+            <input type="file" accept=".json,application/json" style="display:none" @change="bldStartFileChange($event)">
+          </label>
+        </div>
+        <div class="form-group" x-show="bldStart.kind !== 'blank' && bldStart.kind !== 'file'">
           <label for="bld-start-pick">Start from</label>
           <select id="bld-start-pick" class="input" @change="bldStart.id = $el.value; bldStart.error = ''"
                   x-effect="bldStart.kind; $el.value = bldStart.id">
@@ -254,7 +265,7 @@
               <option :value="c.id" x-text="c.name"></option>
             </template>
           </select>
-          <div x-show="bldStart.kind !== 'blank' && !bldStartChoices().length" style="font-size:12px;color:var(--text-muted);margin-top:4px"
+          <div x-show="bldStart.kind !== 'blank' && bldStart.kind !== 'file' && !bldStartChoices().length" style="font-size:12px;color:var(--text-muted);margin-top:4px"
                x-text="bldStart.kind === 'rule' ? 'No sync rules for ' + (bldStart.app === 'radarr' ? 'Radarr' : 'Sonarr') + ' yet.' : 'None yet.'"></div>
         </div>
         <div x-show="bldStart.error" x-cloak

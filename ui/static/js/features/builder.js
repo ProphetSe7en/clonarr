@@ -26,7 +26,7 @@ export default {
     bldGroupIndex: {},   // cf-group id -> picker group (with category)
     bldPresets: [],
     bldSearch: '',
-    bldStart: { show: false, app: 'radarr', kind: 'trash', id: '', loading: false, error: '' },
+    bldStart: { show: false, app: 'radarr', kind: 'trash', id: '', text: '', loading: false, error: '' },
     bldSaveAs: { show: false, name: '', error: '' },
   },
 
@@ -36,7 +36,7 @@ export default {
     // New profile: ask where to start.
     openBuilderStart(appType) {
       const app = appType || this.activeAppType || 'radarr';
-      this.bldStart = { show: true, app, kind: 'trash', id: '', loading: false, error: '' };
+      this.bldStart = { show: true, app, kind: 'trash', id: '', text: '', loading: false, error: '' };
       if (!this.importedProfiles?.[app]) this.loadImportedProfiles?.(app);
     },
 
@@ -57,15 +57,28 @@ export default {
 
     async bldStartConfirm() {
       const s = this.bldStart;
-      if (s.kind !== 'blank' && !s.id) { s.error = 'Pick what to start from.'; return; }
+      if (s.kind === 'file') {
+        if (!(s.text || '').trim()) { s.error = 'Paste or upload a file first.'; return; }
+      } else if (s.kind !== 'blank' && !s.id) { s.error = 'Pick what to start from.'; return; }
       s.loading = true; s.error = '';
       const from = s.kind === 'blank' ? 'blank' : `${s.kind}:${s.id}`;
-      const err = await this.openBuilder(s.app, from, '');
+      const err = await this.openBuilder(s.app, from, '', s.kind === 'file' ? s.text : null);
       s.loading = false;
       if (err) { s.error = err; return; }
       s.show = false;
       // A copy of a saved profile is a new profile: it gets its own name.
       if (s.kind === 'imported' && this.bldProfile) this.bldProfile.name = this.bldProfile.name + ' (Copy)';
+    },
+
+    // Read an uploaded file into the start dialog's text box.
+    bldStartFileChange(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => { this.bldStart.text = String(reader.result || ''); this.bldStart.error = ''; };
+      reader.onerror = () => { this.bldStart.error = 'Could not read that file.'; };
+      reader.readAsText(file);
+      event.target.value = '';
     },
 
     // Edit a saved profile: Save updates it.
@@ -78,12 +91,21 @@ export default {
 
     // Loads the start profile and shows the builder. Returns an error text,
     // or '' when it opened.
-    async openBuilder(app, from, editId) {
+    // With fileContent, the start is made from that file instead.
+    async openBuilder(app, from, editId, fileContent = null) {
       this.bldLoading = true;
       try {
-        const r = await fetch(`/api/builder/${app}/start?from=${encodeURIComponent(from)}`);
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) return data.error || 'Could not open the Profile Builder.';
+        const r = fileContent !== null
+          ? await fetch(`/api/builder/${app}/start-file`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ content: fileContent }),
+            })
+          : await fetch(`/api/builder/${app}/start?from=${encodeURIComponent(from)}`);
+        const res = await r.json().catch(() => ({}));
+        if (!r.ok) return res.error || 'Could not open the Profile Builder.';
+        const data = fileContent !== null ? res.profile : res;
+        const dropped = fileContent !== null ? (res.dropped || []) : [];
         await this._bldLoadCatalog(app);
         this.loadConflicts?.(app);
         if (!this.autoSyncRules?.length) this.loadAutoSyncRules?.();
@@ -107,6 +129,10 @@ export default {
         this.advancedTab = 'builder';
         this.bldOpen = true;
         window.scrollTo?.(0, 0);
+        if (dropped.length) {
+          const list = dropped.slice(0, 10).join(', ') + (dropped.length > 10 ? ` and ${dropped.length - 10} more` : '');
+          this.showToast(`Left out, not known here: ${list}. Import the file with Import sync rule to bring its own custom formats along.`, 'warning', 12000);
+        }
         return '';
       } catch (e) {
         return 'Could not open the Profile Builder: ' + e.message;
@@ -454,6 +480,7 @@ export default {
         const r = (typeof this.sandboxSyncRules === 'function' ? this.sandboxSyncRules(this.bldApp) : []).find(x => x.id === id);
         return 'sync rule ' + (r?.name || id);
       }
+      if (kind === 'file') return 'a file';
       if (kind === 'imported') {
         if (id === this.bldEditId) return '';
         const p = (this.importedProfiles?.[this.bldApp] || []).find(x => x.id === id);

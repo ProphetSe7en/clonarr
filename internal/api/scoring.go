@@ -424,6 +424,13 @@ func (s *Server) parseSingleRelease(inst core.Instance, title string) (*ScoringP
 // Supports TRaSH profiles (trash:<id>), imported profiles (imported:<id>),
 // and instance profiles (inst:<instanceId>:<profileId>).
 func (s *Server) handleScoringProfileScores(w http.ResponseWriter, r *http.Request) {
+	s.scoringProfileScores(w, r, nil)
+}
+
+// scoringProfileScores answers a profile-scores request. fileRule, when set,
+// is used for a "rule:" key instead of looking the rule up among the stored
+// ones, so a rule read from a file scores the same way as a saved one.
+func (s *Server) scoringProfileScores(w http.ResponseWriter, r *http.Request, fileRule *core.AutoSyncRule) {
 	profileKey := r.URL.Query().Get("profileKey")
 	appType := r.URL.Query().Get("appType")
 	if profileKey == "" || appType == "" {
@@ -477,12 +484,16 @@ func (s *Server) handleScoringProfileScores(w http.ResponseWriter, r *http.Reque
 	var rule *core.AutoSyncRule
 	baseKey := profileKey
 	if strings.HasPrefix(profileKey, "rule:") {
-		ruleID := strings.TrimPrefix(profileKey, "rule:")
-		cfg := s.Core.Config.Get()
-		for i := range cfg.AutoSync.Rules {
-			if cfg.AutoSync.Rules[i].ID == ruleID {
-				rule = &cfg.AutoSync.Rules[i]
-				break
+		if fileRule != nil {
+			rule = fileRule
+		} else {
+			ruleID := strings.TrimPrefix(profileKey, "rule:")
+			cfg := s.Core.Config.Get()
+			for i := range cfg.AutoSync.Rules {
+				if cfg.AutoSync.Rules[i].ID == ruleID {
+					rule = &cfg.AutoSync.Rules[i]
+					break
+				}
 			}
 		}
 		if rule == nil {

@@ -2,6 +2,7 @@ package api
 
 import (
 	"clonarr/internal/core"
+	"encoding/json"
 	"net/http"
 	"strings"
 )
@@ -109,4 +110,239 @@ func (s *Server) builderStartFromRule(app, id string, ad *core.AppData) (core.Im
 		ep.Name = name
 	}
 	return core.BuilderStartFromResult(ep, app, scoreSet, baseTrashID, "rule:"+rule.ID, roles), 0, ""
+}
+
+// builderFileStart is the answer to a start from a file: the profile to
+// open, and the formats in the file that are not known here and were left
+// out, by name.
+type builderFileStart struct {
+	Profile core.ImportedProfile `json:"profile"`
+	Dropped []string             `json:"dropped,omitempty"`
+}
+
+// handleBuilderStartFile makes a builder profile from a file: a sync-rule
+// export or Scoring Sandbox share, a TRaSH-Guides quality profile, or a
+// Clonarr profile export. Nothing is saved.
+//
+//	POST /api/builder/{app}/start-file
+//	body: { content: "<file text>" }
+func (s *Server) handleBuilderStartFile(w http.ResponseWriter, r *http.Request) {
+	app := r.PathValue("app")
+	if app != "radarr" && app != "sonarr" {
+		writeError(w, 400, "app must be 'radarr' or 'sonarr'")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, 400, "invalid request body")
+		return
+	}
+	content := strings.TrimSpace(req.Content)
+	if content == "" {
+		writeError(w, 400, "Paste or upload a file first.")
+		return
+	}
+	if !strings.HasPrefix(content, "{") {
+		writeError(w, 400, "The Profile Builder starts from JSON files: a sync rule export, a Scoring Sandbox share or a profile file. Import a Recyclarr config with Import on this page first, then start from it under Your profiles.")
+		return
+	}
+	var probe struct {
+		ClonarrExport string `json:"clonarrExport"`
+	}
+	if err := json.Unmarshal([]byte(content), &probe); err != nil {
+		writeError(w, 400, "This is not valid JSON.")
+		return
+	}
+	ad := s.Core.Trash.GetAppData(app)
+	if probe.ClonarrExport == core.SyncRuleExportMarker {
+		res, status, msg := s.builderStartFromRuleFile(app, []byte(content), ad)
+		if status != 0 {
+			writeError(w, status, msg)
+			return
+		}
+		writeJSON(w, res)
+		return
+	}
+
+	snap := s.Core.Trash.Snapshot()
+	trashData := map[string]*core.AppData{
+		"radarr": core.SnapshotAppData(snap, "radarr"),
+		"sonarr": core.SnapshotAppData(snap, "sonarr"),
+	}
+	p, err := core.ParseProfileJSON([]byte(content), app, ad, trashData)
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	if p.AppType != "" && p.AppType != app {
+		writeError(w, 400, "This file is for "+appLabel(p.AppType)+". Open the Profile Builder on "+appLabel(p.AppType)+" to start from it.")
+		return
+	}
+	p.AppType = app
+	if ad != nil {
+		for id := range p.FormatItems {
+			if cf, ok := ad.CustomFormats[id]; ok {
+				if p.FormatComments == nil {
+					p.FormatComments = map[string]string{}
+				}
+				p.FormatComments[id] = cf.Name
+			}
+		}
+	}
+	out := core.BuilderStartFromProfile(ad, *p)
+	out.ID = ""
+	out.Source = "custom"
+	out.ImportedAt = ""
+	out.Builder.StartedFrom = "file"
+	writeJSON(w, builderFileStart{Profile: out})
+}
+
+// builderStartFromRuleFile makes a builder profile from a sync-rule export
+// or a Scoring Sandbox share. A file that carries the whole profile starts
+// from it; one that only holds the rule is applied to the TRaSH profile it
+// is built on, the same way a saved rule is. Custom formats in the file are
+// matched to yours by name; ones you do not have are left out and listed.
+func (s *Server) builderStartFromRuleFile(app string, content []byte, ad *core.AppData) (builderFileStart, int, string) {
+	var exp core.SyncRuleExport
+	if err := json.Unmarshal(content, &exp); err != nil {
+		return builderFileStart{}, 400, "This sync rule file could not be read: " + err.Error()
+	}
+	if exp.App != app {
+		return builderFileStart{}, 400, "This file is for " + appLabel(exp.App) + ". Open the Profile Builder on " + appLabel(exp.App) + " to start from it."
+	}
+
+	// Custom formats: the file's ids are local to where it was made.
+	localByName := map[string]string{}
+	customByID := make(map[string]core.CustomCF)
+	for _, cf := range s.Core.CustomCFs.List(app) {
+		customByID[cf.ID] = cf
+		localByName[strings.ToLower(strings.TrimSpace(cf.Name))] = cf.ID
+	}
+	remap := map[string]string{}
+	var dropped []string
+	for _, cf := range exp.CustomFormats {
+		if id, ok := localByName[strings.ToLower(strings.TrimSpace(cf.Name))]; ok {
+			remap[cf.ID] = id
+		}
+	}
+	known := func(id string) bool {
+		if strings.HasPrefix(id, "custom:") {
+			_, ok := customByID[id]
+			return ok
+		}
+		if ad == nil {
+			return false
+		}
+		_, ok := ad.CustomFormats[id]
+		return ok
+	}
+	namer := formatNamer(ad, customByID)
+
+	// Roles and score set come from the TRaSH profile it is built on, when
+	// that profile is here.
+	var roles *core.BuilderData
+	var trashBase *core.TrashQualityProfile
+	scoreSet, baseTrashID := "", exp.BaseProfile.TrashID
+	if baseTrashID != "" && ad != nil {
+		for _, tp := range ad.Profiles {
+			if tp.TrashID == baseTrashID {
+				trashBase = tp
+				break
+			}
+		}
+		if trashBase != nil {
+			if start, err := core.BuilderStartFromTrash(ad, app, baseTrashID); err == nil {
+				roles, scoreSet = start.Builder, start.ScoreSet
+			}
+		}
+	}
+
+	name := strings.TrimSpace(exp.ProfileName)
+	if exp.Profile != nil {
+		if err := core.ValidateExportProfile(exp.Profile); err != nil {
+			return builderFileStart{}, 400, err.Error()
+		}
+		prof, drop := core.ImportedProfileFromExport(exp.Profile, app, remap, known)
+		dropped = append(dropped, drop...)
+		ep := &core.ExportProfile{
+			Name: exp.Profile.Name, UpgradeAllowed: prof.UpgradeAllowed, Cutoff: prof.Cutoff,
+			CutoffScore: prof.CutoffScore, MinFormatScore: prof.MinFormatScore,
+			MinUpgradeFormatScore: prof.MinUpgradeFormatScore, Language: prof.Language,
+			Qualities: prof.Qualities, FormatItems: prof.FormatItems, FormatNames: prof.FormatComments,
+		}
+		if name != "" {
+			ep.Name = name
+		}
+		if trashBase == nil {
+			baseTrashID = ""
+		}
+		return builderFileStart{Profile: core.BuilderStartFromResult(ep, app, scoreSet, baseTrashID, "file", roles), Dropped: dropped}, 0, ""
+	}
+
+	// Only the rule: apply it to its TRaSH profile.
+	if trashBase == nil {
+		return builderFileStart{}, 404, "The TRaSH profile this file is built on is not in your TRaSH-Guides data. Pull TRaSH-Guides data and try again."
+	}
+	mapIDs := func(ids []string) []string {
+		var out []string
+		for _, id := range ids {
+			local := id
+			if strings.HasPrefix(id, "custom:") {
+				local = remap[id]
+			}
+			if local == "" || !known(local) {
+				n := exp.Rule.FormatNames[id]
+				if n == "" {
+					n = id
+				}
+				dropped = append(dropped, n)
+				continue
+			}
+			out = append(out, local)
+		}
+		return out
+	}
+	rule := core.AutoSyncRule{
+		ProfileSource:    "trash",
+		TrashProfileID:   baseTrashID,
+		SelectedCFs:      mapIDs(core.UniqueIDs(exp.Rule.SelectedCFs)),
+		ExcludedCFs:      core.UniqueIDs(exp.Rule.ExcludedCFs),
+		QualityOverrides: exp.Rule.QualityOverrides,
+		QualityStructure: exp.Rule.QualityStructure,
+		Overrides:        exp.Rule.Overrides,
+	}
+	if len(exp.Rule.ScoreOverrides) > 0 {
+		rule.ScoreOverrides = map[string]int{}
+		for id, sc := range exp.Rule.ScoreOverrides {
+			local := id
+			if strings.HasPrefix(id, "custom:") {
+				local = remap[id]
+			}
+			if local != "" {
+				rule.ScoreOverrides[local] = sc
+			}
+		}
+	}
+	formats := s.ruleScoredFormats(app, &rule)
+	if len(formats) == 0 {
+		return builderFileStart{}, 422, "Could not work out the formats this file syncs."
+	}
+	ep := core.BuildExportProfile(core.ProfileBaseFromTrash(trashBase), &rule, nil, formats, namer)
+	if name != "" {
+		ep.Name = name
+	}
+	return builderFileStart{Profile: core.BuilderStartFromResult(ep, app, scoreSet, baseTrashID, "file", roles), Dropped: dropped}, 0, ""
+}
+
+func appLabel(app string) string {
+	switch app {
+	case "radarr":
+		return "Radarr"
+	case "sonarr":
+		return "Sonarr"
+	}
+	return "another app"
 }

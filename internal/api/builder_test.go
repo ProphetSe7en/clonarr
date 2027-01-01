@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"clonarr/internal/core"
 	"encoding/json"
 	"net/http"
@@ -158,6 +159,110 @@ func TestHandleBuilderStart(t *testing.T) {
 	} {
 		if code, _ := builderStart(t, s, c.app, c.from); code == 200 {
 			t.Errorf("%s %s: status 200, want an error", c.app, c.from)
+		}
+	}
+}
+
+func builderStartFile(t *testing.T, s *Server, app, content string) (int, builderFileStart, string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"content": content})
+	r := httptest.NewRequest(http.MethodPost, "/api/builder/"+app+"/start-file", bytes.NewReader(body))
+	r.SetPathValue("app", app)
+	w := httptest.NewRecorder()
+	s.handleBuilderStartFile(w, r)
+	var res builderFileStart
+	if w.Code == http.StatusOK {
+		if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return w.Code, res, w.Body.String()
+}
+
+func TestHandleBuilderStartFile(t *testing.T) {
+	s, _ := builderStartApp(t)
+
+	// The rule's own export starts the same profile as the rule does.
+	rr := httptest.NewRequest(http.MethodGet, "/api/auto-sync/rules/r1/export", nil)
+	rr.SetPathValue("id", "r1")
+	rw := httptest.NewRecorder()
+	s.handleExportRule(rw, rr)
+	if rw.Code != 200 {
+		t.Fatalf("export: status %d %s", rw.Code, rw.Body.String())
+	}
+	ruleFile := rw.Body.String()
+	_, fromRule := builderStart(t, s, "sonarr", "rule:r1")
+
+	code, res, body := builderStartFile(t, s, "sonarr", ruleFile)
+	if code != 200 {
+		t.Fatalf("rule file: status %d %s", code, body)
+	}
+	p := res.Profile
+	if len(p.FormatItems) != len(fromRule.FormatItems) {
+		t.Errorf("rule file: formats = %v, want %v", p.FormatItems, fromRule.FormatItems)
+	}
+	for id, sc := range fromRule.FormatItems {
+		if p.FormatItems[id] != sc {
+			t.Errorf("rule file: %s score %d, want %d", id, p.FormatItems[id], sc)
+		}
+	}
+	if p.Name != "My SQP" || p.ID != "" || p.Source != "custom" || p.Builder.StartedFrom != "file" || p.Builder.Roles[bsCFD].Role != core.BuilderRoleGroup {
+		t.Errorf("rule file: name %q id %q source %q builder %+v", p.Name, p.ID, p.Source, p.Builder)
+	}
+	if err := core.ValidateBuilder(&p); err != nil {
+		t.Errorf("rule file: start does not validate: %v", err)
+	}
+
+	// A file with the whole profile: it is used as it is, and a custom
+	// format this install does not have is left out and named.
+	var exp core.SyncRuleExport
+	if err := json.Unmarshal([]byte(ruleFile), &exp); err != nil {
+		t.Fatal(err)
+	}
+	exp.BaseProfile = core.ExportBaseProfile{Source: "imported", Name: "Shared"}
+	exp.Profile = &core.ExportProfile{
+		Name: "Shared", UpgradeAllowed: true, Cutoff: "WEB 1080p", CutoffScore: 10000,
+		Qualities:   []core.QualityItem{{Name: "WEB 1080p", Allowed: true, Items: []string{"WEBRip-1080p", "WEBDL-1080p"}}},
+		FormatItems: map[string]int{bsCFA: 11, bsCFC: 22, "custom:x1": 5},
+		FormatNames: map[string]string{bsCFA: "Format A", bsCFC: "Format C", "custom:x1": "Not Here"},
+	}
+	exp.CustomFormats = []core.CustomCF{{ID: "custom:x1", Name: "Not Here", AppType: "sonarr"}}
+	whole, _ := json.Marshal(exp)
+	code, res, body = builderStartFile(t, s, "sonarr", string(whole))
+	if code != 200 {
+		t.Fatalf("whole profile: status %d %s", code, body)
+	}
+	p = res.Profile
+	if len(p.FormatItems) != 2 || p.FormatItems[bsCFA] != 11 || p.FormatItems[bsCFC] != 22 {
+		t.Errorf("whole profile: formats = %v", p.FormatItems)
+	}
+	if len(res.Dropped) != 1 || res.Dropped[0] != "Not Here" {
+		t.Errorf("whole profile: dropped = %v, want [Not Here]", res.Dropped)
+	}
+	if p.Name != "My SQP" || p.TrashProfileID != "" {
+		t.Errorf("whole profile: name %q base %q", p.Name, p.TrashProfileID)
+	}
+
+	// A TRaSH-Guides profile file.
+	trashFile := `{"trash_id":"` + bsProfile + `","name":"WEB-1080p","upgradeAllowed":true,"cutoff":"WEB 1080p","minFormatScore":0,"cutoffFormatScore":10000,"items":[{"name":"WEB 1080p","allowed":true,"items":["WEBRip-1080p","WEBDL-1080p"]}],"formatItems":{"Format A":"` + bsCFA + `"}}`
+	code, res, body = builderStartFile(t, s, "sonarr", trashFile)
+	if code != 200 {
+		t.Fatalf("trash file: status %d %s", code, body)
+	}
+	if _, ok := res.Profile.FormatItems[bsCFA]; !ok || res.Profile.Builder.StartedFrom != "file" || res.Profile.ID != "" || res.Profile.Source != "custom" {
+		t.Errorf("trash file: profile %+v", res.Profile)
+	}
+
+	for _, c := range []struct{ app, content string }{
+		{"radarr", ruleFile},             // the file is for Sonarr
+		{"sonarr", "sonarr:\n  main:\n"}, // Recyclarr YAML
+		{"sonarr", "{not json"},
+		{"sonarr", ""},
+		{"sonarr", `{"specifications":[]}`}, // a custom format
+		{"lidarr", ruleFile},
+	} {
+		if code, _, _ := builderStartFile(t, s, c.app, c.content); code == 200 {
+			t.Errorf("%s %.20q: status 200, want an error", c.app, c.content)
 		}
 	}
 }
