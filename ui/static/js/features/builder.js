@@ -330,6 +330,23 @@ export default {
         .sort((a, b) => pos(a.trashId) - pos(b.trashId) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
     },
 
+    // The order the profile's own formats are written in (formatItems in the
+    // guide file). Moves an on format one place up (-1) or down (+1) among
+    // the on formats and pins the whole list, so the order is saved.
+    bldMoveOrder(id, dir) {
+      const b = this.bldProfile.builder;
+      const list = this.bldProfileFormats().filter(cf => this.bldOn(cf.trashId)).map(cf => cf.trashId);
+      const i = list.indexOf(id), j = i + dir;
+      if (i < 0 || j < 0 || j >= list.length) return;
+      [list[i], list[j]] = [list[j], list[i]];
+      for (const fid of list) if (!b.roles[fid]) b.roles[fid] = { role: 'formatItem' };
+      b.formatItemsOrder = list;
+    },
+
+    bldOrderPos(id) {
+      return this.bldProfileFormats().filter(cf => this.bldOn(cf.trashId)).findIndex(cf => cf.trashId === id);
+    },
+
     // Groups in this profile, in the catalog's order: included ones, and any
     // group a format in the profile has as its place. Formats that are the
     // profile's own are listed once, under Profile formats, not in a group.

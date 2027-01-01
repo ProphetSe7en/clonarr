@@ -244,6 +244,16 @@
                         @mouseenter="if (cf.description) showCFTooltip($event, buildCFInfoHTML(cf, bldApp))"
                         @mouseleave="hideCFTooltip()"></span>
                   <span class="sp-cf-recommended" x-show="cf._unknown" x-tt="'Not in the TRaSH-Guides data or your own custom formats. It is kept as it is.'">not found</span>
+                  <template x-if="bldTrashMode() && bldOn(cf.trashId)">
+                    <span style="display:inline-flex;gap:2px;margin-left:6px">
+                      <button type="button" class="btn btn-sm" style="font-size:11px;padding:0 5px;line-height:16px"
+                              :disabled="bldOrderPos(cf.trashId) === 0" @click="bldMoveOrder(cf.trashId, -1)"
+                              :aria-label="'Move ' + cf.name + ' up'" x-tt="'Move up in formatItems (the order in the guide file)'">&#9650;</button>
+                      <button type="button" class="btn btn-sm" style="font-size:11px;padding:0 5px;line-height:16px"
+                              :disabled="bldOrderPos(cf.trashId) === bldProfileFormats().filter(c => bldOn(c.trashId)).length - 1" @click="bldMoveOrder(cf.trashId, 1)"
+                              :aria-label="'Move ' + cf.name + ' down'" x-tt="'Move down in formatItems'">&#9660;</button>
+                    </span>
+                  </template>
                   <template x-if="bldTrashMode() && bldOn(cf.trashId) && bldCatalogGroupOf(cf.trashId)">
                     <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 6px;margin-left:6px"
                             @click="bldMoveToGroup(cf.trashId)"
