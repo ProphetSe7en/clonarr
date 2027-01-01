@@ -1,5 +1,24 @@
 # Changelog
 
+## v3.9.1
+
+Fixes for sharing profiles with Import sync rule, and every import dialog now tells you where a file belongs.
+
+### Improved
+
+- **An exported or shared sync rule keeps its name.** The file carries the name the profile has in Radarr or Sonarr. The download is named after it, and **Import sync rule** offers that name for the new profile instead of the name of the TRaSH-Guides profile it is built on.
+- **Every import dialog recognises the file you give it.** If the file belongs somewhere else, for example a sync rule pasted into Profile Builder's Import, the dialog says what it is and where it goes, with a button that opens the right place with the file filled in. Each import dialog also has a short line saying what it is for.
+- **Getting Started has a "Sharing and importing files" section** that lists which file is imported where.
+
+### Changed
+
+- **Renamed:** Import & Compare is now **Compare and adopt**, and the Scoring Sandbox's Share / Import config is now **Share / Load for testing**.
+
+### Fixed
+
+- **Turning a format back on in a group the rule had switched off now sticks.** When a rule left out every format of a group that is on by default (for example Golden Rule HD on WEB-1080p), turning one back on in the Profile Editor showed it as on, but Apply saved it as still left out, so sync and Export kept it off. This affected pick-one groups such as Golden Rule HD and UHD, and required formats turned back on with the lock. Open the rule, turn the format on again and Apply.
+- **Sync rules list each format once.** A rule could list the same format more than once, in the saved rule and in exported files, and the Excluded CFs count on the rule counted it twice. What syncs does not change.
+
 ## v3.9.0
 
 Backup & Restore is rebuilt: Clonarr now keeps backups of each Radarr and Sonarr instance and of itself on disk, on a schedule, and restores them with a preview of what changes. Clonarr also fetches the TRaSH guides on older kernels, such as many Synology models.
