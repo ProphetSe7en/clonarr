@@ -561,8 +561,17 @@ export default {
       return [...names];
     },
 
-    // The cf-group a format belongs to in the guide, if any.
-    bldCatalogGroupOf(id) { return this.bldIndex?.[id]?.groupId || ''; },
+    // The group this profile takes part in that has the format, if any: where
+    // "To group" puts it. A group the profile is not in is added with Add group
+    // first.
+    bldCatalogGroupOf(id) {
+      const groups = this.bldProfile?.builder?.groups || {};
+      for (const [gid, g] of Object.entries(groups)) {
+        if (!g.included) continue;
+        if ((this.bldGroupIndex?.[gid]?.cfs || []).some(c => c.trashId === id)) return gid;
+      }
+      return '';
+    },
 
     bldGroupName(groupId) {
       const g = this.bldGroupIndex?.[groupId];
