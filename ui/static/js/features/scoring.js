@@ -598,6 +598,10 @@ export default {
     sandboxSaveToProfile(appType) {
       const p = this.sandboxBuilderProfile(appType);
       if (!p) return;
+      if (this.bldOpen && this.bldEditId === p.id && this.bldDirty?.()) {
+        this.showToast('This profile is open in the Profile Builder with changes that are not saved. Save or close it there first.', 'warning', 9000);
+        return;
+      }
       const e = this.sandboxEditsFor(appType);
       const n = e.excluded.length + e.added.length + Object.keys(e.scores).filter(k => !e.added.includes(k)).length + (e.minScore != null ? 1 : 0);
       if (!n) { this.showToast('No changes to save.', 'info'); return; }
@@ -620,13 +624,24 @@ export default {
         if (!p?.builder) { this.showToast('The profile is gone.', 'error', 8000); return; }
         p.formatItems = p.formatItems || {};
         p.formatComments = p.formatComments || {};
-        for (const k of e.excluded) { delete p.formatItems[k]; delete p.formatComments[k]; }
-        for (const k of e.added) {
-          p.formatItems[k] = sb.editScores[k] ?? (sb._addedCFDefaults || {})[k] ?? 0;
-          const name = (sb._addedCFNames || {})[k];
+        p.builder.roles = p.builder.roles || {};
+        // A format new to the profile is one of its own formats
+        // (formatItems in the guide's model); the builder can move it to a
+        // group later.
+        const addOwn = (k, score, name) => {
+          p.formatItems[k] = score;
           if (name) p.formatComments[k] = name;
+          if (!p.builder.roles[k]) p.builder.roles[k] = { role: 'formatItem' };
+        };
+        for (const k of e.excluded) { delete p.formatItems[k]; delete p.formatComments[k]; }
+        for (const k of e.added) addOwn(k, sb.editScores[k] ?? (sb._addedCFDefaults || {})[k] ?? 0, (sb._addedCFNames || {})[k]);
+        // Scores from a loaded shared file can be for formats the profile
+        // does not have yet (its language formats): those are on too, as
+        // Share treats them.
+        for (const [k, v] of Object.entries(e.scores)) {
+          if (k in p.formatItems) p.formatItems[k] = v;
+          else addOwn(k, v, (sb._addedCFNames || {})[k]);
         }
-        for (const [k, v] of Object.entries(e.scores)) if (k in p.formatItems) p.formatItems[k] = v;
         if (e.minScore != null) p.minFormatScore = e.minScore;
         const r = await fetch('/api/custom-profiles/' + id, {
           method: 'PUT',
@@ -636,6 +651,10 @@ export default {
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { this.showToast(d.error || 'Save failed.', 'error', 8000); return; }
         await this.loadImportedProfiles(appType);
+        delete this._profileScoreCache[appType + ':' + sb.profileKey];
+        // A Profile Builder open on this profile (with nothing unsaved) shows
+        // the old scores: close it so a later Save there cannot undo these.
+        if (this.bldOpen && this.bldEditId === id) this.closeBuilder(true);
         // The profile now holds the changes: start the editor from it.
         const store = this._sandboxReadEditsStore(appType);
         delete store[sb.profileKey];
