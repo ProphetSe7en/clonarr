@@ -1,5 +1,48 @@
 # Changelog
 
+## v3.9.0
+
+Backup & Restore is rebuilt: Clonarr now keeps backups of each Radarr and Sonarr instance and of itself on disk, on a schedule, and restores them with a preview of what changes. Clonarr also fetches the TRaSH guides on older kernels, such as many Synology models.
+
+### New: Backup & Restore
+
+**Tools > Maintenance > Backup & Restore** lists each Radarr and Sonarr instance and Clonarr itself as a row, with its backups saved in `/config/backups`.
+
+- **What an instance backup holds:** quality profiles, custom formats, naming, quality sizes, and Clonarr's sync rules for those profiles. Movies, series, indexers and the other Arr settings are not in it; Radarr's and Sonarr's own backup covers those.
+- **Backup now** on a row saves one at once. You can also download a backup, or upload one to restore.
+- **Schedule:** one schedule for every instance, every 24 hours at 03:00 unless you change it. Untick **Scheduled** on a row to leave it out. A backup that holds the same as the newest one is not saved again, so the backups you keep are different versions, not one per day.
+- **Keep** decides how many are kept, 10 by default. Scheduled backups, backups taken by hand and backups taken before a restore are counted apart, so one kind never pushes out another.
+- **Notifications:** turn on **Scheduled backup failed** or **Scheduled backup saved** for a notification agent. Agents that already tell you about failed syncs get **Scheduled backup failed** turned on.
+
+### New: Restore with a preview
+
+- **Restore** on a row lists every profile and custom format, plus naming and quality sizes, with what differs from the instance now. Items that are the same are not ticked, and nothing is removed unless you ask for it.
+- **Copy between instances:** a backup of one instance can be restored to another instance of the same app.
+- **Profiles a sync rule manages** can be restored **with its sync rule** (synced on today's guide) or **exactly as in the backup** (auto-sync for the rule is turned off, so the next sync does not change it back).
+- **Undo:** every restore first saves a backup of the instance as it is, marked **Before a restore**. Restoring it puts the instance and its sync rules back as they were.
+- **Restore Clonarr:** shows each part (settings, instances and sync rules, own custom formats, imported profiles, Upgrade Search and rename settings, Scoring Sandbox) with what it changes. Your login, trusted networks and proxies, and URL base stay as they are.
+
+### Improved
+
+- **Scoring Sandbox: share your edited scores as a sync rule.** On a profile built on a TRaSH profile, **Share / Import config** now gives the same file as **Export sync rule**. Use **Import sync rule** on Profiles to make it a profile in Radarr or Sonarr; formats you did not change keep following the guide, and your own custom formats travel with it. The file also carries the whole edited profile, so it works for a profile that is not built on a TRaSH profile, or one the other person does not have (a profile still being tried out, for example): **Import sync rule** then saves it as an imported profile with your scores, ready for **Create New**. The sandbox loads these files and sync rules exported from Profiles, as well as score configs saved earlier (those load as changes to their profile, so sharing them again gives the new file). Download and upload buttons added.
+- **Import sync rule can update a profile you already have.** After importing, **Apply & Sync** offers **Create a new profile** or **Update an existing profile** in Radarr or Sonarr. Updating replaces that profile's sync rule with the imported one, after a confirm that says so; auto-sync stays as it was.
+- **Scoring Sandbox keeps your Score Editor changes** in the browser, per profile, together with the profile you scored against, so a reload or an update no longer loses them. Close Editor or Reset clears them.
+- **Automatic rename can do the whole library in one run.** Turn on **Whole library** and a run goes on in batches of **Per run** until everything that is safe to rename is done, instead of leaving the rest for the next scheduled run. Items are still renamed one at a time, and **Stop** ends the run after the item it is on.
+- **Overview: the Upgrade Search card shows how many were upgraded this turn,** counting the items whose Upgrade Search grab was imported.
+
+### Changed
+
+- **Backup and Restore are no longer browser downloads only.** Backups are saved in `/config/backups` and listed on the page. Backups downloaded from earlier versions can still be uploaded and restored.
+
+### Fixed
+
+- **Fresh installs on older kernels can fetch the TRaSH guides** (#109, thanks @gitrulez). On Linux 3.10, used by many Synology models, the first fetch failed with "unable to get random bytes for temporary file", and Clonarr had no guide data.
+- **Copy buttons work over plain HTTP.** In Export and other dialogs, Copy said Copied but nothing reached the clipboard. Copy now works there, and says so when the browser blocks it.
+- **Export sync rule works for a profile not built on a TRaSH profile.** Importing such a file in another Clonarr failed with "This export has no base TRaSH-Guides profile". The file now carries the whole profile, and **Import sync rule** saves it as an imported profile, ready for **Create New**.
+- **Profile Editor shows every format a TRaSH profile always syncs.** When a format from the profile's own list also sat in an optional group that is off, the editor and the profile overview showed it only inside that group, as off, although it was synced. For example CR (score 6) and other streaming services in the Sonarr profile [Anime] Remux-1080p, and MULTi in the French profiles. They now show as required with their score. What is synced is unchanged.
+- **Profile Editor on imported profiles shows and syncs what the profile holds.** Some formats of an imported profile showed as off although they synced, and **Apply & Sync** or **Create New** also added the guide's group formats the profile does not have, often dozens with TRaSH scores. The editor now shows exactly the profile's formats with its own scores, and syncs those plus what you turn on, minus what you turn off. A sync rule saved from an imported profile with an earlier version can still hold those extra formats: open the profile, check it, and **Apply & Sync** again.
+- **Overview: the Upgrade Search card shows the last run after a restart.** Before, Last run, Searched and Grabbed were empty until the next run.
+
 ## v3.8.0
 
 Upgrade Search and rename now show every Radarr or Sonarr instance on one page, with Search all now, Rename all and copying settings between instances. Upgrade Search gets a title filter, a Sonarr season threshold, hours to leave alone and a way to search files the profile does not allow first. The one-page layout and several of these options follow dweagle's [Posterflow](https://github.com/dweagle/posterflow). Thanks @dweagle.
