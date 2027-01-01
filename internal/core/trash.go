@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
@@ -380,6 +381,22 @@ func (ts *TrashStore) SetPullError(err string) {
 func (ts *TrashStore) CurrentCommit() string {
 	snap := ts.Snapshot()
 	return snap.CommitHash
+}
+
+// WithGuideFiles runs fn with the guide's docs/json/<app> folder (the
+// Local Source folder when that is on), holding the repo lock so a pull
+// cannot change the files while fn reads them.
+func (ts *TrashStore) WithGuideFiles(app string, fn func(fsys fs.FS) error) error {
+	if app != "radarr" && app != "sonarr" {
+		return fmt.Errorf("unknown app %q", app)
+	}
+	ts.repoMu.RLock()
+	defer ts.repoMu.RUnlock()
+	src := ts.sourceDir()
+	if src == "" {
+		return fmt.Errorf("no TRaSH-Guides data yet")
+	}
+	return fn(os.DirFS(filepath.Join(src, "docs", "json", app)))
 }
 
 // DataDir returns the path to the TRaSH repo clone directory.

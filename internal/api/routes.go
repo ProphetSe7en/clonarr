@@ -90,6 +90,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/custom-profiles/{id}", s.handleUpdateCustomProfile)
 	mux.HandleFunc("GET /api/builder/{app}/start", s.handleBuilderStart)
 	mux.HandleFunc("POST /api/builder/{app}/start-file", s.handleBuilderStartFile)
+	mux.HandleFunc("POST /api/builder/{app}/trash-export", s.handleBuilderTrashExport)
 
 	// Custom CFs
 	mux.HandleFunc("GET /api/custom-cfs/{app}", s.handleListCustomCFs)

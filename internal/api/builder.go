@@ -1,8 +1,12 @@
 package api
 
 import (
+	"archive/zip"
+	"bytes"
 	"clonarr/internal/core"
 	"encoding/json"
+	"io"
+	"io/fs"
 	"net/http"
 	"sort"
 	"strings"
@@ -441,4 +445,72 @@ func appLabel(app string) string {
 		return "Sonarr"
 	}
 	return "another app"
+}
+
+// handleBuilderTrashExport makes the TRaSH-Guides files for a saved
+// Profile Builder profile. With ?zip=1 it answers a zip to unpack at the
+// root of a guide checkout; otherwise the files and the check report as
+// JSON. Only with the TRaSH-Guides fields on (CLONARR_DEV_FEATURES and
+// Show TRaSH schema fields).
+func (s *Server) handleBuilderTrashExport(w http.ResponseWriter, r *http.Request) {
+	app := r.PathValue("app")
+	if app != "radarr" && app != "sonarr" {
+		writeError(w, 400, "app must be 'radarr' or 'sonarr'")
+		return
+	}
+	if !s.Core.DevFeatures || !s.Core.Config.Get().TrashSchemaFields {
+		writeError(w, 403, "Export for TRaSH-Guides needs the TRaSH-Guides fields turned on")
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil || req.ID == "" {
+		writeError(w, 400, "Send the id of a saved profile")
+		return
+	}
+	p, ok := s.Core.Profiles.Get(req.ID)
+	if !ok || p.AppType != app {
+		writeError(w, 404, "Profile not found")
+		return
+	}
+	ad := s.Core.Trash.GetAppData(app)
+	var exp *core.TrashExport
+	err := s.Core.Trash.WithGuideFiles(app, func(fsys fs.FS) error {
+		var err error
+		exp, err = core.BuildTrashExport(&p, ad, fsys, s.Core.Trash.CurrentCommit())
+		return err
+	})
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	if r.URL.Query().Get("zip") != "1" {
+		writeJSON(w, exp)
+		return
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, f := range exp.Files {
+		fw, err := zw.Create(f.Path)
+		if err != nil {
+			writeError(w, 500, "Could not make the zip")
+			return
+		}
+		if _, err := fw.Write([]byte(f.Content)); err != nil {
+			writeError(w, 500, "Could not make the zip")
+			return
+		}
+	}
+	if err := zw.Close(); err != nil {
+		writeError(w, 500, "Could not make the zip")
+		return
+	}
+	name := core.GuideSlug(p.Name)
+	if name == "" {
+		name = "profile"
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="trash-guides-`+name+`.zip"`)
+	_, _ = w.Write(buf.Bytes())
 }
