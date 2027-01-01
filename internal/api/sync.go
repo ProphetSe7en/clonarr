@@ -548,8 +548,8 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 				cfg.AutoSync.Rules[i].ProfileSource = newSource
 				cfg.AutoSync.Rules[i].TrashProfileID = req.ProfileTrashID
 				cfg.AutoSync.Rules[i].ImportedProfileID = req.ImportedProfileID
-				cfg.AutoSync.Rules[i].SelectedCFs = req.SelectedCFs
-				cfg.AutoSync.Rules[i].ExcludedCFs = req.ExcludedCFs
+				cfg.AutoSync.Rules[i].SelectedCFs = core.UniqueIDs(req.SelectedCFs)
+				cfg.AutoSync.Rules[i].ExcludedCFs = core.UniqueIDs(req.ExcludedCFs)
 				cfg.AutoSync.Rules[i].ScoreOverrides = persistedScoreOverrides
 				cfg.AutoSync.Rules[i].QualityOverrides = req.QualityOverrides
 				cfg.AutoSync.Rules[i].QualityStructure = req.QualityStructure
@@ -680,8 +680,8 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 			TrashProfileID:       req.ProfileTrashID,
 			ImportedProfileID:    req.ImportedProfileID,
 			ArrProfileID:         arrID,
-			SelectedCFs:          req.SelectedCFs,
-			ExcludedCFs:          req.ExcludedCFs,
+			SelectedCFs:          core.UniqueIDs(req.SelectedCFs),
+			ExcludedCFs:          core.UniqueIDs(req.ExcludedCFs),
 			KeepArrCFIDs:         req.KeepArrCFIDs,
 			ScoreOverrides:       persistedScoreOverrides,
 			QualityOverrides:     req.QualityOverrides,

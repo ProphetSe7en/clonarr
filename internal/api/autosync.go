@@ -33,6 +33,10 @@ func autoSyncRuleEquivalent(a, b core.AutoSyncRule) bool {
 		// on its own changes nothing in Arr, so it must not light up the
 		// rule's "unsynced changes" indicator.
 		r.CustomizeEnabled = nil
+		// A repeated format id changes nothing in Arr; a rule stored with
+		// repeats must not read as changed once a save drops them.
+		r.SelectedCFs = core.UniqueIDs(r.SelectedCFs)
+		r.ExcludedCFs = core.UniqueIDs(r.ExcludedCFs)
 		return r
 	}
 	return reflect.DeepEqual(clear(a), clear(b))
@@ -158,6 +162,8 @@ func (s *Server) handleCreateAutoSyncRule(w http.ResponseWriter, r *http.Request
 	}
 
 	rule.ID = core.GenerateID()
+	rule.SelectedCFs = core.UniqueIDs(rule.SelectedCFs)
+	rule.ExcludedCFs = core.UniqueIDs(rule.ExcludedCFs)
 
 	// Check for duplicate inside Update callback to avoid TOCTOU race
 	var duplicate bool
@@ -259,6 +265,8 @@ func (s *Server) handleUpdateAutoSyncRule(w http.ResponseWriter, r *http.Request
 					// the disk's UpdatedAt so the indicator state survives.
 					rule.UpdatedAt = existing.UpdatedAt
 				}
+				rule.SelectedCFs = core.UniqueIDs(rule.SelectedCFs)
+				rule.ExcludedCFs = core.UniqueIDs(rule.ExcludedCFs)
 				// Frontend controls lastSyncError — passes current value or empty to clear
 				cfg.AutoSync.Rules[i] = rule
 				found = true

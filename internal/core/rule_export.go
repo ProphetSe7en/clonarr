@@ -312,8 +312,8 @@ func BuildSyncRuleExport(rule *AutoSyncRule, app, profileName, version string, c
 			Name:    profileName,
 		},
 		Rule: ExportedRule{
-			SelectedCFs:      rule.SelectedCFs,
-			ExcludedCFs:      rule.ExcludedCFs,
+			SelectedCFs:      UniqueIDs(rule.SelectedCFs),
+			ExcludedCFs:      UniqueIDs(rule.ExcludedCFs),
 			ScoreOverrides:   rule.ScoreOverrides,
 			QualityOverrides: rule.QualityOverrides,
 			QualityStructure: rule.QualityStructure,
@@ -444,6 +444,25 @@ func ApplySandboxEdits(rule AutoSyncRule, ed SandboxEdits) AutoSyncRule {
 	}
 	if len(out.ScoreOverrides) == 0 {
 		out.ScoreOverrides = nil
+	}
+	return out
+}
+
+// UniqueIDs returns ids with repeats removed, keeping the first of each
+// in order. A rule's format lists are sets (sync takes their union), so a
+// repeat changes nothing; this only keeps stored rules and shared files
+// tidy. It returns a new slice and never changes ids; nil stays nil.
+func UniqueIDs(ids []string) []string {
+	if ids == nil {
+		return nil
+	}
+	seen := make(map[string]bool, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
 	}
 	return out
 }
