@@ -1,0 +1,295 @@
+{{define "overlays/builder"}}
+  <!-- ==================== PROFILE BUILDER ====================
+       Its own screen (features/builder.js). Uses the Profile Editor's CSS
+       classes for the look, never its state or functions. -->
+  <div x-show="bldOpen && bldProfile && currentSection === 'advanced'" x-cloak>
+    <template x-if="bldProfile">
+    <div class="page">
+      <a class="back-link" @click="closeBuilder()">&larr; Back to Profile Builder</a>
+
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0 4px">
+        <input type="text" class="input" style="flex:1;min-width:220px;max-width:460px;font-size:16px;font-weight:600"
+               aria-label="Profile name" placeholder="Profile name"
+               x-model="bldProfile.name">
+        <span style="font-size:12px;color:var(--text-muted)" x-text="bldApp === 'radarr' ? 'Radarr' : 'Sonarr'"></span>
+        <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm" @click="bldTestInSandbox()" :disabled="bldSaving"
+                  x-tt="'Save, then score release titles against this profile in the Scoring Sandbox.'">Test in Scoring Sandbox</button>
+          <button type="button" class="btn btn-sm" @click="bldOpenSaveAs()" :disabled="bldSaving" x-show="bldEditId">Save as new</button>
+          <button type="button" class="btn btn-sm" style="background:var(--accent-blue-strong);color:var(--text-on-accent)"
+                  @click="bldSave()" :disabled="bldSaving">
+            <span x-show="bldSaving" class="spinner"></span>
+            <span x-text="bldEditId ? 'Save' : 'Save profile'"></span>
+          </button>
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;line-height:1.5">
+        <span x-show="bldStartedFromLabel()">Started from <span x-text="bldStartedFromLabel()"></span>. </span>
+        <span x-text="bldOnCount() + (bldOnCount() === 1 ? ' format on.' : ' formats on.')"></span>
+        <span x-show="bldDirty()" style="color:var(--accent-orange)"> Not saved.</span>
+      </div>
+      <div x-show="bldRulesUsing() > 0" x-cloak
+           style="margin-bottom:12px;padding:8px 12px;background:var(--fill-orange-soft);border:1px solid var(--accent-orange);border-radius:4px;font-size:12px;color:var(--text-primary);line-height:1.5">
+        <span x-text="bldRulesUsing() === 1 ? 'A sync rule uses this profile.' : bldRulesUsing() + ' sync rules use this profile.'"></span>
+        Saved changes reach Radarr or Sonarr at their next sync. Use Save as new to keep them apart.
+      </div>
+
+      <!-- Settings -->
+      <div class="sp-basics" style="margin-bottom:12px">
+        <div class="sp-basics-item">
+          <span class="sp-basics-lbl">Score set</span>
+          <select class="sp-basics-input" aria-label="Score set"
+                  x-effect="populateSelectField($el, bldScoreSets().map(s => ({ value: s, name: s })), bldProfile.scoreSet || 'default')"
+                  @change="bldChangeScoreSet($el.value)"></select>
+          <span class="sp-basics-help" x-tt="'The TRaSH-Guides score set a format gets its score from when it is turned on. Formats still on the old set\'s score follow a new set; scores you changed stay.'">?</span>
+        </div>
+        <div class="sp-basics-item">
+          <span class="sp-basics-lbl">Upgrades allowed</span>
+          <label class="toggle toggle-sm sp-basics-toggle" @click.stop>
+            <input type="checkbox" :checked="bldProfile.upgradeAllowed" @change="bldProfile.upgradeAllowed = $event.target.checked" aria-label="Upgrades allowed">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="sp-basics-item">
+          <span class="sp-basics-lbl">Cutoff</span>
+          <select class="sp-basics-input" aria-label="Cutoff"
+                  x-effect="populateSelectField($el, bldAllowedQualities().map(n => ({ value: n, name: n })), bldProfile.cutoff)"
+                  @change="bldProfile.cutoff = $el.value"></select>
+        </div>
+        <div class="sp-basics-item">
+          <span class="sp-basics-lbl">Min score</span>
+          <input type="number" class="sp-basics-input sp-basics-input-num" aria-label="Minimum custom format score"
+                 :value="bldProfile.minFormatScore" @change="bldProfile.minFormatScore = parseInt($el.value, 10) || 0">
+        </div>
+        <div class="sp-basics-item">
+          <span class="sp-basics-lbl">Min upgrade</span>
+          <input type="number" class="sp-basics-input sp-basics-input-num" aria-label="Minimum custom format score increment"
+                 :value="bldProfile.minUpgradeFormatScore" @change="bldProfile.minUpgradeFormatScore = Math.max(1, parseInt($el.value, 10) || 1)">
+        </div>
+        <div class="sp-basics-item">
+          <span class="sp-basics-lbl">Cutoff score</span>
+          <input type="number" class="sp-basics-input sp-basics-input-num" aria-label="Upgrade until custom format score"
+                 :value="bldProfile.cutoffScore" @change="bldProfile.cutoffScore = parseInt($el.value, 10) || 0">
+        </div>
+        <div class="sp-basics-item" x-show="bldApp === 'radarr'">
+          <span class="sp-basics-lbl">Language</span>
+          <select class="sp-basics-input" aria-label="Language"
+                  x-effect="populateSelectField($el, bldLanguages().map(l => ({ value: l.name, name: l.name })), bldProfile.language || 'Original')"
+                  @change="bldProfile.language = $el.value"></select>
+        </div>
+      </div>
+
+      <!-- Qualities -->
+      <div class="sp-ov-card" style="margin-bottom:12px" x-effect="pb.qualityItems; bldCheckCutoff()">
+        <div class="sp-ov-card-title">
+          Qualities
+          <span class="sp-ov-card-count" x-text="bldAllowedQualities().length + ' allowed'"></span>
+          <span style="margin-left:auto;display:flex;gap:8px;align-items:center">
+            <select class="sp-basics-input" aria-label="Start from a quality preset"
+                    @change="bldApplyPreset($el.value); $el.value = ''">
+              <option value="">Start from a preset…</option>
+              <template x-for="p in bldPresets" :key="p.id">
+                <option :value="p.id" x-text="p.name"></option>
+              </template>
+            </select>
+            <button type="button" class="btn btn-sm" @click="bldOpenQualityEditor()">Edit qualities</button>
+          </span>
+        </div>
+        <div style="font-size:12px;color:var(--text-body);line-height:1.5"
+             x-text="bldAllowedQualities().length ? bldAllowedQualities().join(', ') : 'No qualities allowed yet. Start from a preset or edit the qualities.'"></div>
+      </div>
+
+      <!-- Formats -->
+      <div class="sp-content sp-hide-cf-desc">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+          <h2 class="sp-content-title" style="margin:0">Formats</h2>
+          <input type="search" class="input" style="margin-left:auto;max-width:320px;font-size:13px"
+                 placeholder="Add formats or groups…" aria-label="Search formats and groups to add"
+                 x-model.debounce.200ms="bldSearch">
+        </div>
+
+        <!-- Search results: formats and groups not in the profile yet -->
+        <template x-if="(bldSearch || '').trim().length >= 2">
+          <div style="margin-bottom:16px;padding:10px 12px;background:var(--bg-page);border:1px solid var(--border-subtle);border-radius:6px"
+               x-data="{ get _r() { return bldSearchResults(); } }">
+            <div x-show="!_r.groups.length && !_r.formats.length" style="font-size:12px;color:var(--text-muted)">Nothing found that is not in the profile already.</div>
+            <template x-for="g in _r.groups" :key="'g' + g.groupTrashId">
+              <div style="display:flex;align-items:center;gap:10px;padding:5px 0;font-size:13px">
+                <span style="color:var(--text-muted)">Group</span>
+                <span x-text="g.name"></span>
+                <span style="color:var(--text-muted);font-size:12px" x-text="(g.cfs || []).length + ' formats'"></span>
+                <button type="button" class="btn btn-sm" style="margin-left:auto" @click="bldAddGroup(g.groupTrashId)">Add group</button>
+              </div>
+            </template>
+            <template x-for="f in _r.formats" :key="'f' + f.cf.trashId">
+              <div style="display:flex;align-items:center;gap:10px;padding:5px 0;font-size:13px">
+                <span x-text="f.cf.name"></span>
+                <span style="color:var(--text-muted);font-size:12px" x-text="f.groupName"></span>
+                <button type="button" class="btn btn-sm" style="margin-left:auto" @click="bldAddFormat(f.cf.trashId)">Add</button>
+              </div>
+            </template>
+          </div>
+        </template>
+
+        <!-- The profile's own formats -->
+        <div class="sp-group-block" x-show="bldProfileFormats().length">
+          <h2 class="sp-content-title">
+            <div class="sp-content-title-name">Profile formats</div>
+          </h2>
+          <div class="sp-cf-list">
+            <template x-for="cf in bldProfileFormats()" :key="cf.trashId">
+              <div class="sp-cf-row" :class="{ 'sp-cf-row-dimmed': !bldOn(cf.trashId) }">
+                <label class="toggle toggle-sm" @click.stop>
+                  <input type="checkbox" :checked="bldOn(cf.trashId)" @change="bldToggle(cf.trashId, '')" :aria-label="'Turn ' + cf.name + ' on or off'">
+                  <span class="slider"></span>
+                </label>
+                <div class="sp-cf-name">
+                  <span :class="{ 'sp-cf-name-has-tooltip': !!cf.description }" x-text="cf.name"
+                        @mouseenter="if (cf.description) showCFTooltip($event, buildCFInfoHTML(cf, bldApp))"
+                        @mouseleave="hideCFTooltip()"></span>
+                  <span class="sp-cf-recommended" x-show="cf._unknown" x-tt="'Not in the TRaSH-Guides data or your own custom formats. It is kept as it is.'">not found</span>
+                </div>
+                <div class="sp-cf-score-edit">
+                  <template x-if="bldOn(cf.trashId) && bldScore(cf.trashId) !== bldSetScore(cf.trashId) && !cf._unknown">
+                    <button class="sp-basics-reset sp-cf-score-reset" @click="bldResetScore(cf.trashId)"
+                            :aria-label="'Reset ' + cf.name + ' score'" x-tt="'Reset to ' + bldSetScore(cf.trashId)">&#8634;</button>
+                  </template>
+                  <input type="number" class="sp-cf-score-input" :aria-label="'Score for ' + cf.name"
+                         :value="bldScore(cf.trashId)" :disabled="!bldOn(cf.trashId)"
+                         :class="bldScore(cf.trashId) > 0 ? 'positive' : bldScore(cf.trashId) < 0 ? 'negative' : 'zero'"
+                         @change="bldSetFormatScore(cf.trashId, $el.value)">
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <!-- Groups in the profile -->
+        <template x-for="g in bldGroups()" :key="g.groupTrashId">
+          <div class="sp-group-block">
+            <h2 class="sp-content-title">
+              <div class="sp-content-title-name">
+                <span x-text="g.name"></span>
+                <span class="sp-group-badges"><span class="sp-badge" x-show="g.exclusive">pick one</span></span>
+                <span class="sp-ov-card-count" x-text="bldGroupOnCount(g) + ' of ' + (g.cfs || []).length + ' on'"></span>
+              </div>
+              <button type="button" class="btn btn-sm" @click="bldRemoveGroup(g.groupTrashId)"
+                      x-tt="'Take this group and its formats out of the profile.'">Remove group</button>
+            </h2>
+            <div class="sp-group-desc" x-show="g.trashDescription" x-html="sanitizeHTML(g.trashDescription || '')"></div>
+            <div class="sp-cf-list">
+              <template x-for="cf in (g.cfs || [])" :key="cf.trashId">
+                <div class="sp-cf-row" :class="{ 'sp-cf-row-dimmed': !bldOn(cf.trashId) }">
+                  <label class="toggle toggle-sm" @click.stop>
+                    <input type="checkbox" :checked="bldOn(cf.trashId)" @change="bldToggle(cf.trashId, g.groupTrashId)" :aria-label="'Turn ' + cf.name + ' on or off'">
+                    <span class="slider"></span>
+                  </label>
+                  <div class="sp-cf-name">
+                    <span :class="{ 'sp-cf-name-has-tooltip': !!cf.description }" x-text="cf.name"
+                          @mouseenter="if (cf.description) showCFTooltip($event, buildCFInfoHTML(cf, bldApp))"
+                          @mouseleave="hideCFTooltip()"></span>
+                    <span class="sp-cf-recommended" x-show="cf.required" x-tt="'Required in this group by TRaSH-Guides.'">required</span>
+                    <span class="sp-cf-recommended" x-show="!cf.required && cf.cfDefault" x-tt="'On by default in this group by TRaSH-Guides.'">default-on</span>
+                  </div>
+                  <div class="sp-cf-score-edit">
+                    <template x-if="bldOn(cf.trashId) && bldScore(cf.trashId) !== bldSetScore(cf.trashId)">
+                      <button class="sp-basics-reset sp-cf-score-reset" @click="bldResetScore(cf.trashId)"
+                              :aria-label="'Reset ' + cf.name + ' score'" x-tt="'Reset to ' + bldSetScore(cf.trashId)">&#8634;</button>
+                    </template>
+                    <input type="number" class="sp-cf-score-input" :aria-label="'Score for ' + cf.name"
+                           :value="bldScore(cf.trashId)" :disabled="!bldOn(cf.trashId)"
+                           :class="bldScore(cf.trashId) > 0 ? 'positive' : bldScore(cf.trashId) < 0 ? 'negative' : 'zero'"
+                           @change="bldSetFormatScore(cf.trashId, $el.value)">
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
+
+        <div x-show="!bldProfileFormats().length && !bldGroups().length" class="sp-ov-empty" style="font-size:13px;color:var(--text-muted);padding:12px 0">
+          No formats yet. Search above to add formats or whole groups.
+        </div>
+      </div>
+    </div>
+    </template>
+  </div>
+{{end}}
+
+{{define "modals/builder-dialogs"}}
+  <!-- Profile Builder: where a new profile starts -->
+  <template x-if="bldStart.show">
+  <div class="modal-overlay" @keydown.escape.window="bldStart.show = false">
+    <div class="modal" style="max-width:520px;padding:0" role="dialog" aria-modal="true" aria-labelledby="modal-title-bld-start" x-trap.noscroll.inert="bldStart.show">
+      <div class="modal-body" style="padding:24px 24px 12px">
+        <h2 id="modal-title-bld-start" class="modal-title">New profile</h2>
+        <p style="font-size:13px;color:var(--text-secondary);margin:0 0 14px;line-height:1.5">
+          Start from a profile you know and change it, or start empty. Nothing is saved until you press Save.
+        </p>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;font-size:13px">
+          <template x-for="k in [
+              { id: 'trash', label: 'A TRaSH-Guides profile', help: 'Its formats, scores, groups and qualities.' },
+              { id: 'rule', label: 'A sync rule', help: 'What the rule syncs: its formats and scores, with your changes.' },
+              { id: 'imported', label: 'One of your profiles', help: 'A copy of a profile on this page.' },
+              { id: 'blank', label: 'Empty', help: 'No formats. Pick qualities from a preset.' }
+            ]" :key="k.id">
+            <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">
+              <input type="radio" name="bld-start-kind" :checked="bldStart.kind === k.id"
+                     @change="bldStart.kind = k.id; bldStart.id = ''; bldStart.error = ''"
+                     style="margin-top:2px;accent-color:var(--accent-blue)">
+              <span><strong x-text="k.label"></strong><br><span style="color:var(--text-secondary)" x-text="k.help"></span></span>
+            </label>
+          </template>
+        </div>
+        <div class="form-group" x-show="bldStart.kind !== 'blank'">
+          <label for="bld-start-pick">Start from</label>
+          <select id="bld-start-pick" class="input" @change="bldStart.id = $el.value; bldStart.error = ''"
+                  x-effect="bldStart.kind; $el.value = bldStart.id">
+            <option value="">Pick one…</option>
+            <template x-for="c in bldStartChoices()" :key="c.id">
+              <option :value="c.id" x-text="c.name"></option>
+            </template>
+          </select>
+          <div x-show="bldStart.kind !== 'blank' && !bldStartChoices().length" style="font-size:12px;color:var(--text-muted);margin-top:4px"
+               x-text="bldStart.kind === 'rule' ? 'No sync rules for ' + (bldStart.app === 'radarr' ? 'Radarr' : 'Sonarr') + ' yet.' : 'None yet.'"></div>
+        </div>
+        <div x-show="bldStart.error" x-cloak
+             style="margin-top:12px;padding:8px 12px;background:color-mix(in srgb, var(--accent-red) 12%, transparent);border:1px solid color-mix(in srgb, var(--accent-red) 40%, transparent);border-radius:4px;color:var(--accent-red);font-size:12px"
+             x-text="bldStart.error"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm" @click="bldStart.show = false" :disabled="bldStart.loading">Cancel</button>
+        <button type="button" class="btn btn-sm" style="background:var(--accent-blue-strong);color:var(--text-on-accent)"
+                @click="bldStartConfirm()" :disabled="bldStart.loading"
+                x-text="bldStart.loading ? 'Opening…' : 'Start'"></button>
+      </div>
+    </div>
+  </div>
+  </template>
+
+  <!-- Profile Builder: save under a new name -->
+  <template x-if="bldSaveAs.show">
+  <div class="modal-overlay" @keydown.escape.window="bldSaveAs.show = false">
+    <div class="modal" style="max-width:460px;padding:0" role="dialog" aria-modal="true" aria-labelledby="modal-title-bld-saveas" x-trap.noscroll.inert="bldSaveAs.show">
+      <div class="modal-body" style="padding:24px 24px 12px">
+        <h2 id="modal-title-bld-saveas" class="modal-title" x-text="bldEditId ? 'Save as new profile' : 'Save profile'"></h2>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="bld-saveas-name">Profile name</label>
+          <input id="bld-saveas-name" class="input" type="text" x-model="bldSaveAs.name"
+                 x-init="$nextTick(() => $el.select())"
+                 @input="bldSaveAs.error = ''" @keydown.enter.prevent="bldSaveAsConfirm()">
+        </div>
+        <div x-show="bldSaveAs.error" x-cloak
+             style="margin-top:12px;padding:8px 12px;background:color-mix(in srgb, var(--accent-red) 12%, transparent);border:1px solid color-mix(in srgb, var(--accent-red) 40%, transparent);border-radius:4px;color:var(--accent-red);font-size:12px"
+             x-text="bldSaveAs.error"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm" @click="bldSaveAs.show = false" :disabled="bldSaving">Cancel</button>
+        <button type="button" class="btn btn-sm" style="background:var(--accent-blue-strong);color:var(--text-on-accent)"
+                @click="bldSaveAsConfirm()" :disabled="bldSaving || !bldSaveAs.name.trim()"
+                x-text="bldSaving ? 'Saving…' : 'Save'"></button>
+      </div>
+    </div>
+  </div>
+  </template>
+{{end}}

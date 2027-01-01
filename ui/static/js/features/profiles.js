@@ -3283,10 +3283,7 @@ export default {
           this.showToast('Imported profile no longer available', 'error', 8000);
           return;
         }
-        this.activeAppType = inst.type;
-        this.currentSection = 'advanced';
-        this.advancedTab = 'builder';
-        this.editCustomProfile(inst.type, imported);
+        this.editBuilderProfile(inst.type, imported);
         return;
       }
       // TRaSH profile: find and open profile detail

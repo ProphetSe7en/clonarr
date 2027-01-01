@@ -1,6 +1,6 @@
 {{define "sections/advanced"}}
   <!-- ==================== ADVANCED SECTION ==================== -->
-  <div x-show="currentSection === 'advanced' && !profileBuilder && !profileDetail" x-cloak>
+  <div x-show="currentSection === 'advanced' && !profileBuilder && !profileDetail && !bldOpen" x-cloak>
     <!-- Builder sub-tab content -->
     <div x-show="advancedTab === 'builder'">
       <div class="page">
@@ -9,7 +9,7 @@
           <strong style="color:var(--accent-orange)">Experimental.</strong> Build custom profiles with fixed scores, or import from Recyclarr YAML. Profiles built here do <strong>not</strong> auto-sync with TRaSH-Guides updates.
         </div>
         <div style="display:flex;gap:8px;margin-bottom:16px">
-          <button class="btn btn-sm" style="background:var(--accent-blue-strong);color:var(--text-on-accent)" @click="openProfileBuilder(activeAppType)">New Profile</button>
+          <button class="btn btn-sm" style="background:var(--accent-blue-strong);color:var(--text-on-accent)" @click="openBuilderStart(activeAppType)">New Profile</button>
           <button class="btn btn-sm" style="background:var(--accent-green-strong);color:var(--text-on-accent)" @click="showImportModal = 'auto'">Import</button>
         </div>
 
@@ -27,7 +27,7 @@
           <template x-for="p in (importedProfiles[activeAppType] || [])" :key="p.id">
             <div class="profile-row">
               <div style="flex:1;min-width:0">
-                <a class="profile-name-link" @click.stop="(p.source === 'custom' || p.source === 'import' || !p.source) ? editCustomProfile(activeAppType, p) : openImportedProfileDetail(activeAppType, p)" x-text="p.name"></a>
+                <a class="profile-name-link" @click.stop="(p.source === 'custom' || p.source === 'import' || !p.source) ? editBuilderProfile(activeAppType, p) : openImportedProfileDetail(activeAppType, p)" x-text="p.name"></a>
                 <div style="font-size:12px;color:var(--text-muted);margin-top:2px">
                   <span x-text="Object.keys(p.formatItems || {}).length"></span> CFs
                   <span x-show="p.scoreSet"> · <span x-text="p.scoreSet"></span></span>
@@ -35,7 +35,7 @@
               </div>
               <div style="display:flex;gap:6px;align-items:center">
                 <button class="btn btn-sm" @click.stop="openExportModalFromList(activeAppType, p)" x-tt="'Export profile'">Export</button>
-                <button x-show="p.source === 'custom' || p.source === 'import' || !p.source" class="btn btn-sm" @click.stop="editCustomProfile(activeAppType, p)" x-tt="'Edit profile in builder'">Edit</button>
+                <button x-show="p.source === 'custom' || p.source === 'import' || !p.source" class="btn btn-sm" @click.stop="editBuilderProfile(activeAppType, p)" x-tt="'Edit profile in the Profile Builder'">Edit</button>
                 <button class="btn btn-sm btn-danger" style="padding:2px 8px"
                         @click.stop="confirmModal = { show: true, title: 'Delete Profile', message: 'Delete this imported profile?', confirmLabel: 'Delete', onConfirm: async () => { await fetch('/api/import/profiles/' + p.id, { method: 'DELETE' }); loadImportedProfiles(activeAppType); } }">Delete</button>
               </div>

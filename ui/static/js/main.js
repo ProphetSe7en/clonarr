@@ -20,6 +20,7 @@ import naming from './features/naming.js';
 import navigation from './features/navigation.js';
 import notifications from './features/notifications.js';
 import profileBuilder from './features/profile-builder.js';
+import builder from './features/builder.js';
 import profileQualitySizes from './features/profile-quality-sizes.js';
 import profiles from './features/profiles.js';
 import rename from './features/rename.js';
@@ -48,6 +49,7 @@ const featureModules = [
   customFormats,
   importExport,
   profileBuilder,
+  builder,
   maintenance,
   rename,
   renamePage,

@@ -1,0 +1,556 @@
+// Profile Builder: builds and edits a saved profile of your own (an imported
+// profile with a builder block). It has its own state and code and does not
+// use the Profile Editor's, so work here cannot change what the editor does.
+// It borrows the editor's look (CSS classes) and the shared quality editor,
+// which binds its 'builder' target to pb.qualityItems / pb.qualityEditorOpen.
+//
+// The profile is what GET /api/builder/{app}/start returns. formatItems is
+// the truth for what syncs: a format is on when it is in formatItems, with
+// that score. builder.roles / builder.groups say where a format sits in the
+// guide's model (profile format, or a member of a cf-group); users do not see
+// roles, they see on/off and a score.
+
+function clone(v) { return v == null ? v : JSON.parse(JSON.stringify(v)); }
+
+export default {
+  state: {
+    bldOpen: false,
+    bldApp: 'radarr',
+    bldLoading: false,
+    bldSaving: false,
+    bldProfile: null,    // the profile being built (qualities live in pb.qualityItems)
+    bldEditId: '',       // id of the stored profile Save updates; '' = not saved yet
+    bldBaseline: '',     // snapshot at open / last save, for the unsaved-changes check
+    bldCatalog: null,    // GET /api/trash/{app}/all-cfs for bldApp
+    bldIndex: {},        // format id -> { cf, groupId, category }
+    bldGroupIndex: {},   // cf-group id -> picker group (with category)
+    bldPresets: [],
+    bldSearch: '',
+    bldStart: { show: false, app: 'radarr', kind: 'trash', id: '', loading: false, error: '' },
+    bldSaveAs: { show: false, name: '', error: '' },
+  },
+
+  methods: {
+    // --- Opening -------------------------------------------------------------
+
+    // New profile: ask where to start.
+    openBuilderStart(appType) {
+      const app = appType || this.activeAppType || 'radarr';
+      this.bldStart = { show: true, app, kind: 'trash', id: '', loading: false, error: '' };
+      if (!this.importedProfiles?.[app]) this.loadImportedProfiles?.(app);
+    },
+
+    bldStartChoices() {
+      const app = this.bldStart.app;
+      const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      switch (this.bldStart.kind) {
+        case 'trash':
+          return (this.trashProfiles?.[app] || []).map(p => ({ id: p.trashId, name: p.name })).sort(byName);
+        case 'imported':
+          return (this.importedProfiles?.[app] || []).map(p => ({ id: p.id, name: p.name })).sort(byName);
+        case 'rule':
+          return typeof this.sandboxSyncRules === 'function' ? this.sandboxSyncRules(app) : [];
+        default:
+          return [];
+      }
+    },
+
+    async bldStartConfirm() {
+      const s = this.bldStart;
+      if (s.kind !== 'blank' && !s.id) { s.error = 'Pick what to start from.'; return; }
+      s.loading = true; s.error = '';
+      const from = s.kind === 'blank' ? 'blank' : `${s.kind}:${s.id}`;
+      const err = await this.openBuilder(s.app, from, '');
+      s.loading = false;
+      if (err) { s.error = err; return; }
+      s.show = false;
+      // A copy of a saved profile is a new profile: it gets its own name.
+      if (s.kind === 'imported' && this.bldProfile) this.bldProfile.name = this.bldProfile.name + ' (Copy)';
+    },
+
+    // Edit a saved profile: Save updates it.
+    editBuilderProfile(appType, p) {
+      if (!p?.id) return;
+      this.openBuilder(appType, 'imported:' + p.id, p.id).then(err => {
+        if (err) this.showToast(err, 'error', 8000);
+      });
+    },
+
+    // Loads the start profile and shows the builder. Returns an error text,
+    // or '' when it opened.
+    async openBuilder(app, from, editId) {
+      this.bldLoading = true;
+      try {
+        const r = await fetch(`/api/builder/${app}/start?from=${encodeURIComponent(from)}`);
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) return data.error || 'Could not open the Profile Builder.';
+        await this._bldLoadCatalog(app);
+        this.loadConflicts?.(app);
+        if (!this.autoSyncRules?.length) this.loadAutoSyncRules?.();
+        const p = data;
+        p.formatItems = p.formatItems || {};
+        p.formatComments = p.formatComments || {};
+        p.builder = p.builder || {};
+        p.builder.roles = p.builder.roles || {};
+        p.builder.groups = p.builder.groups || {};
+        p.scoreSet = p.scoreSet || '';
+        this.bldApp = app;
+        this.bldEditId = editId || '';
+        this.bldProfile = p;
+        this.bldSearch = '';
+        this.pb = { ...this.pb, appType: app, qualityItems: clone(p.qualities || []), qualityEditorOpen: false };
+        this._bldEnsureQualityIds();
+        this.bldBaseline = this._bldSnapshot();
+        this.activeAppType = app;
+        this.currentSection = 'advanced';
+        this.advancedTab = 'builder';
+        this.bldOpen = true;
+        window.scrollTo?.(0, 0);
+        return '';
+      } catch (e) {
+        return 'Could not open the Profile Builder: ' + e.message;
+      } finally {
+        this.bldLoading = false;
+      }
+    },
+
+    async _bldLoadCatalog(app) {
+      if (this.bldCatalog && this.bldCatalog._app === app) return;
+      const [cr, pr] = await Promise.all([
+        fetch(`/api/trash/${app}/all-cfs`),
+        fetch(`/api/trash/${app}/quality-presets`),
+      ]);
+      const cat = cr.ok ? await cr.json() : { categories: [], scoreSets: [] };
+      this.bldPresets = pr.ok ? await pr.json() : [];
+      const index = {}, groups = {};
+      for (const c of cat.categories || []) {
+        for (const g of c.groups || []) {
+          const gid = g.groupTrashId || '';
+          if (gid) groups[gid] = { ...g, category: c.category };
+          for (const cf of g.cfs || []) {
+            // A format can sit in more than one group; the first one is
+            // where it is shown when nothing else says otherwise.
+            if (!index[cf.trashId]) index[cf.trashId] = { cf, groupId: gid, category: c.category };
+          }
+        }
+      }
+      cat._app = app;
+      this.bldCatalog = cat;
+      this.bldIndex = index;
+      this.bldGroupIndex = groups;
+    },
+
+    // --- Closing -------------------------------------------------------------
+
+    bldDirty() {
+      return this.bldOpen && this._bldSnapshot() !== this.bldBaseline;
+    },
+
+    closeBuilder(force = false) {
+      if (!force && this.bldDirty()) {
+        this.confirmModal = {
+          show: true,
+          title: 'Discard changes?',
+          message: 'This profile has changes that are not saved.',
+          confirmLabel: 'Discard',
+          onConfirm: () => this.closeBuilder(true),
+        };
+        return;
+      }
+      if (this.pb?.qualityEditorOpen) { this.pb.qualityEditorOpen = false; this.qsCloseSharedState?.(); }
+      this.bldOpen = false;
+      this.bldProfile = null;
+      this.bldEditId = '';
+    },
+
+    _bldSnapshot() {
+      const p = this.bldProfile;
+      if (!p) return '';
+      return JSON.stringify([p, this._bldQualities()]);
+    },
+
+    // --- Formats -------------------------------------------------------------
+
+    bldOn(id) { return !!this.bldProfile && Object.prototype.hasOwnProperty.call(this.bldProfile.formatItems, id); },
+
+    bldCF(id) {
+      const hit = this.bldIndex[id];
+      if (hit) return hit.cf;
+      return { trashId: id, name: this.bldProfile?.formatComments?.[id] || id, trashScores: {}, _unknown: true };
+    },
+
+    // The score set's score for a format, as sync and the guide use it.
+    bldSetScore(id) {
+      const s = this.bldCF(id).trashScores || {};
+      const set = this.bldProfile?.scoreSet || '';
+      if (set && s[set] !== undefined) return s[set];
+      if (s.default !== undefined) return s.default;
+      return 0;
+    },
+
+    bldScore(id) { return this.bldOn(id) ? this.bldProfile.formatItems[id] : this.bldSetScore(id); },
+
+    bldSetFormatScore(id, raw) {
+      const v = parseInt(raw, 10);
+      if (!this.bldOn(id) || Number.isNaN(v)) return;
+      this.bldProfile.formatItems = { ...this.bldProfile.formatItems, [id]: v };
+    },
+
+    bldResetScore(id) { this.bldSetFormatScore(id, this.bldSetScore(id)); },
+
+    // Turns a format on or off. groupId is the group it was switched in, so
+    // a format added from a group gets that group as its place.
+    bldToggle(id, groupId = '') {
+      const p = this.bldProfile;
+      const items = { ...p.formatItems };
+      if (this.bldOn(id)) {
+        delete items[id];
+        p.formatItems = items;
+        return;
+      }
+      items[id] = this.bldSetScore(id);
+      const g = groupId ? this.bldGroupIndex[groupId] : null;
+      // Pick-one group: the others in it go off.
+      if (g?.exclusive) {
+        for (const cf of g.cfs || []) if (cf.trashId !== id) delete items[cf.trashId];
+      }
+      p.formatItems = items;
+      if (!p.formatComments[id]) p.formatComments = { ...p.formatComments, [id]: this.bldCF(id).name };
+      if (!p.builder.roles[id]) {
+        const cf = g ? (g.cfs || []).find(c => c.trashId === id) : null;
+        const role = g
+          ? { role: 'group', group: groupId, required: !!cf?.required, default: !cf?.required && !!cf?.cfDefault }
+          : { role: 'formatItem' };
+        p.builder.roles = { ...p.builder.roles, [id]: role };
+      }
+      this._bldWarnConflicts(id);
+    },
+
+    _bldWarnConflicts(id) {
+      const sets = this.conflictsData?.[this.bldApp]?.custom_formats;
+      if (!sets) return;
+      const clash = [];
+      for (const set of sets) {
+        if (!set.some(c => c.trash_id === id)) continue;
+        for (const c of set) if (c.trash_id !== id && this.bldOn(c.trash_id)) clash.push(this.bldCF(c.trash_id).name);
+      }
+      if (clash.length) {
+        this.showToast(`${this.bldCF(id).name} should not be on together with ${clash.join(', ')} (TRaSH-Guides conflicts list).`, 'warning', 9000);
+      }
+    },
+
+    // Formats that are the profile's own (formatItems in the guide's model):
+    // every format with that role, and every on format with no group here.
+    bldProfileFormats() {
+      const p = this.bldProfile;
+      if (!p) return [];
+      const shown = new Set(this.bldGroups().flatMap(g => (g.cfs || []).map(c => c.trashId)));
+      const ids = new Set();
+      for (const [id, r] of Object.entries(p.builder.roles)) if (r.role === 'formatItem') ids.add(id);
+      for (const id of Object.keys(p.formatItems)) if (!shown.has(id)) ids.add(id);
+      const order = p.builder.formatItemsOrder || [];
+      const pos = id => { const i = order.indexOf(id); return i < 0 ? 1e6 : i; };
+      return [...ids]
+        .filter(id => !shown.has(id) || p.builder.roles[id]?.role === 'formatItem')
+        .map(id => this.bldCF(id))
+        .sort((a, b) => pos(a.trashId) - pos(b.trashId) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    },
+
+    // Groups in this profile, in the catalog's order: included ones, and any
+    // group a format in the profile has as its place. Formats that are the
+    // profile's own are listed once, under Profile formats, not in a group.
+    bldGroups() {
+      const p = this.bldProfile;
+      if (!p) return [];
+      const ids = new Set(Object.entries(p.builder.groups).filter(([, g]) => g.included).map(([id]) => id));
+      for (const [id, r] of Object.entries(p.builder.roles)) {
+        if (r.role === 'group' && r.group && this.bldOn(id)) ids.add(r.group);
+      }
+      const out = [];
+      for (const c of this.bldCatalog?.categories || []) {
+        for (const g of c.groups || []) {
+          if (!g.groupTrashId || !ids.has(g.groupTrashId)) continue;
+          const cfs = (g.cfs || []).filter(cf => p.builder.roles[cf.trashId]?.role !== 'formatItem');
+          out.push({ ...g, category: c.category, cfs });
+        }
+      }
+      return out;
+    },
+
+    bldGroupOnCount(g) { return (g.cfs || []).filter(cf => this.bldOn(cf.trashId)).length; },
+
+    // Adds a group: its required formats and the ones on by default go on.
+    bldAddGroup(groupId) {
+      const g = this.bldGroupIndex[groupId];
+      const p = this.bldProfile;
+      if (!g || !p) return;
+      p.builder.groups = { ...p.builder.groups, [groupId]: { included: true, default: !!g.defaultEnabled } };
+      const picks = (g.cfs || []).filter(cf => cf.required || cf.cfDefault);
+      for (const cf of (g.exclusive ? picks.slice(0, 1) : picks)) {
+        if (!this.bldOn(cf.trashId)) this.bldToggle(cf.trashId, groupId);
+      }
+      this.bldSearch = '';
+    },
+
+    bldRemoveGroup(groupId) {
+      const p = this.bldProfile;
+      const g = this.bldGroupIndex[groupId];
+      if (!p) return;
+      const items = { ...p.formatItems };
+      const roles = { ...p.builder.roles };
+      for (const cf of g?.cfs || []) {
+        const r = roles[cf.trashId];
+        // Its place is the profile itself or another group: it stays.
+        if (r?.role === 'formatItem' || (r?.group && r.group !== groupId)) continue;
+        delete items[cf.trashId];
+        if (roles[cf.trashId]?.group === groupId) delete roles[cf.trashId];
+      }
+      const groups = { ...p.builder.groups };
+      delete groups[groupId];
+      p.formatItems = items;
+      p.builder.roles = roles;
+      p.builder.groups = groups;
+    },
+
+    // Search over every format and group not shown above.
+    bldSearchResults() {
+      const q = (this.bldSearch || '').trim().toLowerCase();
+      if (q.length < 2 || !this.bldCatalog) return { groups: [], formats: [] };
+      const inGroups = new Set(this.bldGroups().map(g => g.groupTrashId));
+      const shown = new Set([
+        ...this.bldProfileFormats().map(cf => cf.trashId),
+        ...this.bldGroups().flatMap(g => (g.cfs || []).map(cf => cf.trashId)),
+      ]);
+      const groups = [], formats = [], seen = new Set();
+      for (const c of this.bldCatalog.categories || []) {
+        for (const g of c.groups || []) {
+          if (g.groupTrashId && !inGroups.has(g.groupTrashId) && g.name.toLowerCase().includes(q)) {
+            groups.push({ ...g, category: c.category });
+          }
+          for (const cf of g.cfs || []) {
+            if (shown.has(cf.trashId) || seen.has(cf.trashId) || !cf.name.toLowerCase().includes(q)) continue;
+            seen.add(cf.trashId);
+            formats.push({ cf, groupName: g.shortName || g.name, category: c.category });
+          }
+        }
+      }
+      return { groups: groups.slice(0, 20), formats: formats.slice(0, 60) };
+    },
+
+    // Adds a format found by search as one of the profile's own formats.
+    bldAddFormat(id) {
+      const p = this.bldProfile;
+      if (!p) return;
+      if (!p.builder.roles[id]) p.builder.roles = { ...p.builder.roles, [id]: { role: 'formatItem' } };
+      if (!this.bldOn(id)) this.bldToggle(id);
+    },
+
+    bldOnCount() { return this.bldProfile ? Object.keys(this.bldProfile.formatItems).length : 0; },
+
+    // --- Settings and qualities ------------------------------------------------
+
+    bldScoreSets() {
+      const sets = new Set(['default', ...(this.bldCatalog?.scoreSets || [])]);
+      if (this.bldProfile?.scoreSet) sets.add(this.bldProfile.scoreSet);
+      return [...sets];
+    },
+
+    // A new score set: formats still on the old set's score follow to the
+    // new set's score; scores you changed stay.
+    bldChangeScoreSet(value) {
+      const p = this.bldProfile;
+      const next = value === 'default' ? '' : value;
+      if (!p || next === p.scoreSet) return;
+      const before = {};
+      for (const id of Object.keys(p.formatItems)) before[id] = this.bldSetScore(id);
+      p.scoreSet = next;
+      const items = { ...p.formatItems };
+      for (const id of Object.keys(items)) if (items[id] === before[id]) items[id] = this.bldSetScore(id);
+      p.formatItems = items;
+    },
+
+    bldLanguages() {
+      const inst = this.instancesOfType?.(this.bldApp)?.[0];
+      if (inst && this.instanceLanguages?.[inst.id]) return this.instanceLanguages[inst.id];
+      if (inst && this.instanceLanguages && !this.instanceLanguages[inst.id]) this.getLanguagesForInstance?.(inst.id);
+      return [{ id: -1, name: 'Original' }, { id: 0, name: 'Any' }];
+    },
+
+    _bldEnsureQualityIds() {
+      let changed = false;
+      for (const it of this.pb.qualityItems || []) {
+        if (!it._id) { it._id = ++this._qsIdCounter; changed = true; }
+      }
+      if (changed) this.pb.qualityItems = [...this.pb.qualityItems];
+    },
+
+    _bldQualities() {
+      return (this.pb?.qualityItems || []).map(({ _id, ...rest }) => rest);
+    },
+
+    bldAllowedQualities() {
+      return (this.pb?.qualityItems || []).filter(q => q.allowed).map(q => q.name);
+    },
+
+    bldOpenQualityEditor() {
+      this.qualityEditorTarget = 'builder';
+      this._bldEnsureQualityIds();
+      this.pb.qualityEditorOpen = true;
+    },
+
+    bldApplyPreset(id) {
+      const preset = this.bldPresets.find(p => p.id === id);
+      if (!preset) return;
+      const apply = () => {
+        this.pb.qualityItems = clone(preset.items || []);
+        this._bldEnsureQualityIds();
+        this.bldProfile.cutoff = preset.cutoff;
+      };
+      if ((this.pb.qualityItems || []).length === 0) { apply(); return; }
+      this.confirmModal = {
+        show: true,
+        title: 'Replace qualities?',
+        message: `Replace this profile's qualities and cutoff with "${preset.name}"?`,
+        confirmLabel: 'Replace',
+        onConfirm: apply,
+      };
+    },
+
+    // The cutoff must be an allowed quality; keep it one when qualities change.
+    bldCheckCutoff() {
+      const allowed = this.bldAllowedQualities();
+      if (this.bldProfile && this.bldProfile.cutoff && !allowed.includes(this.bldProfile.cutoff)) {
+        this.bldProfile.cutoff = allowed[0] || '';
+      }
+    },
+
+    // Sync rules that use the stored profile; saving changes what they sync.
+    bldRulesUsing() {
+      if (!this.bldEditId) return 0;
+      return (this.autoSyncRules || []).filter(r => r.importedProfileId === this.bldEditId).length;
+    },
+
+    bldStartedFromLabel() {
+      const from = this.bldProfile?.builder?.startedFrom || '';
+      const [kind, id] = [from.split(':')[0], from.slice(from.indexOf(':') + 1)];
+      if (kind === 'trash') {
+        const t = (this.trashProfiles?.[this.bldApp] || []).find(p => p.trashId === id);
+        return 'TRaSH profile ' + (t?.name || id);
+      }
+      if (kind === 'rule') {
+        const r = (typeof this.sandboxSyncRules === 'function' ? this.sandboxSyncRules(this.bldApp) : []).find(x => x.id === id);
+        return 'sync rule ' + (r?.name || id);
+      }
+      if (kind === 'imported') {
+        if (id === this.bldEditId) return '';
+        const p = (this.importedProfiles?.[this.bldApp] || []).find(x => x.id === id);
+        return 'profile ' + (p?.name || id);
+      }
+      return '';
+    },
+
+    // --- Saving ----------------------------------------------------------------
+
+    _bldPayload(name) {
+      const p = clone(this.bldProfile);
+      p.name = (name ?? p.name ?? '').trim();
+      p.appType = this.bldApp;
+      p.source = 'custom';
+      p.qualities = this._bldQualities();
+      // Names for every format that syncs, so the file and other pages can
+      // show them without the guide data.
+      const comments = {};
+      for (const id of Object.keys(p.formatItems)) comments[id] = p.formatComments?.[id] || this.bldCF(id).name;
+      p.formatComments = comments;
+      // A profile format that is off is no longer part of the profile.
+      const roles = {};
+      for (const [id, r] of Object.entries(p.builder.roles || {})) {
+        if (r.role === 'formatItem' && !(id in p.formatItems)) continue;
+        roles[id] = r;
+      }
+      p.builder.roles = roles;
+      if (p.builder.formatItemsOrder) {
+        p.builder.formatItemsOrder = p.builder.formatItemsOrder.filter(id => roles[id]?.role === 'formatItem');
+      }
+      return p;
+    },
+
+    _bldCheck(p) {
+      if (!p.name) return 'Give the profile a name.';
+      if (Object.keys(p.formatItems).length === 0) return 'Turn on at least one format.';
+      if (!p.qualities.some(q => q.allowed)) return 'Allow at least one quality (Edit qualities).';
+      if (!p.cutoff || !p.qualities.some(q => q.allowed && q.name === p.cutoff)) return 'Pick a cutoff among the allowed qualities.';
+      return '';
+    },
+
+    // Save: updates the stored profile, or saves a new one the first time.
+    async bldSave() {
+      if (!this.bldEditId) { this.bldOpenSaveAs(); return; }
+      await this._bldWrite(this._bldPayload(), this.bldEditId);
+    },
+
+    bldOpenSaveAs() {
+      const base = this.bldProfile?.name || '';
+      this.bldSaveAs = { show: true, name: this.bldEditId ? base + ' (Copy)' : base, error: '' };
+    },
+
+    async bldSaveAsConfirm() {
+      const name = (this.bldSaveAs.name || '').trim();
+      const taken = (this.importedProfiles?.[this.bldApp] || []).some(p => p.name.toLowerCase() === name.toLowerCase());
+      if (taken) { this.bldSaveAs.error = 'A profile with this name exists. Pick another name.'; return; }
+      const p = this._bldPayload(name);
+      delete p.id;
+      if (this.bldEditId) p.builder.startedFrom = 'imported:' + this.bldEditId;
+      const ok = await this._bldWrite(p, '', msg => { this.bldSaveAs.error = msg; });
+      if (ok) this.bldSaveAs.show = false;
+    },
+
+    async _bldWrite(p, id, onError) {
+      const problem = this._bldCheck(p);
+      const fail = msg => { if (onError) onError(msg); else this.showToast(msg, 'error', 8000); return false; };
+      if (problem) return fail(problem);
+      this.bldSaving = true;
+      try {
+        const r = await fetch(id ? `/api/custom-profiles/${id}` : '/api/custom-profiles', {
+          method: id ? 'PUT' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(p),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) return fail(data.error || 'Save failed.');
+        this.bldEditId = data.id;
+        this.bldProfile.id = data.id;
+        this.bldProfile.name = data.name;
+        this.bldProfile.builder = data.builder || this.bldProfile.builder;
+        this.bldProfile.builder.roles = this.bldProfile.builder.roles || {};
+        this.bldProfile.builder.groups = this.bldProfile.builder.groups || {};
+        this.bldBaseline = this._bldSnapshot();
+        await this.loadImportedProfiles(this.bldApp);
+        this.showToast(`Saved "${data.name}".`, 'success');
+        return true;
+      } catch (e) {
+        return fail('Save failed: ' + e.message);
+      } finally {
+        this.bldSaving = false;
+      }
+    },
+
+    // Saves, then opens the Scoring Sandbox on the saved profile.
+    async bldTestInSandbox() {
+      if (!this.bldEditId || this.bldDirty()) {
+        if (!this.bldEditId) { this.bldOpenSaveAs(); this.showToast('Save the profile first, then test it.', 'info'); return; }
+        if (!(await this._bldWrite(this._bldPayload(), this.bldEditId))) return;
+      }
+      const app = this.bldApp, key = 'imported:' + this.bldEditId;
+      this.closeBuilder(true);
+      try { localStorage.setItem('clonarr-sandbox-profile-' + app, key); } catch (_) {}
+      this.advancedTab = 'scoring';
+      location.hash = this.navHref('advanced', { appType: app, advancedTab: 'scoring' });
+      const sb = this.sandbox?.[app];
+      if (sb) {
+        sb.profileKey = key;
+        this.changeSandboxProfile?.(app);
+      }
+    },
+  },
+};

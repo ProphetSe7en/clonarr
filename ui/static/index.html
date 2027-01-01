@@ -41,6 +41,7 @@
 <link rel="modulepreload" href="js/features/quality-sizes.js?v={{.Version}}">
 <link rel="modulepreload" href="js/features/profile-quality-sizes.js?v={{.Version}}">
 <link rel="modulepreload" href="js/features/profile-builder.js?v={{.Version}}">
+<link rel="modulepreload" href="js/features/builder.js?v={{.Version}}">
 <link rel="modulepreload" href="js/features/cf-group-builder.js?v={{.Version}}">
 <link rel="modulepreload" href="js/features/calculator.js?v={{.Version}}">
 <link rel="modulepreload" href="js/features/rule-portability.js?v={{.Version}}">
@@ -61,6 +62,7 @@
   {{template "sections/app-pages" .}}
   {{template "sections/advanced" .}}
   {{template "overlays/profile-builder" .}}
+  {{template "overlays/builder" .}}
   {{template "overlays/profile-sync-preview" .}}
   {{template "sections/settings" .}}
   {{template "sections/about" .}}
@@ -83,6 +85,7 @@
   {{template "modals/restore-clonarr" .}}
   {{template "modals/confirm-dialog" .}}
   {{template "modals/quality-editor" .}}
+  {{template "modals/builder-dialogs" .}}
   {{template "modals/input-dialog" .}}
   {{template "modals/tooltip" .}}
   {{template "modals/sandbox-copy" .}}
