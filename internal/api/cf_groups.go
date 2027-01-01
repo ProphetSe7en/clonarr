@@ -3,6 +3,7 @@ package api
 import (
 	"clonarr/internal/core"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -70,6 +71,10 @@ func (s *Server) handleCreateCFGroup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	saved, err := s.Core.CFGroups.Add(g)
+	if errors.Is(err, core.ErrNameExists) {
+		writeError(w, 409, "A group with this name exists. Pick another name.")
+		return
+	}
 	if err != nil {
 		writeError(w, 500, "Failed to save cf-group: "+err.Error())
 		return

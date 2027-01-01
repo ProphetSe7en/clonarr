@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -187,8 +188,10 @@ func (fs *FileStore[T, PT]) Update(item T) error {
 
 	newFilename := sanitizeFilename(p.GetName(), p.GetAppType(), p.GetID()) + ".json"
 
-	// Find and remove old file if it exists under a different name (migration/rename)
+	// Find the item's current file. It is removed only after the new one is
+	// written, so a failed write never loses the item.
 	found := false
+	oldPath := ""
 	entries, err := os.ReadDir(fs.dir)
 	if err == nil {
 		for _, e := range entries {
@@ -213,7 +216,7 @@ func (fs *FileStore[T, PT]) Update(item T) error {
 				continue
 			}
 			if PT(&existing).GetID() == p.GetID() {
-				os.Remove(path) // remove old name-based file
+				oldPath = path
 				found = true
 				break
 			}
@@ -224,22 +227,36 @@ func (fs *FileStore[T, PT]) Update(item T) error {
 		return fmt.Errorf("item %s not found", p.GetID())
 	}
 
-	return fs.writeItem(&item)
+	written, err := fs.writeItemPath(&item)
+	if err != nil {
+		return err
+	}
+	if oldPath != "" && oldPath != written {
+		os.Remove(oldPath) // the file under the old name
+	}
+	return nil
 }
 
 // writeItem writes a single item to disk. Caller must hold mu.
 func (fs *FileStore[T, PT]) writeItem(item *T) error {
+	_, err := fs.writeItemPath(item)
+	return err
+}
+
+// writeItemPath writes a single item to disk and returns the path it wrote.
+// Caller must hold mu.
+func (fs *FileStore[T, PT]) writeItemPath(item *T) (string, error) {
 	p := PT(item)
 	id := p.GetID()
 
 	// Guard against path traversal / invalid IDs ever reaching the filesystem.
 	if id == "" || strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
-		return fmt.Errorf("invalid ID for filesystem storage: %q", id)
+		return "", fmt.Errorf("invalid ID for filesystem storage: %q", id)
 	}
 
 	data, err := json.MarshalIndent(item, "", "  ")
 	if err != nil {
-		return fmt.Errorf("marshal item: %w", err)
+		return "", fmt.Errorf("marshal item: %w", err)
 	}
 
 	// Use sanitized name as filename for readability. Falls back to ID if name is empty.
@@ -254,10 +271,17 @@ func (fs *FileStore[T, PT]) writeItem(item *T) error {
 
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0644); err != nil {
-		return fmt.Errorf("write item: %w", err)
+		return "", fmt.Errorf("write item: %w", err)
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return "", err
+	}
+	return path, nil
 }
+
+// ErrNameExists is returned when an item with the same name already exists
+// for the app.
+var ErrNameExists = errors.New("an item with this name already exists")
 
 // fileOwnerLocked returns the ID of the item stored in filename, or "" when
 // there is no such file or it cannot be read. Caller must hold mu.

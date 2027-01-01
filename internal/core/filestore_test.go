@@ -464,3 +464,22 @@ func TestFileStore_NamesMappingToOneFile(t *testing.T) {
 	}
 	check("after migration")
 }
+
+// Saving an item stored under a collision name keeps exactly one file for it.
+func TestFileStore_UpdateCollisionItemOneFile(t *testing.T) {
+	fs := newTestStore(t)
+	fs.Add([]testItem{{ID: "id-one-1111", Name: "X (Copy)", AppType: "radarr"}})
+	fs.Add([]testItem{{ID: "id-two-2222", Name: "X Copy", AppType: "radarr"}})
+	for i := 0; i < 2; i++ {
+		if err := fs.Update(testItem{ID: "id-two-2222", Name: "X Copy", AppType: "radarr", Value: "v"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, _ := os.ReadDir(fs.dir)
+	if len(entries) != 2 {
+		t.Fatalf("want 2 files, got %d", len(entries))
+	}
+	if b, ok := fs.Get("id-two-2222"); !ok || b.Value != "v" {
+		t.Fatalf("got %+v %v", b, ok)
+	}
+}

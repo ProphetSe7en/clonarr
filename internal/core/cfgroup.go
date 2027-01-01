@@ -126,8 +126,12 @@ func (gs *CFGroupStore) Add(g CFGroup) (CFGroup, error) {
 	if store == nil {
 		return CFGroup{}, fmt.Errorf("unknown app type: %s", g.AppType)
 	}
-	if _, _, err := store.Add([]CFGroup{g}); err != nil {
+	added, _, err := store.Add([]CFGroup{g})
+	if err != nil {
 		return CFGroup{}, err
+	}
+	if added == 0 {
+		return CFGroup{}, ErrNameExists
 	}
 	return g, nil
 }

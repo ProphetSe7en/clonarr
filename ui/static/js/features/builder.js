@@ -50,7 +50,7 @@ export default {
           ? 'The profile open in the Profile Builder has changes that are not saved.'
           : 'The profile open in the editor has changes that are not saved.',
         confirmLabel: 'Discard',
-        onConfirm: () => { if (builderDirty) this.bldBaseline = this._bldSnapshot(); then(); },
+        onConfirm: () => then(),
       };
       return false;
     },
