@@ -11,6 +11,7 @@
 // roles, they see on/off and a score.
 
 import { cfgbMD5 } from './cf-group-builder.js';
+import { copyToClipboard } from '../utils/clipboard.js';
 
 function clone(v) { return v == null ? v : JSON.parse(JSON.stringify(v)); }
 
@@ -30,6 +31,7 @@ export default {
     bldSearch: '',
     bldStart: { show: false, app: 'radarr', kind: 'trash', id: '', text: '', loading: false, error: '' },
     bldSaveAs: { show: false, name: '', error: '' },
+    bldExport: { show: false, loading: false, data: null, error: '', open: {}, confirmed: false, downloading: false },
   },
 
   methods: {
@@ -194,6 +196,7 @@ export default {
         }
       }
       cat._app = app;
+      if (this.bldTrashMode() && !this.getQualitySizes?.(app)?.length) await this.loadQualitySizes?.(app);
       this.bldCatalog = cat;
       this.bldIndex = index;
       this.bldGroupIndex = groups;
@@ -582,6 +585,52 @@ export default {
       return (this.bldProfile?.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
     },
 
+    // The guide profile this one can be an update of: the TRaSH profile it
+    // was started from, or the one it is already an update of.
+    bldUpdateBase() {
+      const b = this.bldProfile?.builder;
+      if (!b) return null;
+      const id = b.updateOf || ((b.startedFrom || '').startsWith('trash:') ? b.startedFrom.slice(6) : '');
+      if (!id) return null;
+      const t = (this.trashProfiles?.[this.bldApp] || []).find(p => p.trashId === id);
+      return { id, name: t?.name || id };
+    },
+
+    // An update keeps the guide profile's trash_id and file, so the export
+    // gives changed versions of its files for a pull request.
+    bldSetUpdateOf(on) {
+      const b = this.bldProfile.builder;
+      const base = this.bldUpdateBase();
+      if (on && base) {
+        b.updateOf = base.id;
+        b.guide.trashId = base.id;
+        b.guide.idLocked = true;
+        delete b.guide.slug;
+      } else {
+        delete b.updateOf;
+        b.guide.idLocked = false;
+        b.guide.trashId = this._bldGuideIdFor(this.bldProfile.name);
+      }
+    },
+
+    // Quality definitions (quality sizes) in the guide for this app.
+    bldQualityDefs() { return this.getQualitySizes?.(this.bldApp) || []; },
+
+    bldQualityDefId() { return Object.values(this.bldGuide().qualityDefinition || {})[0] || ''; },
+
+    bldSetQualityDef(id) {
+      const g = this.bldProfile.builder.guide;
+      const qs = this.bldQualityDefs().find(q => q.trash_id === id);
+      if (qs) g.qualityDefinition = { [qs.type]: qs.trash_id }; else delete g.qualityDefinition;
+    },
+
+    // How many guide profiles use a score set (default when empty).
+    bldScoreSetUsers(set) {
+      const name = set || 'default';
+      const upd = this.bldProfile?.builder?.updateOf;
+      return (this.trashProfiles?.[this.bldApp] || []).filter(p => (p.trashScoreSet || 'default') === name && p.trashId !== upd).length;
+    },
+
     // The groups.json display groups the guide has for this app.
     bldDisplayGroups() {
       const names = new Set((this.trashProfiles?.[this.bldApp] || []).map(p => p.groupName).filter(n => n && n !== 'Other'));
@@ -690,6 +739,8 @@ export default {
       const g = p.builder?.guide;
       if (g?.trashId && !/^[0-9a-f]{32}$/.test(g.trashId)) return 'The trash_id must be 32 lowercase hex characters (0-9, a-f).';
       if (g?.group && (g.group < 1 || g.group > 99)) return 'The guide group number must be between 1 and 99.';
+      if (g?.scoreSet && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(g.scoreSet)) return 'A score set name can only hold lowercase letters, digits and single hyphens.';
+      if (g?.slug && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(g.slug)) return 'A file name can only hold lowercase letters, digits and single hyphens.';
       return '';
     },
 
@@ -711,8 +762,9 @@ export default {
       const p = this._bldPayload(name);
       delete p.id;
       if (this.bldEditId) p.builder.startedFrom = 'imported:' + this.bldEditId;
-      // A copy is a profile of its own: never the guide id of what it came from.
-      delete p.builder.updateOf;
+      // A copy is a profile of its own: never the guide id of what it came
+      // from. The first save of an update keeps what it updates.
+      if (this.bldEditId) delete p.builder.updateOf;
       const keepOwnId = !this.bldEditId && this.bldTrashMode() && p.builder.guide?.idLocked && p.builder.guide?.trashId;
       if (p.builder.guide && !keepOwnId) {
         delete p.builder.guide.trashId;
@@ -751,6 +803,74 @@ export default {
         return fail('Save failed: ' + e.message);
       } finally {
         this.bldSaving = false;
+      }
+    },
+
+    // --- Export for TRaSH-Guides (contributor switch) ----------------------
+
+    async bldTrashExport() {
+      if (!this.bldEditId) { this.bldOpenSaveAs(); this.showToast('Save the profile first, then export it.', 'info'); return; }
+      if (this.bldDirty() && !(await this._bldWrite(this._bldPayload(), this.bldEditId))) return;
+      this.bldExport = { show: true, loading: true, data: null, error: '', open: {}, confirmed: false, downloading: false };
+      try {
+        const r = await fetch(`/api/builder/${this.bldApp}/trash-export`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: this.bldEditId }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) { this.bldExport.error = data.error || 'Export failed.'; return; }
+        this.bldExport.data = data;
+      } catch (e) {
+        this.bldExport.error = 'Export failed: ' + e.message;
+      } finally {
+        this.bldExport.loading = false;
+      }
+    },
+
+    bldExportIssues(level) { return (this.bldExport.data?.issues || []).filter(i => i.level === level); },
+
+    bldExportBlocked() {
+      const d = this.bldExport.data;
+      if (!d || !d.files?.length) return true;
+      if (this.bldExportIssues('error').length) return true;
+      return this.bldExportIssues('confirm').length > 0 && !this.bldExport.confirmed;
+    },
+
+    bldExportToggle(path) { this.bldExport.open = { ...this.bldExport.open, [path]: !this.bldExport.open[path] }; },
+
+    async bldExportCopy(f) {
+      if (await copyToClipboard(f.content)) this.showToast('Copied ' + f.path.split('/').pop() + '.', 'success');
+      else this.showToast('Copy failed. Select the text and copy it by hand.', 'error', 8000);
+    },
+
+    async bldExportDownload() {
+      if (this.bldExportBlocked()) return;
+      this.bldExport.downloading = true;
+      try {
+        const r = await fetch(`/api/builder/${this.bldApp}/trash-export?zip=1`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: this.bldEditId }),
+        });
+        if (!r.ok) {
+          const data = await r.json().catch(() => ({}));
+          this.showToast(data.error || 'Download failed.', 'error', 8000);
+          return;
+        }
+        const blob = await r.blob();
+        const name = (r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'trash-guides.zip';
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      } catch (e) {
+        this.showToast('Download failed: ' + e.message, 'error', 8000);
+      } finally {
+        this.bldExport.downloading = false;
       }
     },
 

@@ -15,6 +15,10 @@
         <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn btn-sm" @click="bldTestInSandbox()" :disabled="bldSaving"
                   x-tt="'Save, then score release titles against this profile in the Scoring Sandbox.'">Test in Scoring Sandbox</button>
+          <template x-if="bldTrashMode()">
+            <button type="button" class="btn btn-sm" @click="bldTrashExport()" :disabled="bldSaving"
+                    x-tt="'Save, then make the files for a TRaSH-Guides pull request: the profile, scores, group includes and groups.json, with a check report.'">Export for TRaSH-Guides</button>
+          </template>
           <button type="button" class="btn btn-sm" @click="bldOpenSaveAs()" :disabled="bldSaving" x-show="bldEditId">Save as new</button>
           <button type="button" class="btn btn-sm" style="background:var(--accent-blue-strong);color:var(--text-on-accent)"
                   @click="bldSave()" :disabled="bldSaving">
@@ -90,6 +94,13 @@
           TRaSH-Guides fields
           <span class="sp-ov-card-count">for a guide contribution; sync does not use them</span>
         </div>
+        <template x-if="bldUpdateBase()">
+          <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;margin:0 0 10px;font-size:13px;line-height:1.5">
+            <input type="checkbox" style="margin-top:3px" :checked="!!bldProfile.builder.updateOf" @change="bldSetUpdateOf($event.target.checked)">
+            <span>Update of the guide profile <b x-text="bldUpdateBase().name"></b>.
+              <span style="color:var(--text-muted)">Keeps its trash_id and file, so the export changes that profile instead of adding a new one.</span></span>
+          </label>
+        </template>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px 16px;font-size:13px">
           <div class="form-group" style="margin:0">
             <label for="bld-g-id">trash_id</label>
@@ -120,7 +131,29 @@
           <div class="form-group" style="margin:0">
             <label for="bld-g-slug">File name</label>
             <input id="bld-g-slug" class="input" style="font-family:monospace;font-size:12px" :value="bldGuide().slug || ''"
-                   :placeholder="bldAutoSlug()" @change="bldSetGuide('slug', $el.value)">
+                   :placeholder="bldAutoSlug()" :disabled="!!bldProfile.builder.updateOf" @change="bldSetGuide('slug', $el.value)">
+            <div x-show="bldProfile.builder.updateOf" style="font-size:11px;color:var(--text-muted);margin-top:2px">An update keeps the guide file's name.</div>
+          </div>
+          <div class="form-group" style="margin:0">
+            <label for="bld-g-set">Score set in the guide</label>
+            <input id="bld-g-set" class="input" style="font-family:monospace;font-size:12px" list="bld-g-set-list"
+                   :value="bldGuide().scoreSet || ''" :placeholder="bldProfile.scoreSet || 'default'"
+                   @change="bldSetGuide('scoreSet', $el.value.trim().toLowerCase())">
+            <datalist id="bld-g-set-list">
+              <template x-for="n in bldScoreSets()" :key="n"><option :value="n"></option></template>
+            </datalist>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:2px"
+                 x-text="bldScoreSetUsers(bldGuide().scoreSet || bldProfile.scoreSet) ? 'Used by ' + bldScoreSetUsers(bldGuide().scoreSet || bldProfile.scoreSet) + ' other guide profiles: score changes reach them too.' : 'Not used by other guide profiles. A new name makes a new set.'"></div>
+          </div>
+          <div class="form-group" style="margin:0">
+            <label for="bld-g-qd">Quality definition</label>
+            <select id="bld-g-qd" class="input" @change="bldSetQualityDef($el.value)">
+              <option value="" :selected="!bldQualityDefId()">None</option>
+              <template x-for="q in bldQualityDefs()" :key="q.trash_id">
+                <option :value="q.trash_id" :selected="q.trash_id === bldQualityDefId()" x-text="q.type"></option>
+              </template>
+            </select>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:2px">The quality sizes the guide pairs with this profile (trash_quality_definition).</div>
           </div>
           <div class="form-group" style="margin:0">
             <label for="bld-g-url">trash_url</label>
@@ -356,6 +389,69 @@
         <button type="button" class="btn btn-sm" style="background:var(--accent-blue-strong);color:var(--text-on-accent)"
                 @click="bldStartConfirm()" :disabled="bldStart.loading"
                 x-text="bldStart.loading ? 'Opening…' : 'Start'"></button>
+      </div>
+    </div>
+  </div>
+  </template>
+
+  <!-- Profile Builder: Export for TRaSH-Guides -->
+  <template x-if="bldExport.show">
+  <div class="modal-overlay" @keydown.escape.window="bldExport.show = false">
+    <div class="modal" style="max-width:900px;width:94vw;padding:0" role="dialog" aria-modal="true" aria-labelledby="modal-title-bld-export" x-trap.noscroll.inert="bldExport.show">
+      <div class="modal-body" style="padding:24px 24px 12px;max-height:75vh;overflow:auto">
+        <h2 id="modal-title-bld-export" class="modal-title">Export for TRaSH-Guides</h2>
+        <p style="font-size:13px;color:var(--text-secondary);line-height:1.5;margin:0 0 12px">
+          The files a pull request needs, at their place in the TRaSH-Guides repository. Unpack the zip at the root of your fork,
+          or copy each file. Clonarr does not push anything.
+        </p>
+        <div x-show="bldExport.loading" style="padding:16px 0"><span class="spinner"></span> Making the files...</div>
+        <div x-show="bldExport.error" x-cloak style="padding:8px 12px;border:1px solid var(--accent-red);border-radius:4px;color:var(--accent-red);font-size:13px" x-text="bldExport.error"></div>
+        <template x-if="bldExport.data">
+          <div>
+            <div style="font-size:12px;font-weight:600;margin:4px 0 6px">Check report</div>
+            <template x-for="(level, li) in ['error','confirm','warning','info']" :key="level">
+              <template x-for="(it, ii) in bldExportIssues(level)" :key="li + '-' + ii">
+                <div style="font-size:12px;line-height:1.5;padding:5px 10px;margin-bottom:4px;border-radius:4px;border-left:3px solid"
+                     :style="{ borderLeftColor: level === 'error' ? 'var(--accent-red)' : (level === 'info' ? 'var(--border)' : 'var(--accent-orange)'), background: level === 'error' ? 'color-mix(in srgb, var(--accent-red) 10%, transparent)' : (level === 'info' ? 'transparent' : 'var(--fill-orange-soft)') }">
+                  <b x-text="level === 'error' ? 'Fix first: ' : (level === 'confirm' ? 'Changes other profiles: ' : (level === 'warning' ? 'Check: ' : ''))"></b>
+                  <span x-text="it.text"></span>
+                </div>
+              </template>
+            </template>
+            <label x-show="bldExportIssues('confirm').length" style="display:flex;gap:8px;align-items:center;font-size:12px;margin:6px 0 0;cursor:pointer">
+              <input type="checkbox" x-model="bldExport.confirmed"> Yes, change these scores for the other profiles too.
+            </label>
+            <div style="font-size:12px;font-weight:600;margin:14px 0 6px"
+                 x-text="bldExport.data.files.length ? bldExport.data.files.length + (bldExport.data.files.length === 1 ? ' file' : ' files') : 'Files'"></div>
+            <div x-show="!bldExport.data.files.length" style="font-size:12px;color:var(--text-muted)">Nothing to change: the guide files already match this profile.</div>
+            <template x-for="f in bldExport.data.files" :key="f.path">
+              <div style="border:1px solid var(--border);border-radius:4px;margin-bottom:6px">
+                <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:12px">
+                  <span style="font-size:10px;padding:1px 6px;border-radius:3px;text-transform:uppercase;letter-spacing:.03em"
+                        :style="{ background: f.status === 'new' ? 'color-mix(in srgb, var(--accent-green) 18%, transparent)' : 'color-mix(in srgb, var(--accent-blue) 18%, transparent)' }"
+                        x-text="f.status"></span>
+                  <span style="font-family:monospace;word-break:break-all" x-text="f.path"></span>
+                  <span style="color:var(--text-muted);flex:1" x-text="f.what"></span>
+                  <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 8px" @click="bldExportToggle(f.path)"
+                          x-text="bldExport.open[f.path] ? 'Hide' : (f.status === 'new' ? 'Show' : 'Show changes')"></button>
+                  <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 8px" @click="bldExportCopy(f)">Copy</button>
+                </div>
+                <template x-if="bldExport.open[f.path]">
+                  <pre style="margin:0;padding:8px 10px;border-top:1px solid var(--border);font-size:11px;line-height:1.45;max-height:320px;overflow:auto;white-space:pre"
+                  ><template x-for="(line, n) in (f.diff || f.content).split('\n')" :key="n"><span style="display:block"
+                      :style="{ color: f.diff && line.startsWith('+') ? 'var(--accent-green)' : (f.diff && line.startsWith('-') ? 'var(--accent-red)' : 'inherit') }"
+                      x-text="line || ' '"></span></template></pre>
+                </template>
+              </div>
+            </template>
+          </div>
+        </template>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm" @click="bldExport.show = false">Close</button>
+        <button type="button" class="btn btn-sm" style="background:var(--accent-blue-strong);color:var(--text-on-accent)"
+                @click="bldExportDownload()" :disabled="bldExport.loading || bldExport.downloading || bldExportBlocked()"
+                x-text="bldExport.downloading ? 'Downloading...' : 'Download zip'"></button>
       </div>
     </div>
   </div>
