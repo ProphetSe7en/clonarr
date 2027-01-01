@@ -10,6 +10,8 @@
 // guide's model (profile format, or a member of a cf-group); users do not see
 // roles, they see on/off and a score.
 
+import { cfgbMD5 } from './cf-group-builder.js';
+
 function clone(v) { return v == null ? v : JSON.parse(JSON.stringify(v)); }
 
 export default {
@@ -123,6 +125,7 @@ export default {
         this.bldSearch = '';
         this.pb = { ...this.pb, appType: app, qualityItems: clone(p.qualities || []), qualityEditorOpen: false };
         this._bldEnsureQualityIds();
+        this._bldInitGuide();
         this.bldBaseline = this._bldSnapshot();
         this.activeAppType = app;
         this.currentSection = 'advanced';
@@ -489,6 +492,122 @@ export default {
       return '';
     },
 
+    // --- TRaSH-Guides fields and roles (contributor switch) ---------------------
+    //
+    // Shown only with CLONARR_DEV_FEATURES=true and Settings > Show TRaSH
+    // schema fields, the same switch the CF editor and CF Group Builder use.
+    // Users see on/off and scores; these say how the profile sits in the guide.
+
+    bldTrashMode() { return !!(this.config?.devFeatures && this.config?.trashSchemaFields); },
+
+    bldGuide() { return this.bldProfile?.builder?.guide || {}; },
+
+    // The profile's own trash_id: md5 of the app and the name, the same
+    // convention as the CF Group Builder, so both tools make ids one way.
+    _bldGuideIdFor(name) {
+      const n = (name || '').trim();
+      return n ? cfgbMD5(this.bldApp + ':' + n) : '';
+    },
+
+    // A profile that has its own trash_id keeps it when renamed (locked);
+    // one without gets it from its name and follows the name.
+    _bldInitGuide() {
+      const b = this.bldProfile?.builder;
+      if (!b) return;
+      b.guide = b.guide || {};
+      if (!this.bldTrashMode()) return;
+      const g = b.guide;
+      if (g.trashId) { if (g.idLocked === undefined) g.idLocked = true; }
+      else { g.idLocked = false; g.trashId = this._bldGuideIdFor(this.bldProfile.name); }
+    },
+
+    bldNameChanged() {
+      if (!this.bldTrashMode()) return;
+      const g = this.bldProfile.builder.guide;
+      if (g && !g.idLocked) g.trashId = this._bldGuideIdFor(this.bldProfile.name);
+    },
+
+    bldToggleIdLock() {
+      const g = this.bldProfile.builder.guide;
+      g.idLocked = !g.idLocked;
+      if (!g.idLocked) g.trashId = this._bldGuideIdFor(this.bldProfile.name);
+    },
+
+    bldSetGuide(field, value) {
+      const g = this.bldProfile.builder.guide;
+      if (field === 'group') {
+        const n = parseInt(value, 10);
+        if (n) g.group = n; else delete g.group;
+      } else if (field === 'visible') {
+        if (value) g.visible = 'private'; else delete g.visible;
+      } else if (field === 'trashId') {
+        g.trashId = String(value || '').trim().toLowerCase();
+      } else {
+        const v = String(value || '');
+        if (v.trim()) g[field] = v; else delete g[field];
+      }
+    },
+
+    // The file name the guide would use, from the name, when none is set.
+    bldAutoSlug() {
+      return (this.bldProfile?.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    },
+
+    // The groups.json display groups the guide has for this app.
+    bldDisplayGroups() {
+      const names = new Set((this.trashProfiles?.[this.bldApp] || []).map(p => p.groupName).filter(n => n && n !== 'Other'));
+      const cur = this.bldGuide().displayGroup;
+      if (cur) names.add(cur);
+      return [...names];
+    },
+
+    // The cf-group a format belongs to in the guide, if any.
+    bldCatalogGroupOf(id) { return this.bldIndex?.[id]?.groupId || ''; },
+
+    bldGroupName(groupId) {
+      const g = this.bldGroupIndex?.[groupId];
+      return g ? (g.shortName || g.name) : '';
+    },
+
+    // Makes a format one of the profile's own (formatItems) instead of a
+    // member of its group in this profile.
+    bldMoveToProfile(id) {
+      const p = this.bldProfile;
+      p.builder.roles = { ...p.builder.roles, [id]: { role: 'formatItem' } };
+    },
+
+    // Puts a profile format back in its guide group, with the group's
+    // required / on-by-default flags for it.
+    bldMoveToGroup(id) {
+      const gid = this.bldCatalogGroupOf(id);
+      const g = this.bldGroupIndex?.[gid];
+      if (!g) return;
+      const cf = (g.cfs || []).find(c => c.trashId === id);
+      const p = this.bldProfile;
+      p.builder.roles = {
+        ...p.builder.roles,
+        [id]: { role: 'group', group: gid, required: !!cf?.required, default: !cf?.required && !!cf?.cfDefault },
+      };
+      if (this.bldOn(id) && !p.builder.groups[gid]) {
+        p.builder.groups = { ...p.builder.groups, [gid]: { included: true, default: !!g.defaultEnabled } };
+      }
+    },
+
+    // Opens a group in the CF Group Builder, where group content (formats,
+    // required, on by default) is edited. The builder stays open on its tab.
+    async bldEditGroupInCFGB(groupId) {
+      const app = this.bldApp;
+      this.advancedTab = 'group-builder';
+      location.hash = this.navHref('advanced', { appType: app, advancedTab: 'group-builder' });
+      await this.$nextTick();
+      await this.cfgbLoad(app);
+      const saved = (this.cfgbSavedGroups || []).find(g => g.trash_id === groupId);
+      if (saved && typeof this.cfgbLoadForEdit === 'function') { this.cfgbLoadForEdit(saved); return; }
+      const g = (this.cfgbTrashCFGroups || []).find(x => x.trash_id === groupId);
+      if (g) this.cfgbLoadFromTrash(g);
+      else this.showToast('That group was not found in the CF Group Builder.', 'warning', 6000);
+    },
+
     // --- Saving ----------------------------------------------------------------
 
     _bldPayload(name) {
@@ -520,6 +639,9 @@ export default {
       if (Object.keys(p.formatItems).length === 0) return 'Turn on at least one format.';
       if (!p.qualities.some(q => q.allowed)) return 'Allow at least one quality (Edit qualities).';
       if (!p.cutoff || !p.qualities.some(q => q.allowed && q.name === p.cutoff)) return 'Pick a cutoff among the allowed qualities.';
+      const g = p.builder?.guide;
+      if (g?.trashId && !/^[0-9a-f]{32}$/.test(g.trashId)) return 'The trash_id must be 32 lowercase hex characters (0-9, a-f).';
+      if (g?.group && (g.group < 1 || g.group > 99)) return 'The guide group number must be between 1 and 99.';
       return '';
     },
 
@@ -543,7 +665,13 @@ export default {
       if (this.bldEditId) p.builder.startedFrom = 'imported:' + this.bldEditId;
       // A copy is a profile of its own: never the guide id of what it came from.
       delete p.builder.updateOf;
-      if (p.builder.guide) { delete p.builder.guide.trashId; delete p.builder.guide.idLocked; }
+      const keepOwnId = !this.bldEditId && this.bldTrashMode() && p.builder.guide?.idLocked && p.builder.guide?.trashId;
+      if (p.builder.guide && !keepOwnId) {
+        delete p.builder.guide.trashId;
+        delete p.builder.guide.idLocked;
+        // With the TRaSH-Guides fields on, the new profile gets its own id.
+        if (this.bldTrashMode()) p.builder.guide.trashId = this._bldGuideIdFor(name);
+      }
       const ok = await this._bldWrite(p, '', msg => { this.bldSaveAs.error = msg; });
       if (ok) this.bldSaveAs.show = false;
     },

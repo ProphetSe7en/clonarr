@@ -1,6 +1,6 @@
 import { copyToClipboard } from '../utils/clipboard.js';
 
-function cfgbMD5(str) {
+export function cfgbMD5(str) {
   function rh(n) { let s = ''; for (let j = 0; j <= 3; j++) s += ((n >> (j*8+4)) & 0xf).toString(16) + ((n >> (j*8)) & 0xf).toString(16); return s; }
   function ad(a,b) { const l = (a & 0xffff) + (b & 0xffff); return (((a >> 16) + (b >> 16) + (l >> 16)) << 16) | (l & 0xffff); }
   function rot(n,c) { return (n << c) | (n >>> (32 - c)); }
@@ -146,6 +146,19 @@ export default {
             groupName: p.groupName || 'Other',
           }))
           .filter(p => p.trashId && p.name);
+        // With the TRaSH-Guides fields on, Profile Builder profiles that have
+        // their own trash_id can be added to a group too.
+        if (this.config?.devFeatures && this.config?.trashSchemaFields) {
+          if (!this.importedProfiles?.[appType]) await this.loadImportedProfiles?.(appType);
+          if (this._cfgbLoadFor !== appType) return; // superseded
+          const have = new Set(this.cfgbProfiles.map(p => p.trashId));
+          for (const ip of (this.importedProfiles?.[appType] || [])) {
+            const g = ip.builder?.guide;
+            if (!g?.trashId || have.has(g.trashId)) continue;
+            have.add(g.trashId);
+            this.cfgbProfiles.push({ trashId: g.trashId, name: ip.name, group: g.group || 99, groupName: g.displayGroup || 'Your profiles' });
+          }
+        }
         // Collapse all profile cards by default — mirrors the Profiles /
         // TRaSH Sync tab behaviour where the user opens the card they care
         // about rather than scrolling past 50+ profiles up front.
