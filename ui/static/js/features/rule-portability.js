@@ -9,7 +9,7 @@ export default {
   state: {
     showExportRuleModal: false,
     exportRuleContent: '',   // pretty-printed JSON shown in the modal
-    exportRuleName: '',      // base profile name, used for the download filename
+    exportRuleName: '',      // profile name in Arr (else the base profile's), used for the download filename
     exportRuleCopied: false,
     // Import
     showImportRuleModal: false,
@@ -32,7 +32,7 @@ export default {
         }
         const data = await r.json();
         this.exportRuleContent = JSON.stringify(data, null, 2);
-        this.exportRuleName = data?.baseProfile?.name || data?.app || 'rule';
+        this.exportRuleName = data?.profileName || data?.baseProfile?.name || data?.app || 'rule';
         this.exportRuleCopied = false;
         this.showExportRuleModal = true;
       } catch (e) {
@@ -173,6 +173,8 @@ export default {
       if (!this.profileDetail?.detail) { this.showToast('Could not open the editor.', 'error', 6000); return; }
       // Apply & Sync may then put it on a profile that already exists in Arr.
       this.profileDetail._fromImport = true;
+      // Create New offers the name the profile had where it was exported.
+      this.profileDetail._importName = (exp.profileName || '').trim();
 
       const ru = exp.rule || {};
       this.applyRuleStateToEditor({

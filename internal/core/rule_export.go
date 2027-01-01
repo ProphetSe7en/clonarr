@@ -31,6 +31,11 @@ type SyncRuleExport struct {
 	App           string            `json:"app"` // "radarr" | "sonarr"
 	BaseProfile   ExportBaseProfile `json:"baseProfile"`
 	Rule          ExportedRule      `json:"rule"`
+	// ProfileName is the name the profile has in Radarr or Sonarr on the
+	// install it was exported from. Import offers it as the name for the
+	// new profile and the download is named after it. Empty when the rule
+	// has not been synced yet.
+	ProfileName string `json:"profileName,omitempty"`
 	// CustomFormats bundles the FULL definition of every non-TRaSH custom CF
 	// the rule references, read from clonarr's own registry (no Arr needed).
 	// TRaSH CFs are NOT bundled, they are referenced by trash_id in the rule

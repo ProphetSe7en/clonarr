@@ -1628,7 +1628,9 @@ export default {
         importedProfileId: '',
         profileName: profile.name,
         arrProfileId: '0',
-        newProfileName: profile.name,
+        // After Import sync rule, offer the name the profile had where it
+        // was exported.
+        newProfileName: (this.profileDetail?._fromImport && this.profileDetail?._importName) || profile.name,
         behavior: { addMode: 'add_missing', removeMode: 'remove_custom', resetMode: 'reset_to_zero' }
       };
       // Re-arm the edit-session lock on every Save & Sync click. Without
@@ -1661,7 +1663,7 @@ export default {
         importedProfileId: '',
         profileName: profile.name,
         arrProfileId: '0',
-        newProfileName: profile.name + ' (Copy)',
+        newProfileName: (this.profileDetail?._fromImport && this.profileDetail?._importName) || (profile.name + ' (Copy)'),
         behavior: { addMode: 'add_missing', removeMode: 'remove_custom', resetMode: 'reset_to_zero' }
       };
       try {

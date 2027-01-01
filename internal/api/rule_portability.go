@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // errImportCFNotStored is returned when a bundled custom format could not be
@@ -81,7 +82,20 @@ func (s *Server) handleExportRule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	export := core.BuildSyncRuleExport(rule, inst.Type, profileName, s.Core.Version, customByID, s.Core.Config.Get().QualitySizeSets)
+	export.ProfileName = s.ruleArrProfileName(rule)
 	writeJSON(w, export)
+}
+
+// ruleArrProfileName returns the name of the rule's profile in Radarr or
+// Sonarr as of its last sync, or "" when it has not been synced.
+func (s *Server) ruleArrProfileName(rule *core.AutoSyncRule) string {
+	if rule == nil || rule.InstanceID == "" || rule.ArrProfileID == 0 {
+		return ""
+	}
+	if e := s.Core.Config.GetLatestSyncEntry(rule.InstanceID, rule.ArrProfileID); e != nil {
+		return strings.TrimSpace(e.ArrProfileName)
+	}
+	return ""
 }
 
 // importedRuleExport builds the export of a rule that syncs from an imported
@@ -103,6 +117,7 @@ func (s *Server) importedRuleExport(rule *core.AutoSyncRule, app string, customB
 		return core.SyncRuleExport{}, false
 	}
 	core.AddProfileCustomFormats(&exp, customByID)
+	exp.ProfileName = s.ruleArrProfileName(rule)
 	return exp, true
 }
 
@@ -362,9 +377,15 @@ func (s *Server) saveSharedProfile(exp *core.SyncRuleExport, remap map[string]st
 	for _, p := range s.Core.Profiles.List(exp.App) {
 		taken[strings.ToLower(p.Name)] = true
 	}
-	name := strings.TrimSpace(exp.Profile.Name)
+	// The name it had in Radarr or Sonarr where it was shared is the one
+	// its maker chose; the profile's own name is only the base it came from.
+	base := strings.TrimSpace(exp.ProfileName)
+	if base == "" || utf8.RuneCountInString(base) > 200 {
+		base = strings.TrimSpace(exp.Profile.Name)
+	}
+	name := base
 	for i := 2; taken[strings.ToLower(name)]; i++ {
-		name = strings.TrimSpace(exp.Profile.Name) + " (" + strconv.Itoa(i) + ")"
+		name = base + " (" + strconv.Itoa(i) + ")"
 	}
 	prof.ID = core.GenerateID()
 	prof.Name = name

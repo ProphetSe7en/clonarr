@@ -139,6 +139,9 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		core.AddProfileCustomFormats(&exp, customByID)
+		if fromRule {
+			exp.ProfileName = s.ruleArrProfileName(&rule)
+		}
 		writeJSON(w, exp)
 		return
 	}
@@ -168,6 +171,9 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 		} else {
 			core.AddProfileCustomFormats(&exp, customByID)
 		}
+	}
+	if fromRule {
+		exp.ProfileName = s.ruleArrProfileName(&rule)
 	}
 	writeJSON(w, exp)
 }

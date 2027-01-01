@@ -609,7 +609,7 @@ export default {
           m.exportText = JSON.stringify(d, null, 2);
           m.format = 'rule';
           m.whole = !d?.baseProfile?.trashId;
-          m.fileName = d?.baseProfile?.name || appType;
+          m.fileName = d?.profileName || d?.baseProfile?.name || appType;
         } else if (d.notTrash) {
           legacy('This profile cannot be shared as a sync rule (a profile read from Radarr or Sonarr, or one without qualities), so this config can only be loaded in the Scoring Sandbox.');
         } else {
