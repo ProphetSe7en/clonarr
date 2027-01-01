@@ -86,6 +86,7 @@ type TrashQualityProfile struct {
 	TrashScoreSet         string            `json:"trash_score_set,omitempty"`
 	TrashDescription      string            `json:"trash_description,omitempty"`
 	TrashURL              string            `json:"trash_url,omitempty"`
+	Visible               string            `json:"visible,omitempty"` // "private" hides it in the guide
 	Group                 int               `json:"group"`
 	UpgradeAllowed        bool              `json:"upgradeAllowed"`
 	Cutoff                string            `json:"cutoff"`

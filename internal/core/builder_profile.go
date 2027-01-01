@@ -67,6 +67,7 @@ type GuideMeta struct {
 	QualityDefinition map[string]string `json:"qualityDefinition,omitempty"`
 	Slug              string            `json:"slug,omitempty"`         // file name without .json
 	DisplayGroup      string            `json:"displayGroup,omitempty"` // groups.json group name
+	Visible           string            `json:"visible,omitempty"`      // "private" hides the profile in the guide
 }
 
 var trashIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -326,18 +327,23 @@ func BuilderStartFromTrash(ad *AppData, appType, trashID string) (ImportedProfil
 		}
 	}
 	b.FormatItemsOrder = order
-	if len(tp.TrashQualityDefinition) > 0 || tp.TrashDescription != "" || tp.TrashURL != "" {
-		qd := make(map[string]string, len(tp.TrashQualityDefinition))
+	// The guide fields a copy keeps: not the trash_id or the file name,
+	// which belong to the guide's own profile.
+	var qd map[string]string
+	if len(tp.TrashQualityDefinition) > 0 {
+		qd = make(map[string]string, len(tp.TrashQualityDefinition))
 		for k, v := range tp.TrashQualityDefinition {
 			qd[k] = v
 		}
-		b.Guide = &GuideMeta{
-			Description:       tp.TrashDescription,
-			URL:               tp.TrashURL,
-			Group:             tp.Group,
-			ScoreSet:          scoreSet,
-			QualityDefinition: qd,
-		}
+	}
+	b.Guide = &GuideMeta{
+		Description:       tp.TrashDescription,
+		URL:               tp.TrashURL,
+		Group:             tp.Group,
+		Visible:           tp.Visible,
+		ScoreSet:          scoreSet,
+		QualityDefinition: qd,
+		DisplayGroup:      profileDisplayGroup(ad, tp.TrashID),
 	}
 
 	on := ComputeTrashDefaults(tp, ad)
@@ -405,6 +411,125 @@ func BuilderStartBlank(appType string) ImportedProfile {
 		FormatItems:           map[string]int{},
 		Builder:               &BuilderData{},
 	}
+}
+
+// BuilderOverlayTrashFile puts a TRaSH-Guides profile file's own values on
+// start, a start made from the same profile in the local guide data (ad):
+// settings, qualities (when the file has them), score set, and its
+// formatItems in place of the guide's. Group formats stay as the local guide
+// has them, scored with the file's score set. A format the guide lists as a
+// profile format but the file does not goes back to its group, if a group
+// that includes the profile has it, and stays on when the group would turn
+// it on.
+func BuilderOverlayTrashFile(ad *AppData, start ImportedProfile, f *ImportedProfile) ImportedProfile {
+	start.Name = f.Name
+	start.UpgradeAllowed = f.UpgradeAllowed
+	start.CutoffScore = f.CutoffScore
+	start.MinFormatScore = f.MinFormatScore
+	start.MinUpgradeFormatScore = f.MinUpgradeFormatScore
+	start.Language = f.Language
+	if len(f.Qualities) > 0 {
+		start.Qualities = cloneQualityItems(f.Qualities)
+		start.Cutoff = f.Cutoff
+	}
+	start.ScoreSet = f.ScoreSet
+	b := start.Builder
+	if b == nil {
+		b = &BuilderData{}
+		start.Builder = b
+	}
+	if b.Roles == nil {
+		b.Roles = map[string]CFRole{}
+	}
+	if start.FormatItems == nil {
+		start.FormatItems = map[string]int{}
+	}
+	if start.FormatComments == nil {
+		start.FormatComments = map[string]string{}
+	}
+	if b.Guide != nil {
+		b.Guide.ScoreSet = f.ScoreSet
+	}
+
+	// The group, among those that include the profile, a format is in.
+	profileID := start.TrashProfileID
+	groupOf := func(id string) (*TrashCFGroup, *CFGroupEntry) {
+		if ad == nil {
+			return nil, nil
+		}
+		for _, g := range ad.CFGroups {
+			if !groupIncludes(g, profileID) {
+				continue
+			}
+			for i := range g.CustomFormats {
+				if g.CustomFormats[i].TrashID == id {
+					return g, &g.CustomFormats[i]
+				}
+			}
+		}
+		return nil, nil
+	}
+	score := func(id string) int {
+		if ad != nil {
+			if cf, ok := ad.CustomFormats[id]; ok {
+				return builderTrashScore(cf, f.ScoreSet)
+			}
+		}
+		return 0
+	}
+
+	for id, r := range b.Roles {
+		if r.Role != BuilderRoleFormatItem {
+			continue
+		}
+		if _, inFile := f.FormatItems[id]; inFile {
+			continue
+		}
+		g, e := groupOf(id)
+		if g == nil {
+			delete(start.FormatItems, id)
+			delete(start.FormatComments, id)
+			delete(b.Roles, id)
+			continue
+		}
+		nr := CFRole{Role: BuilderRoleGroup, Group: g.TrashID, Required: e.Required}
+		if !e.Required {
+			nr.Default = e.Default != nil && *e.Default
+		}
+		b.Roles[id] = nr
+		if g.Default == "true" && (nr.Required || nr.Default) {
+			start.FormatItems[id] = score(id)
+		} else {
+			delete(start.FormatItems, id)
+		}
+	}
+	// Group formats: scores from the file's score set.
+	for id := range start.FormatItems {
+		if _, inFile := f.FormatItems[id]; !inFile {
+			start.FormatItems[id] = score(id)
+		}
+	}
+	for id, sc := range f.FormatItems {
+		start.FormatItems[id] = sc
+		if n := f.FormatComments[id]; n != "" {
+			start.FormatComments[id] = n
+		}
+		b.Roles[id] = CFRole{Role: BuilderRoleFormatItem}
+	}
+	return start
+}
+
+// profileDisplayGroup is the groups.json group a guide profile is listed
+// under, or "".
+func profileDisplayGroup(ad *AppData, trashID string) string {
+	for _, pg := range ad.ProfileGroups {
+		for _, id := range pg.Profiles {
+			if id == trashID {
+				return pg.Name
+			}
+		}
+	}
+	return ""
 }
 
 func groupIncludes(g *TrashCFGroup, profileTrashID string) bool {

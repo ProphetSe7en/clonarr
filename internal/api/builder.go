@@ -213,7 +213,7 @@ func (s *Server) handleBuilderStartFile(w http.ResponseWriter, r *http.Request) 
 			writeError(w, 404, err.Error())
 			return
 		}
-		out = builderOverlayTrashFile(start, p)
+		out = core.BuilderOverlayTrashFile(ad, start, p)
 	} else {
 		if trashBase == nil {
 			// Groups are shown for the guide profile this id names; one
@@ -237,47 +237,6 @@ func rawKeys(content string) map[string]json.RawMessage {
 		return nil
 	}
 	return m
-}
-
-// builderOverlayTrashFile puts a TRaSH-Guides profile file's own values on a
-// start made from the same profile in the local guide data: settings,
-// qualities, score set, and its formatItems in place of the guide's. Group
-// formats stay as the local guide has them.
-func builderOverlayTrashFile(start core.ImportedProfile, f *core.ImportedProfile) core.ImportedProfile {
-	start.Name = f.Name
-	start.UpgradeAllowed = f.UpgradeAllowed
-	start.Cutoff = f.Cutoff
-	start.CutoffScore = f.CutoffScore
-	start.MinFormatScore = f.MinFormatScore
-	start.MinUpgradeFormatScore = f.MinUpgradeFormatScore
-	start.Language = f.Language
-	start.Qualities = f.Qualities
-	start.ScoreSet = f.ScoreSet
-	b := start.Builder
-	if b.Roles == nil {
-		b.Roles = map[string]core.CFRole{}
-	}
-	if start.FormatComments == nil {
-		start.FormatComments = map[string]string{}
-	}
-	for id, r := range b.Roles {
-		if r.Role != core.BuilderRoleFormatItem {
-			continue
-		}
-		if _, inFile := f.FormatItems[id]; !inFile {
-			delete(start.FormatItems, id)
-			delete(start.FormatComments, id)
-			delete(b.Roles, id)
-		}
-	}
-	for id, score := range f.FormatItems {
-		start.FormatItems[id] = score
-		if n := f.FormatComments[id]; n != "" {
-			start.FormatComments[id] = n
-		}
-		b.Roles[id] = core.CFRole{Role: core.BuilderRoleFormatItem}
-	}
-	return start
 }
 
 // builderKeepKnown leaves out of p the formats this install does not have,
@@ -315,6 +274,9 @@ func (s *Server) builderKeepKnown(app string, ad *core.AppData, p *core.Imported
 					if r, ok := p.Builder.Roles[id]; ok {
 						p.Builder.Roles[to] = r
 					}
+				} else {
+					// Two formats in the file are the same one here.
+					dropped = append(dropped, name)
 				}
 			} else {
 				dropped = append(dropped, name)

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -43,7 +44,11 @@ func builderStartApp(t *testing.T) (*Server, string) {
 		name  string
 		score int
 	}{bsCFA: {"Format A", 100}, bsCFB: {"Format B", 50}, bsCFC: {"Format C", 20}, bsCFD: {"Format D", 30}} {
-		write("cf/"+id+".json", map[string]any{"trash_id": id, "name": f.name, "trash_scores": map[string]int{"default": f.score}})
+		scores := map[string]int{"default": f.score}
+		if id == bsCFB {
+			scores["sqp"] = 55
+		}
+		write("cf/"+id+".json", map[string]any{"trash_id": id, "name": f.name, "trash_scores": scores})
 	}
 	write("quality-profiles/web-1080p.json", map[string]any{
 		"trash_id": bsProfile, "name": "WEB-1080p", "upgradeAllowed": true, "cutoff": "WEB 1080p",
@@ -61,7 +66,10 @@ func builderStartApp(t *testing.T) (*Server, string) {
 	})
 	write("cf-groups/off.json", map[string]any{
 		"name": "[Optional] Off", "trash_id": bsGroupOf,
-		"custom_formats":   []map[string]any{{"name": "Format D", "trash_id": bsCFD, "required": false}},
+		"custom_formats": []map[string]any{
+			{"name": "Format D", "trash_id": bsCFD, "required": false},
+			{"name": "Format A", "trash_id": bsCFA, "required": false},
+		},
 		"quality_profiles": map[string]any{"include": map[string]string{"WEB-1080p": bsProfile}},
 	})
 
@@ -270,6 +278,24 @@ func TestHandleBuilderStartFile(t *testing.T) {
 	}
 	if len(res.Dropped) != 1 || res.Dropped[0] != "Gone" {
 		t.Errorf("trash file 2: dropped = %v, want [Gone]", res.Dropped)
+	}
+	// A is a profile format here and also in the default-off group; the
+	// file leaves it out of formatItems, so it goes back to that group, off.
+	if r := p.Builder.Roles[bsCFA]; r.Role != core.BuilderRoleGroup || r.Group != bsGroupOf {
+		t.Errorf("trash file 2: A role = %+v, want the default-off group", r)
+	}
+	if err := core.ValidateBuilder(&p); err != nil {
+		t.Errorf("trash file 2: does not validate: %v", err)
+	}
+
+	// The file's score set scores the group formats too.
+	trashFile3 := strings.Replace(trashFile2, `"upgradeAllowed"`, `"trash_score_set":"sqp","upgradeAllowed"`, 1)
+	code, res, body = builderStartFile(t, s, "sonarr", trashFile3)
+	if code != 200 {
+		t.Fatalf("trash file 3: status %d %s", code, body)
+	}
+	if res.Profile.ScoreSet != "sqp" || res.Profile.FormatItems[bsCFB] != 55 {
+		t.Errorf("trash file 3: set %q B %d, want sqp and 55", res.Profile.ScoreSet, res.Profile.FormatItems[bsCFB])
 	}
 
 	// A Clonarr profile file: a custom format from elsewhere moves to yours
