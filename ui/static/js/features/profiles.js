@@ -3273,9 +3273,8 @@ export default {
       // or other changes, the passed-in sh may be stale (Alpine template reference).
       const freshHistory = (this.syncHistory[inst.id] || []).filter(h => h.arrProfileId === shArg.arrProfileId);
       const sh = freshHistory[0] || shArg;
-      // Set target Arr profile for sync modal to pick up
-      this.resyncTargetArrProfileId = sh.arrProfileId;
-      // Imported/builder profile: open in Profile Builder editor
+      // Imported/builder profile: open in the Profile Builder. It has no sync,
+      // so no target Arr profile is set for a later sync modal to pick up.
       if (sh.importedProfileId) {
         const allImported = this.importedProfiles[inst.type] || [];
         const imported = allImported.find(p => p.id === sh.importedProfileId);
@@ -3286,6 +3285,8 @@ export default {
         this.editBuilderProfile(inst.type, imported);
         return;
       }
+      // Set target Arr profile for sync modal to pick up
+      this.resyncTargetArrProfileId = sh.arrProfileId;
       // TRaSH profile: find and open profile detail
       const profile = (this.trashProfiles[inst.type] || []).find(p => p.trashId === sh.profileTrashId);
       if (!profile) {

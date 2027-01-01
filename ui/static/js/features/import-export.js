@@ -269,9 +269,39 @@ export default {
         this.exportContent = this.generateRecyclarrYAML(p);
         this.exportGroupIncludes = [];
       } else if (this.exportTab === 'trash') {
-        this.exportContent = this.generateTrashJSON(p);
-        this.exportGroupIncludes = this.generateGroupIncludes(p);
+        const v = this._trashExportView(p);
+        this.exportContent = this.generateTrashJSON(v);
+        this.exportGroupIncludes = this.generateGroupIncludes(v);
       }
+    },
+
+    // A profile saved by the Profile Builder keeps its guide data in its
+    // builder block: its own trash_id and fields, each format's place
+    // (formatItems or a group) and the groups it is in. Shape it the way the
+    // TRaSH JSON export reads a profile. Other profiles pass through.
+    _trashExportView(p) {
+      const b = p?.builder;
+      if (!b) return p;
+      const g = b.guide || {};
+      const roles = b.roles || {};
+      const own = Object.keys(p.formatItems || {}).filter(id => !roles[id] || roles[id].role === 'formatItem');
+      const groups = {};
+      for (const [id, gr] of Object.entries(b.groups || {})) if (gr.included) groups[id] = true;
+      return {
+        ...p,
+        trashProfileId: g.trashId || '',
+        groupNum: g.group || 99,
+        trashDescription: g.description || '',
+        trashUrl: g.url || '',
+        visible: g.visible || '',
+        qualityDefinition: g.qualityDefinition || null,
+        // A marker id keeps the list from being read as empty, which would
+        // put every format in formatItems.
+        formatItemCFs: Object.fromEntries((own.length ? own : ['-']).map(id => [id, true])),
+        requiredCFs: [],
+        coreCFIds: [],
+        enabledGroups: groups,
+      };
     },
 
     generateRecyclarrYAML(p) {
@@ -543,16 +573,19 @@ export default {
         return item;
       });
 
-      // Build profile matching TRaSH's official JSON structure
-      const trashProfile = {
-        trash_id: p.trashProfileId || '',
-        name: p.name,
-      };
-      if (p.scoreSet) trashProfile.trash_score_set = p.scoreSet;
-      if (p.trashDescription) {
-        trashProfile.trash_description = p.trashDescription;
+      // Build profile matching TRaSH's official JSON structure, in the key
+      // order the guide files use.
+      const trashProfile = {};
+      if (p.visible) trashProfile.visible = p.visible;
+      trashProfile.trash_id = p.trashProfileId || '';
+      trashProfile.name = p.name;
+      if (p.trashDescription) trashProfile.trash_description = p.trashDescription;
+      if (p.trashUrl) trashProfile.trash_url = p.trashUrl;
+      if (p.qualityDefinition && Object.keys(p.qualityDefinition).length) {
+        trashProfile.trash_quality_definition = p.qualityDefinition;
       }
       trashProfile.group = p.groupNum || 99;
+      if (p.scoreSet && p.scoreSet !== 'default') trashProfile.trash_score_set = p.scoreSet;
       trashProfile.upgradeAllowed = p.upgradeAllowed || false;
       trashProfile.cutoff = p.cutoff || '';
       trashProfile.minFormatScore = p.minFormatScore ?? 0;

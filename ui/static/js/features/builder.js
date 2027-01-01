@@ -36,7 +36,27 @@ export default {
     // --- Opening -------------------------------------------------------------
 
     // New profile: ask where to start.
-    openBuilderStart(appType) {
+    // Opening the builder replaces what is open in it and closes the Profile
+    // Editor. Ask first when either has changes that are not saved; then()
+    // runs when it is fine to go on.
+    _bldConfirmLeave(then) {
+      const editorDirty = this.profileDetail && typeof this.profileDetailIsDirty === 'function' && this.profileDetailIsDirty();
+      const builderDirty = this.bldOpen && this.bldDirty();
+      if (!editorDirty && !builderDirty) return true;
+      this.confirmModal = {
+        show: true,
+        title: 'Discard changes?',
+        message: builderDirty
+          ? 'The profile open in the Profile Builder has changes that are not saved.'
+          : 'The profile open in the editor has changes that are not saved.',
+        confirmLabel: 'Discard',
+        onConfirm: () => { if (builderDirty) this.bldBaseline = this._bldSnapshot(); then(); },
+      };
+      return false;
+    },
+
+    openBuilderStart(appType, confirmed = false) {
+      if (!confirmed && !this._bldConfirmLeave(() => this.openBuilderStart(appType, true))) return;
       const app = appType || this.activeAppType || 'radarr';
       this.bldStart = { show: true, app, kind: 'trash', id: '', text: '', loading: false, error: '' };
       if (!this.importedProfiles?.[app]) this.loadImportedProfiles?.(app);
@@ -92,8 +112,9 @@ export default {
     },
 
     // Edit a saved profile: Save updates it.
-    editBuilderProfile(appType, p) {
+    editBuilderProfile(appType, p, confirmed = false) {
       if (!p?.id) return;
+      if (!confirmed && !this._bldConfirmLeave(() => this.editBuilderProfile(appType, p, true))) return;
       this.openBuilder(appType, 'imported:' + p.id, p.id).then(err => {
         if (err) this.showToast(err, 'error', 8000);
       });
@@ -612,7 +633,17 @@ export default {
 
     // Opens a group in the CF Group Builder, where group content (formats,
     // required, on by default) is edited. The builder stays open on its tab.
-    async bldEditGroupInCFGB(groupId) {
+    async bldEditGroupInCFGB(groupId, confirmed = false) {
+      if (!confirmed && typeof this.cfgbIsDirty === 'function' && this.cfgbIsDirty()) {
+        this.confirmModal = {
+          show: true,
+          title: 'Replace the group in the CF Group Builder?',
+          message: 'The CF Group Builder has a group open. Opening this group replaces it, and changes not saved there are lost.',
+          confirmLabel: 'Replace',
+          onConfirm: () => this.bldEditGroupInCFGB(groupId, true),
+        };
+        return;
+      }
       const app = this.bldApp;
       this.advancedTab = 'group-builder';
       location.hash = this.navHref('advanced', { appType: app, advancedTab: 'group-builder' });
