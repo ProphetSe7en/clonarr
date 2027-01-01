@@ -569,6 +569,9 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 				if req.CustomizeEnabled != nil {
 					cfg.AutoSync.Rules[i].CustomizeEnabled = req.CustomizeEnabled
 				}
+				if req.Description != nil {
+					cfg.AutoSync.Rules[i].Description = *req.Description
+				}
 				// Persist KeepArrCFIDs alongside the other request fields.
 				// Without this, the Compare flow's "leave this extra alone"
 				// list lived only on the request — frontend follows up with
@@ -659,6 +662,10 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		newDescription := ""
+		if req.Description != nil {
+			newDescription = *req.Description
+		}
 		nowSync := time.Now().Format(time.RFC3339)
 		// Same commit/snapshot/CF capture for newly-appended rules so the
 		// first sync of a fresh Save-and-Sync flow lands with complete
@@ -689,6 +696,7 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 			Behavior:             req.Behavior,
 			Overrides:            req.Overrides,
 			CustomizeEnabled:     req.CustomizeEnabled,
+			Description:          newDescription,
 			QualitySizeSource:    req.QualitySizeSource,
 			QualitySizeOverrides: req.QualitySizeOverrides,
 			LastSyncTime:         nowSync,

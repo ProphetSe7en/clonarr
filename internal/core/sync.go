@@ -207,6 +207,10 @@ type SyncRequest struct {
 	// (Compare apply, rollback, Sync All) must leave the stored value alone
 	// rather than reset it to off.
 	CustomizeEnabled *bool `json:"customizeEnabled,omitempty"`
+	// Description is the rule's notes from the profile editor. Pointer for
+	// the same reason as CustomizeEnabled: a caller that doesn't send it
+	// leaves the stored notes alone.
+	Description *string `json:"description,omitempty"`
 	// QualitySizeSource and QualitySizeOverrides mirror the rule's per-profile
 	// quality size choice. Only acted on when the target instance keeps sizes
 	// on its profiles rather than in one shared list. Empty source means off.

@@ -139,7 +139,8 @@ export default {
           overrides: syncBody.overrides || null,
           scoreOverrides: syncBody.scoreOverrides || null,
           qualityOverrides: syncBody.qualityOverrides || null,
-          qualityStructure: syncBody.qualityStructure || null
+          qualityStructure: syncBody.qualityStructure || null,
+          description: syncBody.description || ''
         };
         try {
           const r = await fetch('/api/auto-sync/rules', {
