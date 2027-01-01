@@ -122,6 +122,7 @@ export default {
     pageUnsaved() {
       if (this.upgradeOnPage() && this.upgradeDirty()) return 'upgrade';
       if (this.renameOnPage() && this.renameAutoFor && this.renameAutoDirty()) return 'rename';
+      if (this.bldVisible?.() && this.bldDirty()) return 'builder';
       return '';
     },
 
@@ -132,7 +133,8 @@ export default {
       if (!page) return false;
       const id = page === 'upgrade' ? this.upgradeFor : this.renameAutoFor;
       const name = (this.instances.find(i => i.id === id) || {}).name || 'the open instance';
-      const what = page === 'upgrade'
+      const what = page === 'builder' ? 'The profile in the Profile Builder has'
+        : page === 'upgrade'
         ? 'The Upgrade Search settings of ' + name + ' have'
         : 'The automatic rename of ' + name + ' has';
       this.confirmModal = {
@@ -140,7 +142,8 @@ export default {
         message: what + ' changes that are not saved. Leave the page and lose them?',
         confirmLabel: 'Leave them', cancelLabel: 'Stay',
         onConfirm: () => {
-          if (page === 'upgrade') {
+          if (page === 'builder') this.closeBuilder(true);
+          else if (page === 'upgrade') {
             this._upgradeSaved = this._upgradeFormKey(); this.upgradeFor = '';
             this.upgradeCopyFrom = ''; this.upgradeCopyNote = '';
           }

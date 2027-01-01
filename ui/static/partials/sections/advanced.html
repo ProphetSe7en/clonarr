@@ -1,6 +1,6 @@
 {{define "sections/advanced"}}
   <!-- ==================== ADVANCED SECTION ==================== -->
-  <div x-show="currentSection === 'advanced' && !profileBuilder && !profileDetail && !bldOpen" x-cloak>
+  <div x-show="currentSection === 'advanced' && !profileBuilder && !profileDetail && !(bldOpen && advancedTab === 'builder' && activeAppType === bldApp)" x-cloak>
     <!-- Builder sub-tab content -->
     <div x-show="advancedTab === 'builder'">
       <div class="page">

@@ -2,7 +2,7 @@
   <!-- ==================== PROFILE BUILDER ====================
        Its own screen (features/builder.js). Uses the Profile Editor's CSS
        classes for the look, never its state or functions. -->
-  <div x-show="bldOpen && bldProfile && currentSection === 'advanced'" x-cloak>
+  <div x-show="bldVisible()" x-cloak>
     <template x-if="bldProfile">
     <div class="page">
       <a class="back-link" @click="closeBuilder()">&larr; Back to Profile Builder</a>
@@ -38,9 +38,11 @@
       <div class="sp-basics" style="margin-bottom:12px">
         <div class="sp-basics-item">
           <span class="sp-basics-lbl">Score set</span>
-          <select class="sp-basics-input" aria-label="Score set"
-                  x-effect="populateSelectField($el, bldScoreSets().map(s => ({ value: s, name: s })), bldProfile.scoreSet || 'default')"
-                  @change="bldChangeScoreSet($el.value)"></select>
+          <select class="sp-basics-input" aria-label="Score set" @change="bldChangeScoreSet($el.value)">
+            <template x-for="s in bldScoreSets()" :key="s">
+              <option :value="s" :selected="s === (bldProfile.scoreSet || 'default')" x-text="s"></option>
+            </template>
+          </select>
           <span class="sp-basics-help" x-tt="'The TRaSH-Guides score set a format gets its score from when it is turned on. Formats still on the old set\'s score follow a new set; scores you changed stay.'">?</span>
         </div>
         <div class="sp-basics-item">
@@ -52,9 +54,11 @@
         </div>
         <div class="sp-basics-item">
           <span class="sp-basics-lbl">Cutoff</span>
-          <select class="sp-basics-input" aria-label="Cutoff"
-                  x-effect="populateSelectField($el, bldAllowedQualities().map(n => ({ value: n, name: n })), bldProfile.cutoff)"
-                  @change="bldProfile.cutoff = $el.value"></select>
+          <select class="sp-basics-input" aria-label="Cutoff" @change="bldProfile.cutoff = $el.value">
+            <template x-for="n in bldAllowedQualities()" :key="n">
+              <option :value="n" :selected="n === bldProfile.cutoff" x-text="n"></option>
+            </template>
+          </select>
         </div>
         <div class="sp-basics-item">
           <span class="sp-basics-lbl">Min score</span>

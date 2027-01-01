@@ -94,6 +94,7 @@ export default {
         p.builder.roles = p.builder.roles || {};
         p.builder.groups = p.builder.groups || {};
         p.scoreSet = p.scoreSet || '';
+        this.profileDetail = null;
         this.bldApp = app;
         this.bldEditId = editId || '';
         this.bldProfile = p;
@@ -114,8 +115,8 @@ export default {
       }
     },
 
+    // Loaded on every open, so formats made or pulled since show up.
     async _bldLoadCatalog(app) {
-      if (this.bldCatalog && this.bldCatalog._app === app) return;
       const [cr, pr] = await Promise.all([
         fetch(`/api/trash/${app}/all-cfs`),
         fetch(`/api/trash/${app}/quality-presets`),
@@ -142,6 +143,13 @@ export default {
 
     // --- Closing -------------------------------------------------------------
 
+    // The builder shows on its own tab for its own app; elsewhere it waits,
+    // open, until you come back or close it.
+    bldVisible() {
+      return this.bldOpen && !!this.bldProfile && this.currentSection === 'advanced'
+        && this.advancedTab === 'builder' && this.activeAppType === this.bldApp;
+    },
+
     bldDirty() {
       return this.bldOpen && this._bldSnapshot() !== this.bldBaseline;
     },
@@ -166,7 +174,12 @@ export default {
     _bldSnapshot() {
       const p = this.bldProfile;
       if (!p) return '';
-      return JSON.stringify([p, this._bldQualities()]);
+      // Names and roles of formats that are off are bookkeeping: turning a
+      // format on and off again is not a change.
+      const roles = {};
+      for (const [id, r] of Object.entries(p.builder.roles || {})) if (id in p.formatItems) roles[id] = r;
+      const { formatComments, builder, ...rest } = p;
+      return JSON.stringify([rest, { ...builder, roles }, this._bldQualities()]);
     },
 
     // --- Formats -------------------------------------------------------------
@@ -501,6 +514,9 @@ export default {
       const p = this._bldPayload(name);
       delete p.id;
       if (this.bldEditId) p.builder.startedFrom = 'imported:' + this.bldEditId;
+      // A copy is a profile of its own: never the guide id of what it came from.
+      delete p.builder.updateOf;
+      if (p.builder.guide) { delete p.builder.guide.trashId; delete p.builder.guide.idLocked; }
       const ok = await this._bldWrite(p, '', msg => { this.bldSaveAs.error = msg; });
       if (ok) this.bldSaveAs.show = false;
     },

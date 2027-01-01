@@ -611,7 +611,9 @@ export function clonarr() {
         const cfDirty = this.showCFEditor
           && typeof this.cfEditorIsDirty === 'function'
           && this.cfEditorIsDirty();
-        if (!profileDirty && !cfDirty && !this.pageUnsaved()) return;
+        // Profile Builder: a profile with changes not saved, open or waiting.
+        const builderDirty = typeof this.bldDirty === 'function' && this.bldDirty();
+        if (!profileDirty && !cfDirty && !builderDirty && !this.pageUnsaved()) return;
         event.preventDefault();
         event.returnValue = '';
       });
