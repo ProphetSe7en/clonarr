@@ -60,6 +60,20 @@ To be told when something happens, add Discord, Gotify, Pushover, ntfy or Appris
 
 On **Manage Profiles**, use **Clone** on a profile to copy it, with all your changes, to another instance of the same type, or to the same instance under a new name. If a profile with that name already exists there, you can update it (with a preview first) or give the copy another name.
 
+## Sharing and importing files
+
+Clonarr reads several kinds of files, and each kind is imported in one place. If you open a file in the wrong place, the dialog tells you what the file is and offers a button that opens the right place with the file filled in.
+
+| File | Made by | Import it in |
+|---|---|---|
+| Sync rule | **Export** on a sync rule, or **Share** in the Scoring Sandbox | **Profiles > Import rule** |
+| TRaSH-Guides profile, Profile Builder export or Recyclarr config | TRaSH-Guides, **Advanced > Profile Builder**, Recyclarr | **Advanced > Profile Builder > Import** |
+| Score config for testing | Older Scoring Sandbox shares | **Advanced > Scoring Sandbox > Share / Load for testing** |
+| Custom format (JSON) | TRaSH-Guides or another Clonarr | **Custom Formats > Import > From JSON** |
+| Clonarr backup | **Tools > Maintenance > Backup & Restore** | **Upload** on the same page |
+
+An imported sync rule works like a rule you made yourself, and it follows the guide. A profile imported in Profile Builder is saved as a fixed copy. It has only the formats listed in the file and does not change when the guide changes. A profile that already exists in Radarr or Sonarr is not imported from a file. Use **Profiles > Compare and adopt** for that.
+
 ## Quality sizes
 
 **Media Management > Quality Definitions** sets the file size limits per quality on Radarr and Sonarr v4: the guide's values, or your own per quality.
