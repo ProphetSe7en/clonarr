@@ -1,5 +1,6 @@
 import { copyToClipboard } from '../utils/clipboard.js';
 import { fileKindNotice } from '../utils/file-kind.js';
+import { downloadFileName } from '../utils/file-name.js';
 
 // Module-level debounce timer map for sandbox state persistence.
 // Lives outside Alpine's reactive data root so the setTimeout / clearTimeout
@@ -625,9 +626,9 @@ export default {
     downloadSandboxConfig() {
       const m = this.sandboxConfigModal;
       if (!m.exportText) return;
-      const slug = (m.format === 'rule' ? (m.fileName || 'rule') : 'score-config')
-        .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'rule';
-      const name = m.format === 'rule' ? `clonarr-rule-${slug}.json` : `clonarr-${slug}.json`;
+      const name = m.format === 'rule'
+        ? downloadFileName(m.fileName, 'sync-rule')
+        : 'clonarr-score-config.json';
       const blob = new Blob([m.exportText], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');

@@ -4,6 +4,7 @@
 // Backend: internal/core/rule_export.go + internal/api/rule_portability.go.
 
 import { fileKindNotice } from '../utils/file-kind.js';
+import { downloadFileName } from '../utils/file-name.js';
 
 export default {
   state: {
@@ -44,16 +45,14 @@ export default {
       this.showExportRuleModal = false;
     },
 
-    // Download the shown export as a .json file. Filename is slugified from the
-    // profile name so multiple exports do not overwrite each other.
+    // Download the shown export as a .json file, named after the profile as
+    // it is written in Radarr or Sonarr (else the base profile).
     downloadRuleExport() {
-      const slug = (this.exportRuleName || 'rule')
-        .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'rule';
       const blob = new Blob([this.exportRuleContent], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `clonarr-rule-${slug}.json`;
+      a.download = downloadFileName(this.exportRuleName, 'sync-rule');
       document.body.appendChild(a);
       a.click();
       a.remove();
