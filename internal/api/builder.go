@@ -4,6 +4,7 @@ import (
 	"clonarr/internal/core"
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strings"
 )
 
@@ -182,22 +183,155 @@ func (s *Server) handleBuilderStartFile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	p.AppType = app
+	if p.FormatComments == nil {
+		p.FormatComments = map[string]string{}
+	}
 	if ad != nil {
 		for id := range p.FormatItems {
 			if cf, ok := ad.CustomFormats[id]; ok {
-				if p.FormatComments == nil {
-					p.FormatComments = map[string]string{}
-				}
 				p.FormatComments[id] = cf.Name
 			}
 		}
 	}
-	out := core.BuilderStartFromProfile(ad, *p)
+
+	// A TRaSH-Guides profile file whose profile is in the guide data here
+	// starts like "A TRaSH-Guides profile" (its groups and their formats),
+	// with the file's settings, qualities and formatItems.
+	var trashBase *core.TrashQualityProfile
+	if p.TrashProfileID != "" && ad != nil {
+		for _, tp := range ad.Profiles {
+			if tp.TrashID == p.TrashProfileID {
+				trashBase = tp
+				break
+			}
+		}
+	}
+	var out core.ImportedProfile
+	if _, isTrashFile := rawKeys(content)["trash_id"]; isTrashFile && trashBase != nil {
+		start, err := core.BuilderStartFromTrash(ad, app, trashBase.TrashID)
+		if err != nil {
+			writeError(w, 404, err.Error())
+			return
+		}
+		out = builderOverlayTrashFile(start, p)
+	} else {
+		if trashBase == nil {
+			// Groups are shown for the guide profile this id names; one
+			// that is not here would show none.
+			p.TrashProfileID = ""
+		}
+		out = core.BuilderStartFromProfile(ad, *p)
+	}
 	out.ID = ""
 	out.Source = "custom"
 	out.ImportedAt = ""
 	out.Builder.StartedFrom = "file"
-	writeJSON(w, builderFileStart{Profile: out})
+	dropped := s.builderKeepKnown(app, ad, &out)
+	writeJSON(w, builderFileStart{Profile: out, Dropped: dropped})
+}
+
+// rawKeys returns the top-level keys of a JSON object, or nil.
+func rawKeys(content string) map[string]json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal([]byte(content), &m) != nil {
+		return nil
+	}
+	return m
+}
+
+// builderOverlayTrashFile puts a TRaSH-Guides profile file's own values on a
+// start made from the same profile in the local guide data: settings,
+// qualities, score set, and its formatItems in place of the guide's. Group
+// formats stay as the local guide has them.
+func builderOverlayTrashFile(start core.ImportedProfile, f *core.ImportedProfile) core.ImportedProfile {
+	start.Name = f.Name
+	start.UpgradeAllowed = f.UpgradeAllowed
+	start.Cutoff = f.Cutoff
+	start.CutoffScore = f.CutoffScore
+	start.MinFormatScore = f.MinFormatScore
+	start.MinUpgradeFormatScore = f.MinUpgradeFormatScore
+	start.Language = f.Language
+	start.Qualities = f.Qualities
+	start.ScoreSet = f.ScoreSet
+	b := start.Builder
+	if b.Roles == nil {
+		b.Roles = map[string]core.CFRole{}
+	}
+	if start.FormatComments == nil {
+		start.FormatComments = map[string]string{}
+	}
+	for id, r := range b.Roles {
+		if r.Role != core.BuilderRoleFormatItem {
+			continue
+		}
+		if _, inFile := f.FormatItems[id]; !inFile {
+			delete(start.FormatItems, id)
+			delete(start.FormatComments, id)
+			delete(b.Roles, id)
+		}
+	}
+	for id, score := range f.FormatItems {
+		start.FormatItems[id] = score
+		if n := f.FormatComments[id]; n != "" {
+			start.FormatComments[id] = n
+		}
+		b.Roles[id] = core.CFRole{Role: core.BuilderRoleFormatItem}
+	}
+	return start
+}
+
+// builderKeepKnown leaves out of p the formats this install does not have,
+// and returns their names. A custom format id from another install is moved
+// to your custom format of the same name when there is one.
+func (s *Server) builderKeepKnown(app string, ad *core.AppData, p *core.ImportedProfile) []string {
+	localByName := map[string]string{}
+	local := map[string]bool{}
+	for _, cf := range s.Core.CustomCFs.List(app) {
+		local[cf.ID] = true
+		localByName[strings.ToLower(strings.TrimSpace(cf.Name))] = cf.ID
+	}
+	if p.FormatComments == nil {
+		p.FormatComments = map[string]string{}
+	}
+	var dropped []string
+	ids := make([]string, 0, len(p.FormatItems))
+	for id := range p.FormatItems {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		name := p.FormatComments[id]
+		if name == "" {
+			name = id
+		}
+		if strings.HasPrefix(id, "custom:") {
+			if local[id] {
+				continue
+			}
+			if to, ok := localByName[strings.ToLower(strings.TrimSpace(name))]; ok {
+				if _, taken := p.FormatItems[to]; !taken {
+					p.FormatItems[to] = p.FormatItems[id]
+					p.FormatComments[to] = name
+					if r, ok := p.Builder.Roles[id]; ok {
+						p.Builder.Roles[to] = r
+					}
+				}
+			} else {
+				dropped = append(dropped, name)
+			}
+		} else if ad != nil {
+			if _, ok := ad.CustomFormats[id]; ok {
+				continue
+			}
+			dropped = append(dropped, name)
+		} else {
+			dropped = append(dropped, name)
+		}
+		delete(p.FormatItems, id)
+		delete(p.FormatComments, id)
+		delete(p.Builder.Roles, id)
+	}
+	return dropped
 }
 
 // builderStartFromRuleFile makes a builder profile from a sync-rule export

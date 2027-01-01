@@ -253,6 +253,44 @@ func TestHandleBuilderStartFile(t *testing.T) {
 		t.Errorf("trash file: profile %+v", res.Profile)
 	}
 
+	// A TRaSH file for a profile that is here starts with its groups (B is
+	// required in the default-on group), and its formatItems replace the
+	// guide's: C instead of A. An id the guide data does not have is left out.
+	trashFile2 := `{"trash_id":"` + bsProfile + `","name":"WEB-1080p v2","upgradeAllowed":true,"cutoff":"WEB 1080p","minFormatScore":5,"cutoffFormatScore":10000,"items":[{"name":"WEB 1080p","allowed":true,"items":["WEBRip-1080p","WEBDL-1080p"]}],"formatItems":{"Format C":"` + bsCFC + `","Gone":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}}`
+	code, res, body = builderStartFile(t, s, "sonarr", trashFile2)
+	if code != 200 {
+		t.Fatalf("trash file 2: status %d %s", code, body)
+	}
+	p = res.Profile
+	if _, a := p.FormatItems[bsCFA]; a || p.FormatItems[bsCFB] != 50 || p.FormatItems[bsCFC] != 20 || len(p.FormatItems) != 2 {
+		t.Errorf("trash file 2: formats = %v, want B 50 and C 20", p.FormatItems)
+	}
+	if p.Builder.Roles[bsCFC].Role != core.BuilderRoleFormatItem || p.Builder.Roles[bsCFB].Group != bsGroupOn || p.Name != "WEB-1080p v2" || p.MinFormatScore != 5 {
+		t.Errorf("trash file 2: roles %+v name %q min %d", p.Builder.Roles, p.Name, p.MinFormatScore)
+	}
+	if len(res.Dropped) != 1 || res.Dropped[0] != "Gone" {
+		t.Errorf("trash file 2: dropped = %v, want [Gone]", res.Dropped)
+	}
+
+	// A Clonarr profile file: a custom format from elsewhere moves to yours
+	// of the same name; one you do not have is left out; an unknown base
+	// profile id is not kept.
+	if _, err := s.Core.CustomCFs.Add([]core.CustomCF{{ID: "custom:mine1", Name: "Mine", AppType: "sonarr"}}); err != nil {
+		t.Fatal(err)
+	}
+	cl := `{"id":"x1","name":"From elsewhere","appType":"sonarr","trashProfileId":"ffffffffffffffffffffffffffffffff","upgradeAllowed":true,"cutoff":"WEB 1080p","qualities":[{"name":"WEB 1080p","allowed":true}],"formatItems":{"` + bsCFA + `":10,"custom:other":7,"custom:nothere":3},"formatComments":{"` + bsCFA + `":"Format A","custom:other":"Mine","custom:nothere":"Nope"}}`
+	code, res, body = builderStartFile(t, s, "sonarr", cl)
+	if code != 200 {
+		t.Fatalf("clonarr file: status %d %s", code, body)
+	}
+	p = res.Profile
+	if p.FormatItems[bsCFA] != 10 || p.FormatItems["custom:mine1"] != 7 || len(p.FormatItems) != 2 {
+		t.Errorf("clonarr file: formats = %v, want A 10 and custom:mine1 7", p.FormatItems)
+	}
+	if len(res.Dropped) != 1 || res.Dropped[0] != "Nope" || p.TrashProfileID != "" {
+		t.Errorf("clonarr file: dropped %v base %q", res.Dropped, p.TrashProfileID)
+	}
+
 	for _, c := range []struct{ app, content string }{
 		{"radarr", ruleFile},             // the file is for Sonarr
 		{"sonarr", "sonarr:\n  main:\n"}, // Recyclarr YAML
