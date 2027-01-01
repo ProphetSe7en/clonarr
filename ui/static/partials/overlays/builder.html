@@ -211,7 +211,7 @@
                         @mouseenter="if (cf.description) showCFTooltip($event, buildCFInfoHTML(cf, bldApp))"
                         @mouseleave="hideCFTooltip()"></span>
                   <span class="sp-cf-recommended" x-show="cf._unknown" x-tt="'Not in the TRaSH-Guides data or your own custom formats. It is kept as it is.'">not found</span>
-                  <template x-if="bldTrashMode() && bldCatalogGroupOf(cf.trashId)">
+                  <template x-if="bldTrashMode() && bldOn(cf.trashId) && bldCatalogGroupOf(cf.trashId)">
                     <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 6px;margin-left:6px"
                             @click="bldMoveToGroup(cf.trashId)"
                             x-tt="'Make it part of ' + bldGroupName(bldCatalogGroupOf(cf.trashId)) + ' in this profile, instead of one of the profile\'s own formats (formatItems).'">To group</button>
@@ -268,7 +268,7 @@
                           @mouseleave="hideCFTooltip()"></span>
                     <span class="sp-cf-recommended" x-show="cf.required" x-tt="'Required in this group by TRaSH-Guides.'">required</span>
                     <span class="sp-cf-recommended" x-show="!cf.required && cf.cfDefault" x-tt="'On by default in this group by TRaSH-Guides.'">default-on</span>
-                    <template x-if="bldTrashMode()">
+                    <template x-if="bldTrashMode() && bldOn(cf.trashId)">
                       <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 6px;margin-left:6px"
                               @click="bldMoveToProfile(cf.trashId)"
                               x-tt="'Make it one of the profile\'s own formats (formatItems), listed in the profile file, instead of part of this group.'">To profile formats</button>

@@ -68,8 +68,16 @@ export default {
       s.loading = false;
       if (err) { s.error = err; return; }
       s.show = false;
-      // A copy of a saved profile is a new profile: it gets its own name.
-      if (s.kind === 'imported' && this.bldProfile) this.bldProfile.name = this.bldProfile.name + ' (Copy)';
+      // A copy of a saved profile is a new profile: it gets its own name,
+      // and never the guide id of the profile it copies.
+      if (s.kind === 'imported' && this.bldProfile) {
+        this.bldProfile.name = this.bldProfile.name + ' (Copy)';
+        const g = this.bldProfile.builder.guide || {};
+        delete g.trashId;
+        delete g.idLocked;
+        if (this.bldTrashMode()) { g.idLocked = false; g.trashId = this._bldGuideIdFor(this.bldProfile.name); }
+        this.bldProfile.builder.guide = g;
+      }
     },
 
     // Read an uploaded file into the start dialog's text box.
