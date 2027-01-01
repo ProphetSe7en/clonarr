@@ -584,6 +584,71 @@ export default {
       return edits;
     },
 
+    // Save to profile: a Profile Builder profile takes the Score Editor's
+    // changes back (formats switched off, formats added, scores, minimum
+    // score), so scores tuned against release titles land in the profile
+    // without a detour through the builder.
+    sandboxBuilderProfile(appType) {
+      const key = this.sandbox[appType]?.profileKey || '';
+      if (!key.startsWith('imported:')) return null;
+      const p = (this.importedProfiles?.[appType] || []).find(x => x.id === key.slice(9));
+      return p && p.builder ? p : null;
+    },
+
+    sandboxSaveToProfile(appType) {
+      const p = this.sandboxBuilderProfile(appType);
+      if (!p) return;
+      const e = this.sandboxEditsFor(appType);
+      const n = e.excluded.length + e.added.length + Object.keys(e.scores).filter(k => !e.added.includes(k)).length + (e.minScore != null ? 1 : 0);
+      if (!n) { this.showToast('No changes to save.', 'info'); return; }
+      const rules = (this.autoSyncRules || []).filter(r => r.importedProfileId === p.id).length;
+      this.confirmModal = {
+        show: true,
+        title: 'Save to profile?',
+        message: `Save ${n} ${n === 1 ? 'change' : 'changes'} from the Score Editor to "${p.name}".`
+          + (rules ? ` ${rules === 1 ? 'A sync rule uses' : rules + ' sync rules use'} this profile: the changes reach Radarr or Sonarr at the next sync.` : ''),
+        confirmLabel: 'Save',
+        onConfirm: () => this._sandboxWriteToProfile(appType, p.id, e),
+      };
+    },
+
+    async _sandboxWriteToProfile(appType, id, e) {
+      const sb = this.sandbox[appType];
+      try {
+        const cur = await fetch('/api/import/' + appType + '/profiles').then(r => r.json());
+        const p = JSON.parse(JSON.stringify((cur || []).find(x => x.id === id) || null));
+        if (!p?.builder) { this.showToast('The profile is gone.', 'error', 8000); return; }
+        p.formatItems = p.formatItems || {};
+        p.formatComments = p.formatComments || {};
+        for (const k of e.excluded) { delete p.formatItems[k]; delete p.formatComments[k]; }
+        for (const k of e.added) {
+          p.formatItems[k] = sb.editScores[k] ?? (sb._addedCFDefaults || {})[k] ?? 0;
+          const name = (sb._addedCFNames || {})[k];
+          if (name) p.formatComments[k] = name;
+        }
+        for (const [k, v] of Object.entries(e.scores)) if (k in p.formatItems) p.formatItems[k] = v;
+        if (e.minScore != null) p.minFormatScore = e.minScore;
+        const r = await fetch('/api/custom-profiles/' + id, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(p),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { this.showToast(d.error || 'Save failed.', 'error', 8000); return; }
+        await this.loadImportedProfiles(appType);
+        // The profile now holds the changes: start the editor from it.
+        const store = this._sandboxReadEditsStore(appType);
+        delete store[sb.profileKey];
+        try { localStorage.setItem(this._sandboxEditsStoreKey(appType), JSON.stringify(store)); } catch (_) {}
+        this._sandboxSkipRestore = true;
+        this.changeSandboxProfile(appType);
+        this._sandboxSkipRestore = false;
+        this.showToast(`Saved to "${d.name || p.name}".`, 'success');
+      } catch (err) {
+        this.showToast('Save failed: ' + err.message, 'error', 8000);
+      }
+    },
+
     // Share: a profile built on a TRaSH profile goes out as a sync-rule export
     // (the file Export sync rule gives), which Import sync rule on Profiles
     // and the sandbox both read. Any other profile falls back to the

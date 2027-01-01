@@ -140,6 +140,10 @@
             <div style="padding:6px 14px;border-top:1px solid var(--bg-muted);display:flex;align-items:center;gap:10px;flex-wrap:wrap">
               <button class="btn btn-sm" style="font-size:13px;border-color:var(--accent-orange);color:var(--accent-orange)" @click="openSandboxCFBrowser(activeAppType)">+ Add Custom Formats</button>
               <div style="flex:1"></div>
+              <template x-if="sandboxBuilderProfile(activeAppType)">
+                <button class="btn btn-sm" style="font-size:13px" @click="sandboxSaveToProfile(activeAppType)"
+                        x-tt="'Write these changes into the profile: formats switched off, formats added, scores and the minimum score. Only for profiles made in the Profile Builder.'">Save to profile</button>
+              </template>
               <button class="btn btn-sm" style="font-size:13px" @click="openSandboxConfigModal(activeAppType)" x-tt="'Keep or share your edited scores, or load a shared config or sync rule to try it here. Nothing is saved or synced from the sandbox.'">Share / Load for testing</button>
             </div>
           </div>
