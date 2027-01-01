@@ -1,5 +1,19 @@
 # Changelog
 
+## v3.9.2
+
+Exported sync rules are easier to read and share.
+
+### Improved
+
+- **Exported sync rules are named after the profile as it is written.** Exporting a rule for "SQP-TV (WEB-1080p)" downloads `SQP-TV (WEB-1080p).json`.
+- **Exported sync rules name every format.** The file lists formats by id. It now also has `formatNames` in the rule, with the name of each format the rule turns on, turns off or scores, so you can see what is what when you read the file. Import still matches formats by id.
+
+### Fixed
+
+- **A sync rule's notes are kept when the rule is made.** Notes written in the profile editor were saved only for a profile that already had a sync rule. Create New, Apply & Sync onto a profile with no rule yet, and turning on Auto-sync for a new profile made the rule without them.
+- **Notes come along when a shared file opens as an imported profile**, which happens when you don't have the TRaSH-Guides profile it is built on, or it is not built on one.
+
 ## v3.9.1
 
 Fixes for sharing profiles with Import sync rule, and every import dialog now tells you where a file belongs.
