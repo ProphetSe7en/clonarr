@@ -278,14 +278,18 @@ type ExportBaseProfile struct {
 // the profile customization, none of the instance/runtime fields (InstanceID,
 // ArrProfileID, ID, Enabled, KeepArrCFIDs, LastSync*, timestamps).
 type ExportedRule struct {
-	SelectedCFs      []string        `json:"selectedCFs,omitempty"`
-	ExcludedCFs      []string        `json:"excludedCFs,omitempty"`
-	ScoreOverrides   map[string]int  `json:"scoreOverrides,omitempty"`
-	QualityOverrides map[string]bool `json:"qualityOverrides,omitempty"`
-	QualityStructure []QualityItem   `json:"qualityStructure,omitempty"`
-	Behavior         *SyncBehavior   `json:"behavior,omitempty"`
-	Overrides        *SyncOverrides  `json:"overrides,omitempty"`
-	Description      string          `json:"description,omitempty"`
+	SelectedCFs    []string       `json:"selectedCFs,omitempty"`
+	ExcludedCFs    []string       `json:"excludedCFs,omitempty"`
+	ScoreOverrides map[string]int `json:"scoreOverrides,omitempty"`
+	// FormatNames gives the name of every format id above, so a person
+	// reading the file can tell which format each id is. Import does not
+	// read it: formats are matched by id.
+	FormatNames      map[string]string `json:"formatNames,omitempty"`
+	QualityOverrides map[string]bool   `json:"qualityOverrides,omitempty"`
+	QualityStructure []QualityItem     `json:"qualityStructure,omitempty"`
+	Behavior         *SyncBehavior     `json:"behavior,omitempty"`
+	Overrides        *SyncOverrides    `json:"overrides,omitempty"`
+	Description      string            `json:"description,omitempty"`
 	// Per-profile quality sizes. A guide: source travels fine, since a
 	// trash_id means the same thing everywhere. A custom: source names a set
 	// that lives on the machine it was saved on and is not bundled here, so on
@@ -368,6 +372,36 @@ func BuildSyncRuleExport(rule *AutoSyncRule, app, profileName, version string, c
 		}
 	}
 	return out
+}
+
+// AddRuleFormatNames fills Rule.FormatNames with the name of every format id
+// the rule lists (turned on, turned off, or given a score). Ids with no known
+// name are left out.
+func AddRuleFormatNames(exp *SyncRuleExport, name func(id string) (string, bool)) {
+	if exp == nil || name == nil {
+		return
+	}
+	names := map[string]string{}
+	add := func(id string) {
+		if _, done := names[id]; done {
+			return
+		}
+		if n, ok := name(id); ok && strings.TrimSpace(n) != "" {
+			names[id] = n
+		}
+	}
+	for _, id := range exp.Rule.SelectedCFs {
+		add(id)
+	}
+	for _, id := range exp.Rule.ExcludedCFs {
+		add(id)
+	}
+	for id := range exp.Rule.ScoreOverrides {
+		add(id)
+	}
+	if len(names) > 0 {
+		exp.Rule.FormatNames = names
+	}
 }
 
 // SandboxEdits are the Scoring Sandbox's Score Editor changes on top of the

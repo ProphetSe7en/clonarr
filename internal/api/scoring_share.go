@@ -162,6 +162,7 @@ func (s *Server) handleScoringShare(w http.ResponseWriter, r *http.Request) {
 
 	edited := core.ApplySandboxEdits(rule, body.Edits)
 	exp := core.BuildSyncRuleExport(&edited, body.AppType, trashProfile.Name, s.Core.Version, customByID, cfg.QualitySizeSets)
+	core.AddRuleFormatNames(&exp, formatName)
 	// The whole profile goes along, for a receiver who does not have this
 	// TRaSH profile (a guide branch, a profile not published yet).
 	if len(body.Final) > 0 {

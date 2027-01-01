@@ -143,6 +143,12 @@ export default {
       await this.openImportedProfileDetail(app, prof);
       // Apply & Sync may then put it on a profile that already exists in Arr.
       if (this.profileDetail) this.profileDetail._fromImport = true;
+      // Bring the rule's notes along; they are saved with the new rule.
+      const notes = d.export?.rule?.description || '';
+      if (this.profileDetail && notes.trim()) {
+        this.pdDescription = notes;
+        this.pdNotesExpanded = true;
+      }
       const base = d.export?.baseProfile || {};
       const why = base.trashId
         ? `The TRaSH profile it is built on (${base.name || base.trashId}) is not in your TRaSH-Guides data, so it`

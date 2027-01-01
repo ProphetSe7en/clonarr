@@ -82,6 +82,7 @@ func (s *Server) handleExportRule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	export := core.BuildSyncRuleExport(rule, inst.Type, profileName, s.Core.Version, customByID, s.Core.Config.Get().QualitySizeSets)
+	core.AddRuleFormatNames(&export, formatNamer(s.Core.Trash.GetAppData(inst.Type), customByID))
 	export.ProfileName = s.ruleArrProfileName(rule)
 	writeJSON(w, export)
 }
