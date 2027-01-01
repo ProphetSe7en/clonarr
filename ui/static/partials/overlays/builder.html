@@ -143,7 +143,7 @@
               <template x-for="n in bldScoreSets()" :key="n"><option :value="n"></option></template>
             </datalist>
             <div style="font-size:11px;color:var(--text-muted);margin-top:2px"
-                 x-text="bldScoreSetUsers(bldGuide().scoreSet || bldProfile.scoreSet) ? 'Used by ' + bldScoreSetUsers(bldGuide().scoreSet || bldProfile.scoreSet) + ' other guide profiles: score changes reach them too.' : 'Not used by other guide profiles. A new name makes a new set.'"></div>
+                 x-text="(bldGuide().scoreSet || bldProfile.scoreSet || 'default') === 'default' ? 'Default scores also reach guide profiles on other sets that have no score of their own for a format.' : (bldScoreSetUsers(bldGuide().scoreSet || bldProfile.scoreSet) ? 'Used by ' + bldScoreSetUsers(bldGuide().scoreSet || bldProfile.scoreSet) + ' other guide profiles: score changes reach them too.' : 'Not used by other guide profiles. A new name makes a new set.')"></div>
           </div>
           <div class="form-group" style="margin:0">
             <label for="bld-g-qd">Quality definition</label>

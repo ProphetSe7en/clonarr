@@ -47,7 +47,7 @@ type TrashExport struct {
 var (
 	scoreSetPattern  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	guideSlugPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-	htmlTagPattern   = regexp.MustCompile(`<\s*/?\s*([a-zA-Z0-9]+)`)
+	htmlTagPattern   = regexp.MustCompile(`<\s*/?\s*([a-zA-Z][a-zA-Z0-9]*)`)
 )
 
 // guideProfileKeys is the key order of a new profile file, the order most
@@ -207,6 +207,8 @@ func (x *trashExporter) checkProfile() {
 		}
 	}
 	switch {
+	case g.Group == 0:
+		x.issue("error", "The profile has no group number.")
 	case g.Group < 1 || g.Group > 99:
 		x.issue("error", "Group number %d is outside 1 to 99.", g.Group)
 	case !(g.Group <= 9 || (g.Group >= 11 && g.Group <= 19) || (g.Group >= 21 && g.Group <= 29) || (g.Group >= 81 && g.Group <= 89) || g.Group >= 91):
@@ -256,6 +258,10 @@ func (x *trashExporter) checkProfile() {
 			customs = append(customs, name)
 			continue
 		}
+		if r := x.roleOf(id); r.Role == BuilderRoleGroup && !x.b.Groups[r.Group].Included {
+			x.issue("error", "%s is on, but its group is not in the profile, so the guide profile would not have it. Move it to the profile's formats or include its group.", x.ad.CustomFormats[id].Name)
+			continue
+		}
 		x.onIDs = append(x.onIDs, id)
 	}
 	if len(customs) > 0 {
@@ -289,9 +295,6 @@ func (x *trashExporter) formatItems() (names, ids []string) {
 	for _, id := range x.onIDs {
 		r := x.roleOf(id)
 		if r.Role == BuilderRoleGroup {
-			if !x.b.Groups[r.Group].Included {
-				x.issue("warning", "%s is on, but its group is not in the profile, so the guide profile would not have it. Move it to the profile's formats or include its group.", x.ad.CustomFormats[id].Name)
-			}
 			continue
 		}
 		in[id] = true
@@ -389,6 +392,10 @@ func (x *trashExporter) profileFile() string {
 		}
 		if !guideSlugPattern.MatchString(slug) {
 			x.issue("error", "File name %q can only hold lowercase letters, digits and single hyphens.", slug)
+			slug = GuideSlug(slug)
+			if slug == "" {
+				slug = "profile"
+			}
 		}
 		rel = path.Join("quality-profiles", slug+".json")
 		if owner, ok := ownerOf(index, rel); ok && owner != x.pid {
@@ -501,9 +508,36 @@ func (x *trashExporter) scores() {
 			break
 		}
 	}
+	// Formats that are on get the profile's score. Formats that are off in a
+	// group the profile is in keep the score the builder shows for them (from
+	// the profile's own score set), so a guide user who turns one on gets
+	// what the maintainer saw.
+	baseSet := x.p.ScoreSet
+	if baseSet == "" {
+		baseSet = "default"
+	}
+	wants := map[string]int{}
 	for _, id := range x.onIDs {
+		wants[id] = x.p.FormatItems[id]
+	}
+	if baseSet != x.set {
+		for id, r := range x.b.Roles {
+			cf := x.ad.CustomFormats[id]
+			if _, on := x.p.FormatItems[id]; on || cf == nil || r.Role != BuilderRoleGroup || !x.b.Groups[r.Group].Included {
+				continue
+			}
+			wants[id] = builderTrashScore(cf, baseSet)
+		}
+	}
+	ids := make([]string, 0, len(wants))
+	for id := range wants {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	affected := map[string]bool{}
+	for _, id := range ids {
 		cf := x.ad.CustomFormats[id]
-		want := x.p.FormatItems[id]
+		want := wants[id]
 		cur, explicit := cf.TrashScores[x.set]
 		if !explicit {
 			cur = cf.TrashScores["default"]
@@ -534,19 +568,16 @@ func (x *trashExporter) scores() {
 		}
 		x.addFile(rel, before, after, what)
 		changes = append(changes, change{cf.Name, cur, want})
+		for _, tp := range x.scoreUsers(id) {
+			affected[tp] = true
+		}
 	}
 	if len(changes) == 0 {
 		return
 	}
-	var users []string
-	for _, tp := range x.ad.Profiles {
-		s := tp.TrashScoreSet
-		if s == "" {
-			s = "default"
-		}
-		if s == x.set && tp.TrashID != x.b.UpdateOf && tp.TrashID != x.pid {
-			users = append(users, tp.Name)
-		}
+	users := make([]string, 0, len(affected))
+	for name := range affected {
+		users = append(users, name)
 	}
 	sort.Strings(users)
 	parts := make([]string, 0, len(changes))
@@ -555,12 +586,63 @@ func (x *trashExporter) scores() {
 	}
 	switch {
 	case len(users) > 0:
-		x.issue("confirm", "Score set %s is also used by %s. These scores change for them too: %s. Pick a new score set name in the builder if they should not.", x.set, strings.Join(users, ", "), strings.Join(parts, "; "))
+		x.issue("confirm", "These score changes in set %s also reach other guide profiles that use these formats: %s. Changes: %s. Pick a new score set name in the builder if they should not.", x.set, strings.Join(users, ", "), strings.Join(parts, "; "))
 	case newSet:
 		x.issue("info", "New score set %s: %d formats get a score in it.", x.set, len(changes))
 	default:
 		x.issue("info", "Scores in set %s: %s.", x.set, strings.Join(parts, "; "))
 	}
+}
+
+// scoreUsers names the other guide profiles whose score for format id
+// changes when the export writes it into x.set: profiles on that set, and
+// when x.set is default, profiles on a set with no score of its own for the
+// format. Only profiles that use the format count.
+func (x *trashExporter) scoreUsers(id string) []string {
+	cf := x.ad.CustomFormats[id]
+	var out []string
+	for _, tp := range x.ad.Profiles {
+		if tp.TrashID == x.b.UpdateOf || tp.TrashID == x.pid {
+			continue
+		}
+		set := tp.TrashScoreSet
+		if set == "" {
+			set = "default"
+		}
+		if set != x.set {
+			if x.set != "default" {
+				continue
+			}
+			if _, own := cf.TrashScores[set]; own {
+				continue
+			}
+		}
+		if profileUsesFormat(x.ad, tp, id) {
+			out = append(out, tp.Name)
+		}
+	}
+	return out
+}
+
+// profileUsesFormat reports whether a guide profile lists a format itself
+// or through a cf-group that includes it.
+func profileUsesFormat(ad *AppData, tp *TrashQualityProfile, id string) bool {
+	for _, fid := range tp.FormatItems {
+		if fid == id {
+			return true
+		}
+	}
+	for _, g := range ad.CFGroups {
+		if !groupIncludes(g, tp.TrashID) {
+			continue
+		}
+		for _, e := range g.CustomFormats {
+			if e.TrashID == id {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // editTrashScore sets (or removes) trash_scores.<set> in a format file.
@@ -795,6 +877,10 @@ func editDisplayGroup(data []byte, dg, slug, id string) ([]byte, error) {
 					changed = true
 				case name == dg && e.Key == slug && v != id:
 					return nil, fmt.Errorf("groups.json already lists %s under %s for another profile (%s)", slug, dg, v)
+				case name != dg && v == id && len(entries) == 1:
+					// The group would be left empty: take it out.
+					out = removeElem(out, elems, ei)
+					changed = true
 				case name != dg && v == id:
 					out = removeMember(out, entries, i, pm.ValStart, pEnd)
 					changed = true

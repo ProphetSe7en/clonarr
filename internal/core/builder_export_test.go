@@ -297,3 +297,107 @@ func TestGuideSlug(t *testing.T) {
 		}
 	}
 }
+
+// A new score set keeps the scores the builder shows for formats that are
+// off in the profile's groups, and names every other profile a default-set
+// change reaches.
+func TestTrashExportScoreSets(t *testing.T) {
+	ad, root := loadGuideForTest(t, "radarr")
+	var base *TrashQualityProfile
+	for _, tp := range ad.Profiles {
+		if tp.TrashScoreSet == "german" && strings.Contains(tp.Name, "HD Bluray + WEB") {
+			base = tp
+		}
+	}
+	if base == nil {
+		t.Skip("no German HD Bluray + WEB profile in this guide data")
+	}
+	p, err := BuilderStartFromTrash(ad, "radarr", base.TrashID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Name = "Test German New Set"
+	p.Builder.Guide.TrashID = "0123456789abcdef0123456789abcdef"
+	p.Builder.Guide.ScoreSet = "test-german"
+	exp, err := BuildTrashExport(&p, ad, os.DirFS(root), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every format the profile can have, on or off in its groups, scores in
+	// the new set as in german.
+	written := map[string]bool{}
+	for _, f := range exp.Files {
+		if strings.Contains(f.Path, "/cf/") {
+			written[f.Path] = true
+		}
+	}
+	for id, r := range p.Builder.Roles {
+		cf := ad.CustomFormats[id]
+		if cf == nil || (r.Role == BuilderRoleGroup && !p.Builder.Groups[r.Group].Included) {
+			continue
+		}
+		if builderTrashScore(cf, "german") != builderTrashScore(cf, "default") && !written["docs/json/radarr/cf/"+cf.JSONSlug+".json"] {
+			t.Errorf("%s: german %d, default %d, but the new set gets no entry", cf.Name, builderTrashScore(cf, "german"), builderTrashScore(cf, "default"))
+		}
+	}
+
+	// A default-set change reaches profiles on other sets without their own score.
+	var d *TrashQualityProfile
+	for _, tp := range ad.Profiles {
+		if tp.TrashScoreSet == "" && strings.Contains(tp.Name, "HD Bluray + WEB") && !strings.Contains(tp.Name, "[") {
+			d = tp
+		}
+	}
+	if d == nil {
+		t.Skip("no default HD Bluray + WEB profile")
+	}
+	q := updateOfGuide(t, ad, "radarr", d, "hd-bluray-web")
+	var brdisk string
+	for id := range q.FormatItems {
+		if ad.CustomFormats[id] != nil && ad.CustomFormats[id].Name == "BR-DISK" {
+			brdisk = id
+		}
+	}
+	if brdisk == "" {
+		t.Skip("no BR-DISK in the profile")
+	}
+	q.FormatItems[brdisk] -= 1
+	exp, _ = BuildTrashExport(&q, ad, os.DirFS(root), "")
+	var confirm string
+	for _, is := range exp.Issues {
+		if is.Level == "confirm" {
+			confirm = is.Text
+		}
+	}
+	for _, tp := range ad.Profiles {
+		if _, own := ad.CustomFormats[brdisk].TrashScores[tp.TrashScoreSet]; tp.TrashScoreSet != "" && !own && profileUsesFormat(ad, tp, brdisk) && !strings.Contains(confirm, tp.Name) {
+			t.Errorf("confirm does not name %s (set %s)", tp.Name, tp.TrashScoreSet)
+		}
+	}
+}
+
+// Moving the only profile of a display group takes the empty group out.
+func TestEditDisplayGroupDropsEmptyGroup(t *testing.T) {
+	in := "[\n  {\n    \"name\": \"A\",\n    \"profiles\": {\n      \"x\": \"1\"\n    }\n  },\n  {\n    \"name\": \"B\",\n    \"profiles\": {\n      \"y\": \"2\"\n    }\n  }\n]\n"
+	got, err := editDisplayGroup([]byte(in), "B", "x", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[\n  {\n    \"name\": \"B\",\n    \"profiles\": {\n      \"y\": \"2\",\n      \"x\": \"1\"\n    }\n  }\n]\n"
+	if string(got) != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A stored file name that is not a plain slug is refused when saved.
+func TestValidateBuilderSlug(t *testing.T) {
+	p := ImportedProfile{Builder: &BuilderData{Guide: &GuideMeta{Slug: "../../x"}}}
+	if ValidateBuilder(&p) == nil {
+		t.Error("a file name with ../ was accepted")
+	}
+	p.Builder.Guide.Slug = "ok-name"
+	p.Builder.Guide.ScoreSet = "Bad Set"
+	if ValidateBuilder(&p) == nil {
+		t.Error("a score set with spaces was accepted")
+	}
+}

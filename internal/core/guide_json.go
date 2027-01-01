@@ -146,6 +146,18 @@ func removeMember(data []byte, members []jsonMember, i int, objStart, objEnd int
 	}
 }
 
+// removeElem removes element i of an array, keeping the commas right.
+func removeElem(data []byte, elems []jsonElem, i int) []byte {
+	switch {
+	case len(elems) == 1:
+		return splice(data, elems[0].Start, elems[0].End, nil)
+	case i == 0:
+		return splice(data, elems[0].Start, elems[1].Start, nil)
+	default:
+		return splice(data, elems[i-1].End, elems[i].End, nil)
+	}
+}
+
 // insertMember adds a member after member `after` (-1 puts it first). The
 // new member gets the indent of its neighbour; value must already be
 // written for that indent.

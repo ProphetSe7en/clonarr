@@ -489,6 +489,19 @@ func (s *Server) handleBuilderTrashExport(w http.ResponseWriter, r *http.Request
 		writeJSON(w, exp)
 		return
 	}
+	for _, is := range exp.Issues {
+		if is.Level == "error" {
+			writeError(w, 400, "Fix the errors in the check report first: "+is.Text)
+			return
+		}
+	}
+	root := "docs/json/" + app + "/"
+	for _, f := range exp.Files {
+		if !strings.HasPrefix(f.Path, root) || strings.Contains(f.Path, "..") {
+			writeError(w, 500, "Unexpected file path "+f.Path)
+			return
+		}
+	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for _, f := range exp.Files {

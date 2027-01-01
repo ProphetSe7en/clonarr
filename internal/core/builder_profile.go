@@ -123,6 +123,12 @@ func ValidateBuilder(p *ImportedProfile) error {
 		if g.TrashID != "" && !trashIDPattern.MatchString(g.TrashID) {
 			return fmt.Errorf("trash_id must be 32 lowercase hex characters")
 		}
+		if g.Slug != "" && !guideSlugPattern.MatchString(g.Slug) {
+			return fmt.Errorf("the guide file name can only hold lowercase letters, digits and single hyphens")
+		}
+		if g.ScoreSet != "" && !scoreSetPattern.MatchString(g.ScoreSet) {
+			return fmt.Errorf("the score set name can only hold lowercase letters, digits and single hyphens")
+		}
 		if b.UpdateOf != "" && !trashIDPattern.MatchString(b.UpdateOf) {
 			return fmt.Errorf("the profile it updates must be a 32 character trash_id")
 		}
