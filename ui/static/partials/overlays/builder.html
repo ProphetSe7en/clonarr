@@ -390,7 +390,10 @@
           </select>
           <div x-show="bldStart.kind !== 'blank' && bldStart.kind !== 'file' && !bldStartChoices().length" style="font-size:12px;color:var(--text-muted);margin-top:4px"
                x-text="bldStart.kind === 'rule' ? 'No sync rules for ' + (bldStart.app === 'radarr' ? 'Radarr' : 'Sonarr') + ' yet.'
-                 : bldStart.kind === 'arr' ? (bldArrProfiles.loading ? 'Reading profiles...' : 'No ' + (bldStart.app === 'radarr' ? 'Radarr' : 'Sonarr') + ' instance could be read.')
+                 : bldStart.kind === 'arr' ? (bldArrProfiles.loading ? 'Reading profiles...'
+                     : !bldArrProfiles.instances ? 'No ' + (bldStart.app === 'radarr' ? 'Radarr' : 'Sonarr') + ' instance is set up.'
+                     : bldArrProfiles.failed.length ? 'Could not read: ' + bldArrProfiles.failed.join(', ')
+                     : 'No quality profiles found.')
                  : 'None yet.'"></div>
           <div x-show="bldStart.kind === 'arr' && bldArrProfiles.failed.length && bldStartChoices().length" style="font-size:12px;color:var(--accent-orange);margin-top:4px"
                x-text="'Could not read: ' + bldArrProfiles.failed.join(', ')"></div>

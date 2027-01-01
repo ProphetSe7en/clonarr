@@ -90,17 +90,19 @@ export default {
       const st = this.bldArrProfiles;
       if (st.loading || (st.app === app && st.list.length)) return;
       this.bldArrProfiles = { app, loading: true, list: [], failed: [] };
-      const insts = (this.instances || []).filter(i => i.type === app);
-      const list = [], failed = [];
+      const all = (this.instances || []).filter(i => i.type === app);
+      // An instance already known to be offline is not waited for.
+      const insts = all.filter(i => this.instanceStatus?.[i.id] !== 'failed');
+      const list = [], failed = all.filter(i => !insts.includes(i)).map(i => i.name);
       await Promise.all(insts.map(async inst => {
         try {
           const r = await fetch('/api/instances/' + encodeURIComponent(inst.id) + '/profiles');
           if (!r.ok) throw new Error();
-          for (const p of (await r.json()) || []) list.push({ id: inst.id + ':' + p.id, name: (insts.length > 1 ? inst.name + ': ' : '') + p.name });
+          for (const p of (await r.json()) || []) list.push({ id: inst.id + ':' + p.id, name: (all.length > 1 ? inst.name + ': ' : '') + p.name });
         } catch (_) { failed.push(inst.name); }
       }));
       list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-      if (this.bldStart.app === app) this.bldArrProfiles = { app, loading: false, list, failed };
+      if (this.bldStart.app === app) this.bldArrProfiles = { app, loading: false, list, failed, instances: all.length };
     },
 
     bldStartKindChange(kind) {
@@ -197,7 +199,10 @@ export default {
         window.scrollTo?.(0, 0);
         if (dropped.length) {
           const list = dropped.slice(0, 10).join(', ') + (dropped.length > 10 ? ` and ${dropped.length - 10} more` : '');
-          this.showToast(`Left out, not known here: ${list}. Import the file with Import sync rule to bring its own custom formats along.`, 'warning', 12000);
+          const how = from.startsWith('arr:')
+            ? 'Add those custom formats to Clonarr first (Custom Formats) to bring them along.'
+            : 'Import the file with Import sync rule to bring its own custom formats along.';
+          this.showToast(`Left out, not known here: ${list}. ${how}`, 'warning', 12000);
         }
         return '';
       } catch (e) {
