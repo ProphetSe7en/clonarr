@@ -91,7 +91,7 @@ func TestMergeProfileUpdate_KeepsWhatTheBuilderDoesNotEdit(t *testing.T) {
 		FormatItems: map[string]int{"cf1": 10},
 	}
 	got := MergeProfileUpdate(existing, incoming)
-	if got.ID != "p1" || got.AppType != "radarr" || got.Source != "import" || got.ImportedAt != existing.ImportedAt {
+	if got.ID != "p1" || got.AppType != "radarr" || got.Source != "custom" || got.ImportedAt != existing.ImportedAt {
 		t.Fatalf("identity fields not kept: %+v", got)
 	}
 	if got.QualityType != "movie" || !got.ResetUnmatchedScores || !reflect.DeepEqual(got.ResetExcept, []string{"Keep"}) {
@@ -110,10 +110,10 @@ func TestMergeProfileUpdate_KeepsWhatTheBuilderDoesNotEdit(t *testing.T) {
 		t.Fatalf("a save with a builder block must replace the stored one")
 	}
 
-	// A profile saved before Source existed keeps what the save says.
-	existing.Source = ""
-	if got := MergeProfileUpdate(existing, incoming); got.Source != "custom" {
-		t.Fatalf("Source = %q, want custom", got.Source)
+	// A save that does not say a source keeps the stored one.
+	incoming.Source = ""
+	if got := MergeProfileUpdate(existing, incoming); got.Source != "import" {
+		t.Fatalf("Source = %q, want import", got.Source)
 	}
 }
 

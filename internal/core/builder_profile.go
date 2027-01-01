@@ -145,14 +145,17 @@ func cutoffAllowed(name string, items []QualityItem) bool {
 
 // MergeProfileUpdate returns the profile to store when a builder save
 // replaces existing. Fields the builder never edits keep their stored
-// values: where the profile came from, when, and the Recyclarr import
+// values: its id and app, when it was imported, and the Recyclarr import
 // settings. A save without a builder block keeps the stored block, so an
 // older page that does not know the block cannot wipe it.
 func MergeProfileUpdate(existing, incoming ImportedProfile) ImportedProfile {
 	out := incoming
 	out.ID = existing.ID
 	out.AppType = existing.AppType
-	if existing.Source != "" {
+	// Source comes from the save when it says one: the builder marks a
+	// profile it has saved as "custom", and an imported profile it edits
+	// becomes one of its own. A save that says nothing keeps the stored one.
+	if out.Source == "" {
 		out.Source = existing.Source
 	}
 	out.ImportedAt = existing.ImportedAt
@@ -265,4 +268,195 @@ func BuilderFromLegacy(p *ImportedProfile, ad *AppData) *BuilderData {
 		b.Groups = nil
 	}
 	return b
+}
+
+// BuilderStartFromTrash returns a builder profile that starts from a
+// TRaSH-Guides profile: its settings and qualities, the formats it syncs
+// by default with the scores of its score set, and the guide roles of
+// every format in its formatItems and in the cf-groups that include it.
+// The result is a new profile: it has no id, and the TRaSH profile is only
+// recorded as where it started (its guide trash_id is not copied, a copy
+// saved to the guide needs its own).
+func BuilderStartFromTrash(ad *AppData, appType, trashID string) (ImportedProfile, error) {
+	if ad == nil {
+		return ImportedProfile{}, fmt.Errorf("no TRaSH-Guides data for %s", appType)
+	}
+	var tp *TrashQualityProfile
+	for _, p := range ad.Profiles {
+		if p.TrashID == trashID {
+			tp = p
+			break
+		}
+	}
+	if tp == nil {
+		return ImportedProfile{}, fmt.Errorf("TRaSH profile %s not found", trashID)
+	}
+	scoreSet := tp.TrashScoreSet
+
+	b := &BuilderData{
+		StartedFrom: "trash:" + trashID,
+		Roles:       map[string]CFRole{},
+		Groups:      map[string]GroupRole{},
+	}
+	// Formats the profile lists itself are formatItems, also the few that
+	// TRaSH lists in a group as well: they always sync.
+	for _, id := range tp.FormatItems {
+		b.Roles[id] = CFRole{Role: BuilderRoleFormatItem}
+	}
+	for _, g := range ad.CFGroups {
+		if !groupIncludes(g, trashID) {
+			continue
+		}
+		b.Groups[g.TrashID] = GroupRole{Included: true, Default: g.Default == "true"}
+		for _, e := range g.CustomFormats {
+			if _, done := b.Roles[e.TrashID]; done {
+				continue
+			}
+			r := CFRole{Role: BuilderRoleGroup, Group: g.TrashID, Required: e.Required}
+			if !e.Required {
+				r.Default = e.Default != nil && *e.Default
+			}
+			b.Roles[e.TrashID] = r
+		}
+	}
+	order := make([]string, 0, len(tp.FormatItemsOrder))
+	for _, name := range tp.FormatItemsOrder {
+		if id, ok := tp.FormatItems[name]; ok {
+			order = append(order, id)
+		}
+	}
+	b.FormatItemsOrder = order
+	if len(tp.TrashQualityDefinition) > 0 || tp.TrashDescription != "" || tp.TrashURL != "" {
+		qd := make(map[string]string, len(tp.TrashQualityDefinition))
+		for k, v := range tp.TrashQualityDefinition {
+			qd[k] = v
+		}
+		b.Guide = &GuideMeta{
+			Description:       tp.TrashDescription,
+			URL:               tp.TrashURL,
+			Group:             tp.Group,
+			ScoreSet:          scoreSet,
+			QualityDefinition: qd,
+		}
+	}
+
+	on := ComputeTrashDefaults(tp, ad)
+	items := make(map[string]int, len(on))
+	names := make(map[string]string, len(on))
+	for id := range on {
+		cf := ad.CustomFormats[id]
+		if cf == nil {
+			continue // the guide names a format it does not have; sync skips it too
+		}
+		items[id] = builderTrashScore(cf, scoreSet)
+		names[id] = cf.Name
+	}
+
+	return ImportedProfile{
+		Name:                  tp.Name,
+		AppType:               appType,
+		Source:                "custom",
+		TrashProfileID:        trashID,
+		ScoreSet:              scoreSet,
+		UpgradeAllowed:        tp.UpgradeAllowed,
+		Cutoff:                tp.Cutoff,
+		CutoffScore:           tp.CutoffFormatScore,
+		MinFormatScore:        tp.MinFormatScore,
+		MinUpgradeFormatScore: tp.MinUpgradeFormatScore,
+		Language:              tp.Language,
+		Qualities:             append([]QualityItem(nil), tp.Items...),
+		FormatItems:           items,
+		FormatComments:        names,
+		Builder:               b,
+	}, nil
+}
+
+// BuilderStartFromProfile returns a stored imported or builder profile as a
+// builder profile. A profile without a builder block gets one: from the old
+// builder's fields when it has them, otherwise every format it syncs is a
+// formatItem. The copy is what is edited; the stored profile is untouched
+// until it is saved.
+func BuilderStartFromProfile(ad *AppData, p ImportedProfile) ImportedProfile {
+	out := p
+	out.Qualities = append([]QualityItem(nil), p.Qualities...)
+	out.FormatItems = make(map[string]int, len(p.FormatItems))
+	for k, v := range p.FormatItems {
+		out.FormatItems[k] = v
+	}
+	if p.Builder != nil {
+		out.Builder = cloneBuilder(p.Builder)
+		return out
+	}
+	out.Builder = BuilderFromLegacy(&p, ad)
+	if p.Source != "custom" {
+		// An imported profile: what it came from is the profile itself.
+		out.Builder.StartedFrom = "imported:" + p.ID
+	}
+	return out
+}
+
+// BuilderStartBlank returns an empty builder profile for appType.
+func BuilderStartBlank(appType string) ImportedProfile {
+	return ImportedProfile{
+		AppType:               appType,
+		Source:                "custom",
+		UpgradeAllowed:        true,
+		MinUpgradeFormatScore: 1,
+		FormatItems:           map[string]int{},
+		Builder:               &BuilderData{},
+	}
+}
+
+func groupIncludes(g *TrashCFGroup, profileTrashID string) bool {
+	for _, tid := range g.QualityProfiles.Include {
+		if tid == profileTrashID {
+			return true
+		}
+	}
+	return false
+}
+
+// builderTrashScore is a format's score in scoreSet, falling back to the
+// default set and then 0, the same order sync uses.
+func builderTrashScore(cf *TrashCF, scoreSet string) int {
+	if scoreSet != "" {
+		if s, ok := cf.TrashScores[scoreSet]; ok {
+			return s
+		}
+	}
+	if s, ok := cf.TrashScores["default"]; ok {
+		return s
+	}
+	return 0
+}
+
+func cloneBuilder(b *BuilderData) *BuilderData {
+	if b == nil {
+		return nil
+	}
+	out := *b
+	if b.Roles != nil {
+		out.Roles = make(map[string]CFRole, len(b.Roles))
+		for k, v := range b.Roles {
+			out.Roles[k] = v
+		}
+	}
+	if b.Groups != nil {
+		out.Groups = make(map[string]GroupRole, len(b.Groups))
+		for k, v := range b.Groups {
+			out.Groups[k] = v
+		}
+	}
+	out.FormatItemsOrder = append([]string(nil), b.FormatItemsOrder...)
+	if b.Guide != nil {
+		g := *b.Guide
+		if b.Guide.QualityDefinition != nil {
+			g.QualityDefinition = make(map[string]string, len(b.Guide.QualityDefinition))
+			for k, v := range b.Guide.QualityDefinition {
+				g.QualityDefinition[k] = v
+			}
+		}
+		out.Guide = &g
+	}
+	return &out
 }
