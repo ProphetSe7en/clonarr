@@ -2787,6 +2787,13 @@ func ProfileDetailData(ad *AppData, profileTrashID string) *ProfileDetailResult 
 		}
 
 		for _, cfEntry := range group.CustomFormats {
+			// A formatItems CF is always part of the profile. In a group that
+			// is off by default it would show as off while sync still writes
+			// it, so leave it out of such a group and let it fall through to
+			// the "Profile" section below.
+			if formatItemSet[cfEntry.TrashID] && !defaultEnabled {
+				continue
+			}
 			entry := ProfileCFGroupEntry{
 				TrashID:  cfEntry.TrashID,
 				Name:     cfEntry.Name,
