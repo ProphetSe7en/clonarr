@@ -28,7 +28,7 @@ The menu has three parts: **Library** (your library and what you sync to it), **
 - **Manage Profiles:** all your sync rules per instance, with status, auto-sync switch and actions. Export a rule to a file and import it into another Clonarr.
 - **Clone:** copy a profile, with all your changes, to the same instance under a new name or to another instance of the same type. If the name is already taken there, choose to update that profile (with a preview first) or give the copy another name.
 - **History:** every sync is recorded with what changed (custom formats, scores, qualities, settings), and you can roll back to an earlier state.
-- **Import & Compare:** compare a profile that already exists in Radarr or Sonarr with a TRaSH-Guides profile, see what is missing, wrong or extra, and take it over as a Clonarr sync rule.
+- **Compare and adopt:** compare a profile that already exists in Radarr or Sonarr with a TRaSH-Guides profile, see what is missing, wrong or extra, and take it over as a Clonarr sync rule.
 
 ### Custom Formats
 
