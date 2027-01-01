@@ -48,6 +48,9 @@ export default {
         this.importResult = '';
         this.importError = false;
         this.importFiles = [];
+        this.importIncludeFiles = [];
+        this.importHasIncludes = false;
+        this.importNameOverride = '';
         this.importMode = 'paste';
         this.importYaml = text;
         this.showImportModal = 'auto';

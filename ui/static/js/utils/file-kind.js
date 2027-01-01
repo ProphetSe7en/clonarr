@@ -82,7 +82,7 @@ function kindOfObject(o) {
   if (o.trash_id && (isObj(o.formatItems) || Array.isArray(o.items))) {
     return { kind: 'trash-profile', app: '', name: o.name || '' };
   }
-  if (o.id != null && typeof o.appType === 'string' && isObj(o.formatItems)) {
+  if (o.id != null && typeof o.appType === 'string' && (isObj(o.formatItems) || o.formatItems == null)) {
     return { kind: 'clonarr-profile', app: appOf(o.appType), name: o.name || '' };
   }
   if (Array.isArray(o.formatItems) && Array.isArray(o.items)) {
@@ -110,11 +110,13 @@ export function detectFileKind(text) {
     }
     return isObj(v) ? kindOfObject(v) : { kind: 'unknown', app: '', name: '' };
   }
-  // Not JSON: a Recyclarr config is YAML with these top-level keys.
-  if (/^(radarr|sonarr|quality_profiles|custom_formats)\s*:/m.test(t)) {
-    const app = /^radarr\s*:/m.test(t) && !/^sonarr\s*:/m.test(t) ? 'radarr'
-      : /^sonarr\s*:/m.test(t) && !/^radarr\s*:/m.test(t) ? 'sonarr' : '';
-    return { kind: 'recyclarr', app, name: '' };
+  // Not JSON: a Recyclarr config is YAML. Its top-level keys are radarr /
+  // sonarr or instance names of the user's own choosing, so look for the keys
+  // that sit under them (at any depth) instead. The backend parser decides
+  // the rest.
+  if (/^\s*(radarr|sonarr|quality_profiles|custom_formats|include|base_url)\s*:/m.test(t)) {
+    const r = /^radarr\S*\s*:/m.test(t), so = /^sonarr\S*\s*:/m.test(t);
+    return { kind: 'recyclarr', app: r && !so ? 'radarr' : so && !r ? 'sonarr' : '', name: '' };
   }
   return { kind: 'unknown', app: '', name: '' };
 }
