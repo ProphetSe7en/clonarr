@@ -7,8 +7,8 @@
   <div class="modal-overlay" x-show="showImportRuleModal" @keydown.escape.window="if (showImportRuleModal) closeImportRuleModal()" x-cloak>
     <div class="modal" style="max-width:680px" role="dialog" aria-modal="true" aria-labelledby="modal-title-import-rule" x-trap.noscroll.inert="showImportRuleModal">
       <h2 id="modal-title-import-rule" class="modal-title">Import sync rule</h2>
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px">
-        Paste a Clonarr sync-rule export, or upload the <code>.json</code> file. It opens in the editor so you can review it, then Apply &amp; Sync to name and create the rule.
+      <div class="dialog-lead">
+        For a sync rule exported from Profiles or shared from the Scoring Sandbox. Paste it or upload the <code>.json</code> file. It opens in the editor so you can check it, then <strong>Apply &amp; Sync</strong> makes the profile. A rule built on a TRaSH-Guides profile keeps following the guide, with the file's changes on top. A file that brings a whole profile of its own is saved as an imported profile, which does not follow guide updates.
       </div>
 
       <div style="margin-bottom:12px">
@@ -18,6 +18,13 @@
 
       <textarea class="input" x-model="importRuleText" rows="8" placeholder="…or paste the exported JSON here"
                 style="width:100%;font-family:monospace;font-size:12px;resize:vertical"></textarea>
+      <!-- A file that belongs in another import: say what it is and where it goes. -->
+      <template x-if="fileNotice(importRuleText, ['rule'])">
+        <div class="file-kind-notice" role="status">
+          <span x-text="fileNotice(importRuleText, ['rule'])?.message"></span>
+          <button type="button" class="btn btn-sm" x-show="fileNotice(importRuleText, ['rule'])?.target" @click="openFileHome(importRuleText)" x-text="'Open ' + (fileNotice(importRuleText, ['rule'])?.where || '')"></button>
+        </div>
+      </template>
 
       <!-- Custom CF name collisions: one choice per colliding CF. -->
       <template x-if="importRuleCollisions.length > 0">

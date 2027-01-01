@@ -30,6 +30,7 @@ import upgrade from './features/upgrade.js';
 import overview from './features/overview.js';
 import qualitySizes from './features/quality-sizes.js';
 import rulePortability from './features/rule-portability.js';
+import fileRouting from './features/file-routing.js';
 import scoring from './features/scoring.js';
 import toasts from './features/toasts.js';
 import trashProfileDiscovery from './features/trash-profile-discovery.js';
@@ -62,6 +63,7 @@ const featureModules = [
   cfGroupBuilder,
   calculator,
   rulePortability,
+  fileRouting,
 ];
 
 function applyFeatureModules(target) {

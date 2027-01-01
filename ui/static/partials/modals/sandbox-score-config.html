@@ -6,12 +6,12 @@
        Import reads both. Never writes to a profile or to Arr. -->
   <div class="modal-overlay" x-show="sandboxConfigModal.show" @keydown.escape.window="sandboxConfigModal.show = false" x-cloak>
     <div class="modal" style="max-width:760px;width:calc(92vw / var(--ui-scale, 1))" role="dialog" aria-modal="true" aria-labelledby="modal-title-sandbox-config" x-trap.noscroll.inert="sandboxConfigModal.show">
-      <h2 id="modal-title-sandbox-config" class="modal-title">Share / Import score config</h2>
+      <h2 id="modal-title-sandbox-config" class="modal-title">Share / Load for testing</h2>
 
       <div style="font-size:13px;color:var(--text-muted);margin:4px 0 6px">
         <span x-show="sandboxConfigModal.loading">Making the config...</span>
-        <span x-show="!sandboxConfigModal.loading && sandboxConfigModal.format === 'rule' && !sandboxConfigModal.whole">Your edited scores as a sync rule. Keep it as a backup or share it: load it here in the Scoring Sandbox, or use <strong>Import sync rule</strong> on Profiles to make it a profile in Radarr or Sonarr. Formats you did not change keep following the guide. Where this TRaSH profile is missing, it is added as an imported profile with these scores.</span>
-        <span x-show="!sandboxConfigModal.loading && sandboxConfigModal.format === 'rule' && sandboxConfigModal.whole">Your edited profile, whole. Keep it as a backup or share it: load it here in the Scoring Sandbox, or use <strong>Import sync rule</strong> on Profiles to add it as an imported profile and make it a profile in Radarr or Sonarr. It is not built on a TRaSH profile, so it keeps these scores and does not follow guide updates.</span>
+        <span x-show="!sandboxConfigModal.loading && sandboxConfigModal.format === 'rule' && !sandboxConfigModal.whole">Your edited scores as a sync rule. Keep it as a backup or share it: load it here in the Scoring Sandbox, or use <strong>Profiles &gt; Import rule</strong> to make it a profile in Radarr or Sonarr. Formats you did not change keep following the guide. Where this TRaSH profile is missing, it is added as an imported profile with these scores.</span>
+        <span x-show="!sandboxConfigModal.loading && sandboxConfigModal.format === 'rule' && sandboxConfigModal.whole">Your edited profile, whole. Keep it as a backup or share it: load it here in the Scoring Sandbox, or use <strong>Profiles &gt; Import rule</strong> to add it as an imported profile and make it a profile in Radarr or Sonarr. It is not built on a TRaSH profile, so it keeps these scores and does not follow guide updates.</span>
         <span x-show="!sandboxConfigModal.loading && sandboxConfigModal.format === 'sandbox'" x-text="sandboxConfigModal.note"></span>
       </div>
       <pre id="sandbox-config-pre" x-show="!sandboxConfigModal.loading" style="background:var(--bg-page);border:1px solid var(--border-subtle);border-radius:6px;padding:10px 12px;margin:0;max-height:calc(30vh / var(--ui-scale, 1));overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.5;color:var(--text-body);white-space:pre;user-select:text" x-text="sandboxConfigModal.exportText"></pre>
@@ -22,9 +22,16 @@
 
       <hr style="border:none;border-top:1px solid var(--border-subtle);margin:14px 0">
 
-      <div style="font-size:13px;color:var(--text-muted);margin-bottom:6px">Paste or upload a shared config, or a sync rule exported from Profiles, and Apply to load it into the editor. This replaces your current edits; nothing is saved to a profile.</div>
+      <div style="font-size:13px;color:var(--text-muted);margin-bottom:6px">Load a shared score config, or a sync rule exported from Profiles, to try it in the Score Editor. It replaces your current edits, and nothing is saved or synced. To make it a real profile, use <strong>Profiles &gt; Import rule</strong> with the same file.</div>
       <textarea x-model="sandboxConfigModal.importText" rows="6" placeholder="Paste a Clonarr score config or sync-rule export (JSON) here..." style="width:100%;box-sizing:border-box;background:var(--bg-page);border:1px solid var(--border-subtle);border-radius:6px;padding:8px 10px;color:var(--text-body);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px"></textarea>
       <div style="margin-top:6px"><input type="file" accept=".json,application/json" @change="onSandboxConfigFile($event)" aria-label="Upload a config file" style="font-size:12px"></div>
+      <!-- A file that belongs in another import: say what it is and where it goes. -->
+      <template x-if="fileNotice(sandboxConfigModal.importText, ['rule','sandbox-config'])">
+        <div class="file-kind-notice" role="status">
+          <span x-text="fileNotice(sandboxConfigModal.importText, ['rule','sandbox-config'])?.message"></span>
+          <button type="button" class="btn btn-sm" x-show="fileNotice(sandboxConfigModal.importText, ['rule','sandbox-config'])?.target" @click="openFileHome(sandboxConfigModal.importText)" x-text="'Open ' + (fileNotice(sandboxConfigModal.importText, ['rule','sandbox-config'])?.where || '')"></button>
+        </div>
+      </template>
       <div x-show="sandboxConfigModal.error" style="color:var(--accent-red);font-size:12px;margin-top:4px" x-text="sandboxConfigModal.error"></div>
 
       <div class="modal-actions">

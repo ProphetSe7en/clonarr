@@ -682,7 +682,30 @@ func ParseProfileJSON(data []byte, appType string, ad *AppData, trashData map[st
 		return nil, fmt.Errorf("invalid JSON: %w", err)
 	}
 
+	// Files that are not quality profiles: say where they are imported
+	// instead of saving them as an empty profile.
+	if _, ok := probe["clonarrExport"]; ok {
+		return nil, fmt.Errorf("this is a Clonarr sync rule: import it in Profiles > Import rule")
+	}
+	if _, ok := probe["clonarrScoreConfig"]; ok {
+		return nil, fmt.Errorf("this is a Scoring Sandbox score config: load it in Advanced > Scoring Sandbox > Share / Load for testing")
+	}
+	if _, ok := probe["_clonarrBackup"]; ok {
+		return nil, fmt.Errorf("this is a Clonarr backup: restore it in Tools > Maintenance > Backup & Restore")
+	}
+	if _, ok := probe["specifications"]; ok {
+		return nil, fmt.Errorf("this is a custom format: import it in Custom Formats > Import > From JSON")
+	}
+	if _, ok := probe["custom_formats"]; ok {
+		return nil, fmt.Errorf("this is a TRaSH-Guides cf-group: Clonarr does not import cf-group files")
+	}
+
 	if _, ok := probe["trash_id"]; ok {
+		_, hasFormats := probe["formatItems"]
+		_, hasItems := probe["items"]
+		if !hasFormats && !hasItems {
+			return nil, fmt.Errorf("this file has a trash_id but no formatItems or items, so it is not a TRaSH-Guides quality profile")
+		}
 		// Auto-detect app type by matching trash_id against TRaSH profiles
 		if appType == "" || appType == "select" || appType == "auto" {
 			var trashID string

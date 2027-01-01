@@ -3,8 +3,8 @@
   <div class="modal-overlay" x-show="showImportCFModal" @keydown.escape.window="showImportCFModal = false" x-cloak>
     <div class="modal" style="max-width:600px" role="dialog" aria-modal="true" aria-labelledby="modal-title-import-cf" x-trap.noscroll.inert="showImportCFModal">
       <h2 id="modal-title-import-cf" class="modal-title">Import Custom Formats</h2>
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:16px">
-        Import custom formats from an Arr instance or JSON. Imported CFs appear in the CF browser and are available in the profile builder.
+      <div class="dialog-lead">
+        For custom formats only: pick them from a Radarr or Sonarr instance, or paste their JSON. They are saved as your own custom formats, listed under Custom Formats and available in every profile. Profiles and sync rules are imported elsewhere; paste one here and Clonarr shows where.
       </div>
 
       <!-- Source tabs -->
@@ -105,9 +105,16 @@
             <textarea class="input" style="width:100%;height:150px;font-family:monospace;font-size:12px" x-model="importCFJsonText"
                       placeholder='[{"name":"My CF","specifications":[...]}]'></textarea>
             <div style="font-size:11px;color:var(--text-muted);margin-top:6px;line-height:1.5">
-              Imports <code style="font-size:11px">name</code>, <code style="font-size:11px">specifications</code>, and <code style="font-size:11px">includeCustomFormatWhenRenaming</code>. TRaSH-specific fields (<code style="font-size:11px">trash_id</code>, <code style="font-size:11px">trash_scores</code>) are intentionally not imported — the new CF lives as your own custom format, separate from the TRaSH guide data path.
+              Imports <code style="font-size:11px">name</code>, <code style="font-size:11px">specifications</code>, and <code style="font-size:11px">includeCustomFormatWhenRenaming</code>. TRaSH-specific fields (<code style="font-size:11px">trash_id</code>, <code style="font-size:11px">trash_scores</code>) are intentionally not imported: the new CF lives as your own custom format, separate from the TRaSH guide data path.
             </div>
           </div>
+          <!-- A file that belongs in another import: say what it is and where it goes. -->
+          <template x-if="fileNotice(importCFJsonText, ['cf'])">
+            <div class="file-kind-notice" role="status" style="margin:-4px 0 10px">
+              <span x-text="fileNotice(importCFJsonText, ['cf'])?.message"></span>
+              <button type="button" class="btn btn-sm" x-show="fileNotice(importCFJsonText, ['cf'])?.target" @click="openFileHome(importCFJsonText)" x-text="'Open ' + (fileNotice(importCFJsonText, ['cf'])?.where || '')"></button>
+            </div>
+          </template>
           <div x-show="importCFJsonError" style="font-size:12px;color:var(--accent-red);margin-bottom:8px" x-text="importCFJsonError"></div>
         </div>
       </template>

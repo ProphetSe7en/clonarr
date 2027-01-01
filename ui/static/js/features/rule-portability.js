@@ -3,6 +3,8 @@
 // rule as a self-contained clonarr file that re-imports 1:1 into another Clonarr.
 // Backend: internal/core/rule_export.go + internal/api/rule_portability.go.
 
+import { fileKindNotice } from '../utils/file-kind.js';
+
 export default {
   state: {
     showExportRuleModal: false,
@@ -99,6 +101,8 @@ export default {
       this.importRuleError = '';
       const text = (this.importRuleText || '').trim();
       if (!text) { this.importRuleError = 'Paste or upload a Clonarr export file first.'; return; }
+      const wrong = fileKindNotice(text, ['rule']);
+      if (wrong) { this.importRuleError = wrong.message; return; }
       this.importRuleBusy = true;
       try {
         const r = await fetch('/api/auto-sync/rules/import', {

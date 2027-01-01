@@ -1,4 +1,5 @@
 import { sanitizeHTML } from '../utils/csrf.js';
+import { fileKindNotice } from '../utils/file-kind.js';
 
 export default {
   state: {
@@ -2638,6 +2639,8 @@ export default {
           }
         } else {
           // JSON import
+          const wrong = fileKindNotice(this.importCFJsonText, ['cf']);
+          if (wrong) { this.importCFJsonError = wrong.message; return; }
           let parsed;
           try {
             parsed = JSON.parse(this.importCFJsonText);

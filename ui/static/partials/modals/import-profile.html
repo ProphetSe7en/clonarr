@@ -2,8 +2,8 @@
   <div class="modal-overlay" x-show="showImportModal !== false" @keydown.escape.window="showImportModal = false" x-cloak>
     <div class="modal" style="max-width:600px" role="dialog" aria-modal="true" aria-labelledby="modal-title-import-profile" x-trap.noscroll.inert="showImportModal !== false">
       <h2 id="modal-title-import-profile" class="modal-title">Import Profile</h2>
-      <div style="font-size:14px;color:var(--text-muted);margin-bottom:16px;line-height:1.5">
-        Paste or upload a profile configuration. Supports Recyclarr YAML, TRaSH JSON, and Clonarr JSON. Multiple profiles and both Radarr and Sonarr are detected automatically.
+      <div class="dialog-lead">
+        For a TRaSH-Guides quality profile file, a profile exported from the Profile Builder, or a Recyclarr config. Paste it or upload one or more files; Radarr and Sonarr are told apart by themselves. Each profile is saved as an imported profile: a fixed copy with its own scores that does not follow guide updates. Only the formats listed in the file come with it. A sync rule goes in <strong>Profiles &gt; Import rule</strong> instead.
       </div>
 
       <div style="display:flex;align-items:center;gap:16px;margin-bottom:12px">
@@ -42,7 +42,7 @@
       </div>
 
       <div class="form-group" x-show="importMode === 'paste'">
-        <label>Profile name (optional — overrides name from source)</label>
+        <label>Profile name (optional, replaces the name in the file)</label>
         <input class="input" x-model="importNameOverride" placeholder="Leave empty to use name from source">
       </div>
 
@@ -74,13 +74,27 @@
 
 
 
+      <!-- A file that belongs in another import: say what it is and where it goes. -->
+      <template x-if="importMode === 'paste' && fileNotice(importYaml, ['trash-profile','clonarr-profile','recyclarr'])">
+        <div class="file-kind-notice" role="status" style="margin-bottom:10px">
+          <span x-text="fileNotice(importYaml, ['trash-profile','clonarr-profile','recyclarr'])?.message"></span>
+          <button type="button" class="btn btn-sm" x-show="fileNotice(importYaml, ['trash-profile','clonarr-profile','recyclarr'])?.target" @click="openFileHome(importYaml)" x-text="'Open ' + (fileNotice(importYaml, ['trash-profile','clonarr-profile','recyclarr'])?.where || '')"></button>
+        </div>
+      </template>
+      <template x-if="importMode === 'file' && fileListNotice(importFiles, ['trash-profile','clonarr-profile','recyclarr'])">
+        <div class="file-kind-notice" role="status" style="margin-bottom:10px">
+          <span x-text="fileListNotice(importFiles, ['trash-profile','clonarr-profile','recyclarr'])?.message"></span>
+          <button type="button" class="btn btn-sm" x-show="fileListNotice(importFiles, ['trash-profile','clonarr-profile','recyclarr'])?.target" @click="openFileHome(fileListNotice(importFiles, ['trash-profile','clonarr-profile','recyclarr']).text)" x-text="'Open ' + (fileListNotice(importFiles, ['trash-profile','clonarr-profile','recyclarr'])?.where || '')"></button>
+        </div>
+      </template>
+
       <div x-show="importResult" style="font-size:12px;margin-bottom:8px;padding:8px;border-radius:4px"
            :style="importError ? 'background:var(--accent-red-bg);color:var(--accent-red);border:1px solid var(--accent-red-strong)' : 'background:var(--accent-green-bg);color:var(--accent-green);border:1px solid var(--accent-green-strong)'"
            x-text="importResult"></div>
 
       <div class="modal-actions">
         <button class="btn" @click="showImportModal = false; importResult = ''; importError = false; importYaml = ''; importFiles = []; importIncludeFiles = []; importHasIncludes = false; importNameOverride = ''">Cancel</button>
-        <button class="btn btn-primary" @click="submitImport()" :disabled="importingProfile || (importMode === 'paste' ? !importYaml.trim() : importFiles.length === 0)">
+        <button class="btn btn-primary" @click="submitImport()" :disabled="importingProfile || (importMode === 'paste' ? (!importYaml.trim() || !!fileNotice(importYaml, ['trash-profile','clonarr-profile','recyclarr'])) : importFiles.length === 0)">
           <span x-show="importingProfile" class="spinner"></span>
           <span x-show="!importingProfile">Import</span>
         </button>

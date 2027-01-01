@@ -1,3 +1,5 @@
+import { fileKindNotice } from '../utils/file-kind.js';
+
 export default {
   state: {},
   methods: {
@@ -63,12 +65,24 @@ export default {
         ? this.importIncludeFiles.map(f => ({ name: f.name, content: f.content }))
         : null;
 
+      // None of the files belongs here: keep the dialog open, where the
+      // notice says what each is and where it goes.
+      const accepts = ['trash-profile', 'clonarr-profile', 'recyclarr'];
+      if (yamls.length > 0 && yamls.every(y => fileKindNotice(y.content, accepts))) {
+        this.importingProfile = false;
+        return;
+      }
+
       let totalImported = 0;
       let totalSkipped = 0;
       const errors = [];
       const renamed = [];
 
       for (const y of yamls) {
+        // A file that belongs in another import is not sent: the dialog
+        // already says where it goes.
+        const wrong = fileKindNotice(y.content, accepts);
+        if (wrong) { errors.push(`${y.name}: ${wrong.message}`); continue; }
         try {
           const r = await fetch('/api/import/profile', {
             method: 'POST',
