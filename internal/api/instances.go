@@ -608,7 +608,7 @@ func (s *Server) handleInstanceProfileExport(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Return data without saving — user decides to save via Create Profile button
+	// Return data without saving: the user decides to save via Create Profile.
 	writeJSON(w, map[string]any{
 		"profile":  imported,
 		"unmapped": unmapped,
