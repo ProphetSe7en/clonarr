@@ -460,3 +460,51 @@ func cloneBuilder(b *BuilderData) *BuilderData {
 	}
 	return &out
 }
+
+// BuilderStartFromResult returns a builder profile made from what a sync
+// rule gives: ep is the rule's whole profile (base settings with the rule's
+// changes, every format it syncs with its score). roles is the builder block
+// of the profile the rule is built on, or nil; formats the rule adds that
+// the base has no role for become formatItems. The rule itself is not
+// changed and keeps following its base.
+func BuilderStartFromResult(ep *ExportProfile, appType, scoreSet, baseTrashID, startedFrom string, roles *BuilderData) ImportedProfile {
+	b := cloneBuilder(roles)
+	if b == nil {
+		b = &BuilderData{}
+	}
+	b.StartedFrom = startedFrom
+	b.UpdateOf = ""
+	if b.Guide != nil {
+		b.Guide.TrashID = ""
+	}
+	if b.Roles == nil {
+		b.Roles = map[string]CFRole{}
+	}
+	p := ImportedProfile{
+		Name:                  ep.Name,
+		AppType:               appType,
+		Source:                "custom",
+		TrashProfileID:        baseTrashID,
+		ScoreSet:              scoreSet,
+		UpgradeAllowed:        ep.UpgradeAllowed,
+		Cutoff:                ep.Cutoff,
+		CutoffScore:           ep.CutoffScore,
+		MinFormatScore:        ep.MinFormatScore,
+		MinUpgradeFormatScore: ep.MinUpgradeFormatScore,
+		Language:              ep.Language,
+		Qualities:             cloneQualityItems(ep.Qualities),
+		FormatItems:           make(map[string]int, len(ep.FormatItems)),
+		FormatComments:        make(map[string]string, len(ep.FormatItems)),
+		Builder:               b,
+	}
+	for id, score := range ep.FormatItems {
+		p.FormatItems[id] = score
+		if n := ep.FormatNames[id]; n != "" {
+			p.FormatComments[id] = n
+		}
+		if _, ok := b.Roles[id]; !ok {
+			b.Roles[id] = CFRole{Role: BuilderRoleFormatItem}
+		}
+	}
+	return p
+}
