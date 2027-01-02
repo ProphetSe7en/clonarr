@@ -13,6 +13,20 @@
 import { cfgbMD5 } from './cf-group-builder.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 
+// Every quality in Radarr and Sonarr, highest first, for a profile that has
+// none yet when no instance can be read.
+const BLD_ALL_QUALITIES = {
+  radarr: ['BR-DISK', 'Raw-HD', 'Remux-2160p', 'Bluray-2160p', 'WEBRip-2160p', 'WEBDL-2160p',
+    'HDTV-2160p', 'Remux-1080p', 'Bluray-1080p', 'WEBRip-1080p', 'WEBDL-1080p', 'HDTV-1080p',
+    'Bluray-720p', 'WEBRip-720p', 'WEBDL-720p', 'HDTV-720p',
+    'Bluray-576p', 'Bluray-480p', 'WEBRip-480p', 'WEBDL-480p',
+    'DVD-R', 'DVD', 'SDTV', 'DVDSCR', 'REGIONAL', 'TELECINE', 'TELESYNC', 'CAM', 'WORKPRINT', 'Unknown'],
+  sonarr: ['Bluray-2160p Remux', 'Bluray-2160p', 'WEBDL-2160p', 'WEBRip-2160p', 'HDTV-2160p',
+    'Bluray-1080p Remux', 'Bluray-1080p', 'WEBDL-1080p', 'WEBRip-1080p', 'Bluray-720p', 'WEBDL-720p',
+    'WEBRip-720p', 'Raw-HD', 'HDTV-1080p', 'HDTV-720p', 'Bluray-576p', 'Bluray-480p', 'DVD',
+    'WEBDL-480p', 'WEBRip-480p', 'SDTV', 'Unknown'],
+};
+
 function clone(v) { return v == null ? v : JSON.parse(JSON.stringify(v)); }
 
 export default {
@@ -520,10 +534,33 @@ export default {
       return (this.pb?.qualityItems || []).filter(q => q.allowed).map(q => q.name);
     },
 
-    bldOpenQualityEditor() {
+    async bldOpenQualityEditor() {
       this.qualityEditorTarget = 'builder';
+      if (!(this.pb.qualityItems || []).length) await this._bldFillAllQualities();
       this._bldEnsureQualityIds();
       this.pb.qualityEditorOpen = true;
+    },
+
+    // A profile with no qualities yet gets every quality, none allowed, so
+    // the editor has something to turn on: read from an instance of the
+    // app when one answers, otherwise the app's standard list.
+    async _bldFillAllQualities() {
+      const app = this.bldApp;
+      const inst = (this.instancesOfType?.(app) || []).find(i => this.instanceStatus?.[i.id] !== 'failed');
+      if (inst) {
+        try {
+          const r = await fetch(`/api/instances/${encodeURIComponent(inst.id)}/quality-definitions`);
+          if (r.ok) {
+            const defs = await r.json();
+            if (Array.isArray(defs) && defs.length && this.bldApp === app) {
+              this.pb.qualityItems = defs.slice().reverse().map(d => ({ name: d.name, allowed: false }));
+              return;
+            }
+          }
+        } catch (_) { /* fall back to the standard list */ }
+      }
+      if (this.bldApp !== app) return;
+      this.pb.qualityItems = (BLD_ALL_QUALITIES[app] || []).map(name => ({ name, allowed: false }));
     },
 
     bldApplyPreset(id) {
