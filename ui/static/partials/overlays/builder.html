@@ -195,71 +195,115 @@
              x-text="bldAllowedQualities().length ? bldAllowedQualities().join(', ') : 'No qualities allowed yet. Start from a preset or edit the qualities.'"></div>
       </div>
 
-      <!-- Formats -->
-      <div class="sp-content sp-hide-cf-desc">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
-          <h2 class="sp-content-title" style="margin:0">Formats</h2>
-          <input type="search" class="input" style="margin-left:auto;max-width:320px;font-size:13px"
-                 placeholder="Add formats or groups…" aria-label="Search formats and groups to add"
-                 x-model.debounce.200ms="bldSearch">
+      <!-- Formats: laid out like the Profile Editor (tabs, sidebar, rows),
+           on the builder's own state. -->
+      <div class="bld-formats" :class="{ 'sp-hide-cf-desc': !spShowCFDesc }" style="scroll-margin-top:80px">
+        <div class="sp-tabs" style="margin-bottom:12px">
+          <button type="button" class="sp-tab" :class="{ active: bldNavTab === 'profile' }" @click="bldSetNavTab('profile')">
+            Profile <span class="sp-tab-count" x-text="bldOnCount()"></span>
+          </button>
+          <button type="button" class="sp-tab" :class="{ active: bldNavTab === 'add' }" @click="bldSetNavTab('add')">Add formats</button>
+          <div class="sp-tabs-tail">
+            <div class="sp-toolbar-search">
+              <input type="search" class="sp-toolbar-search-input" x-model.debounce.150ms="bldSearch"
+                     placeholder="Search formats by name or description…" autocomplete="off"
+                     aria-label="Search formats" @keydown.escape="bldSearch = ''; $event.target.blur()">
+              <button type="button" class="sp-toolbar-search-clear" x-show="bldSearch" @click="bldSearch = ''" aria-label="Clear search">&#10005;</button>
+            </div>
+            <button type="button" class="sp-toolbar-btn" @click="bldToggleAllNav()"
+                    x-tt="bldAnyNavOpen() ? 'Close every category section in the sidebar.' : 'Open every category section in the sidebar.'"
+                    x-text="bldAnyNavOpen() ? 'Collapse all' : 'Expand all'"></button>
+            <button type="button" class="sp-toolbar-btn"
+                    @click="spShowCFDesc = !spShowCFDesc; try { localStorage.setItem('clonarr_spShowCFDesc', spShowCFDesc ? '1' : '0'); } catch (_) {}"
+                    x-tt="spShowCFDesc ? 'Collapse format rows to name and score only.' : 'Show format descriptions inline.'"
+                    x-text="spShowCFDesc ? 'Hide descriptions' : 'Show descriptions'"></button>
+          </div>
         </div>
 
-        <!-- Search results: formats and groups not in the profile yet -->
-        <template x-if="(bldSearch || '').trim().length >= 2">
-          <div style="margin-bottom:16px;padding:10px 12px;background:var(--bg-page);border:1px solid var(--border-subtle);border-radius:6px"
-               x-data="{ get _r() { return bldSearchResults(); } }">
-            <div x-show="!_r.groups.length && !_r.formats.length" style="font-size:12px;color:var(--text-muted)">Nothing found that is not in the profile already.</div>
-            <template x-for="g in _r.groups" :key="'g' + g.groupTrashId">
-              <div style="display:flex;align-items:center;gap:10px;padding:5px 0;font-size:13px">
-                <span style="color:var(--text-muted)">Group</span>
-                <span x-text="g.name"></span>
-                <span style="color:var(--text-muted);font-size:12px" x-text="(g.cfs || []).length + ' formats'"></span>
-                <button type="button" class="btn btn-sm" style="margin-left:auto" @click="bldAddGroup(g.groupTrashId)">Add group</button>
+        <div class="sp-body">
+          <nav class="sp-sub-nav" aria-label="Format groups">
+            <template x-if="bldNavTab === 'profile'">
+              <button type="button" class="sp-sub-nav-item sp-sub-nav-standalone cat-required"
+                      :class="{ active: bldNav === '__profile' }" @click="bldNavSelect('__profile')">
+                <span class="sp-sub-nav-label">Profile formats</span>
+                <span class="sp-sub-nav-count" x-text="bldProfileFormats().filter(cf => bldOn(cf.trashId)).length"></span>
+              </button>
+            </template>
+            <template x-for="section in bldNavSections()" :key="bldNavTab + ':' + section.section">
+              <div class="sp-sub-nav-group">
+                <div class="sp-sub-nav-section-row">
+                  <button type="button" class="sp-sub-nav-section-chevron" :class="{ open: bldNavSectionOpen(section.section) }"
+                          :aria-label="(bldNavSectionOpen(section.section) ? 'Collapse ' : 'Expand ') + section.section"
+                          @click="bldToggleNavSection(section.section)">&#9654;</button>
+                  <button type="button" class="sp-sub-nav-section-label" :class="{ active: bldNav === 'sec:' + section.section }"
+                          @click="bldNavSelect('sec:' + section.section)">
+                    <span class="sp-sub-nav-section" x-text="section.section"></span>
+                    <span class="sp-sub-nav-section-count" x-text="section.items.length"></span>
+                  </button>
+                </div>
+                <div class="sp-sub-nav-section-children" x-show="bldNavSectionOpen(section.section)">
+                  <template x-for="g in section.items" :key="g.key">
+                    <button type="button" class="sp-sub-nav-item"
+                            :class="{ active: bldNav === g.key, inactive: bldNavTab === 'profile' && (!bldGroupIncluded(g.groupTrashId) || bldGroupOnCount(g) === 0) }"
+                            @click="bldNavSelect(g.key)">
+                      <span class="sp-sub-nav-label" :title="g.shortName" x-text="g.shortName"></span>
+                      <span class="sp-sub-nav-count" x-text="bldNavTab === 'profile' || bldGroupOnCount(g) ? bldGroupOnCount(g) + '/' + (g.cfs || []).length : (g.cfs || []).length"></span>
+                    </button>
+                  </template>
+                </div>
               </div>
             </template>
-            <template x-for="f in _r.formats" :key="'f' + f.cf.trashId">
-              <div style="display:flex;align-items:center;gap:10px;padding:5px 0;font-size:13px">
-                <span x-text="f.cf.name"></span>
-                <span style="color:var(--text-muted);font-size:12px" x-text="f.groupName"></span>
-                <button type="button" class="btn btn-sm" style="margin-left:auto" @click="bldAddFormat(f.cf.trashId)">Add</button>
-              </div>
-            </template>
-          </div>
-        </template>
+            <button type="button" class="sp-sub-nav-item sp-sub-nav-standalone sp-sub-nav-all"
+                    :class="{ active: bldNav === '__all' }" @click="bldNavSelect('__all')">
+              <span class="sp-sub-nav-label" x-text="bldNavTab === 'profile' ? 'Everything in the profile' : 'All categories'"></span>
+            </button>
+          </nav>
 
-        <!-- The profile's own formats -->
-        <div class="sp-group-block" x-show="bldProfileFormats().length">
-          <h2 class="sp-content-title">
-            <div class="sp-content-title-name">Profile formats</div>
-          </h2>
-          <div class="sp-cf-list">
-            <template x-for="cf in bldProfileFormats()" :key="cf.trashId">
-              <div class="sp-cf-row" :class="{ 'sp-cf-row-dimmed': !bldOn(cf.trashId) }">
-                <label class="toggle toggle-sm" @click.stop>
-                  <input type="checkbox" :checked="bldOn(cf.trashId)" @change="bldToggle(cf.trashId, '')" :aria-label="'Turn ' + cf.name + ' on or off'">
+          <main class="sp-content">
+            <div x-show="bldSearchQuery() && bldSearchElsewhere()" style="font-size:12px;color:var(--text-muted);margin-bottom:10px">
+              <span x-text="bldSearchElsewhere() + ' more on the ' + (bldNavTab === 'add' ? 'Profile' : 'Add formats') + ' tab.'"></span>
+              <button type="button" class="sp-toolbar-btn" @click="bldSetNavTab(bldNavTab === 'add' ? 'profile' : 'add')">Show</button>
+            </div>
+
+            <div class="bld-blocks">
+            <!-- The profile's own formats (formatItems in the guide's model) -->
+            <template x-if="bldShowProfileFormats()">
+              <div class="sp-group-block">
+                <h2 class="sp-content-title">Profile formats</h2>
+                <p class="sp-content-sub">Formats the profile lists itself, not through a group. <span x-show="bldTrashMode()">In the guide these are its formatItems; the arrows set their order.</span></p>
+                <div x-show="!bldProfileFormats().length" style="font-size:13px;color:var(--text-muted);padding:6px 0">None yet. Turn formats on in Add formats to list them here.</div>
+                <div class="sp-cf-list">
+                  <template x-for="cf in bldProfileFormats()" :key="cf.trashId">
+              <div class="sp-cf-row"
+                   x-show="!bldSearchQuery() || bldMatch(cf)"
+                   :class="{ 'sp-cf-row-dimmed': !bldOn(cf.trashId) }">
+                <label class="toggle toggle-sm" x-tt="'On = in the profile. Off = left out.'" @click.stop>
+                  <input type="checkbox" :checked="bldOn(cf.trashId)" :disabled="false"
+                         @change="bldToggle(cf.trashId, '')" :aria-label="'Turn ' + cf.name + ' on or off'">
                   <span class="slider"></span>
                 </label>
                 <div class="sp-cf-name">
-                  <span :class="{ 'sp-cf-name-has-tooltip': !!cf.description }" x-text="cf.name"
-                        @mouseenter="if (cf.description) showCFTooltip($event, buildCFInfoHTML(cf, bldApp))"
+                  <span :class="{ 'sp-cf-name-has-tooltip': bldHasInfo(cf) }" x-text="cf.name"
+                        @mouseenter="if (bldHasInfo(cf)) showCFTooltip($event, buildCFInfoHTML(cf, bldApp))"
                         @mouseleave="hideCFTooltip()"></span>
-                  <span class="sp-cf-recommended" x-show="cf._unknown" x-tt="'Not in the TRaSH-Guides data or your own custom formats. It is kept as it is.'">not found</span>
-                  <template x-if="bldTrashMode() && bldOn(cf.trashId)">
-                    <span style="display:inline-flex;gap:2px;margin-left:6px">
-                      <button type="button" class="btn btn-sm" style="font-size:11px;padding:0 5px;line-height:16px"
-                              :disabled="bldOrderPos(cf.trashId) === 0" @click="bldMoveOrder(cf.trashId, -1)"
-                              :aria-label="'Move ' + cf.name + ' up'" x-tt="'Move up in formatItems (the order in the guide file)'">&#9650;</button>
-                      <button type="button" class="btn btn-sm" style="font-size:11px;padding:0 5px;line-height:16px"
-                              :disabled="bldOrderPos(cf.trashId) === bldProfileFormats().filter(c => bldOn(c.trashId)).length - 1" @click="bldMoveOrder(cf.trashId, 1)"
-                              :aria-label="'Move ' + cf.name + ' down'" x-tt="'Move down in formatItems'">&#9660;</button>
-                    </span>
-                  </template>
-                  <template x-if="bldTrashMode() && bldOn(cf.trashId) && bldCatalogGroupOf(cf.trashId)">
-                    <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 6px;margin-left:6px"
-                            @click="bldMoveToGroup(cf.trashId)"
-                            x-tt="'Make it part of ' + bldGroupName(bldCatalogGroupOf(cf.trashId)) + ' in this profile, instead of one of the profile\'s own formats (formatItems).'">To group</button>
-                  </template>
+                    <span class="sp-cf-recommended" x-show="cf._unknown" x-tt="'Not in the TRaSH-Guides data or your own custom formats. It is kept as it is.'">not found</span>
+                    <template x-if="bldTrashMode() && bldOn(cf.trashId) && !bldSearchQuery()">
+                      <span style="display:inline-flex;gap:2px;margin-left:6px">
+                        <button type="button" class="btn btn-sm" style="font-size:11px;padding:0 5px;line-height:16px"
+                                :disabled="bldOrderPos(cf.trashId) === 0" @click="bldMoveOrder(cf.trashId, -1)"
+                                :aria-label="'Move ' + cf.name + ' up'" x-tt="'Move up in formatItems (the order in the guide file)'">&#9650;</button>
+                        <button type="button" class="btn btn-sm" style="font-size:11px;padding:0 5px;line-height:16px"
+                                :disabled="bldOrderPos(cf.trashId) === bldProfileFormats().filter(c => bldOn(c.trashId)).length - 1" @click="bldMoveOrder(cf.trashId, 1)"
+                                :aria-label="'Move ' + cf.name + ' down'" x-tt="'Move down in formatItems'">&#9660;</button>
+                      </span>
+                    </template>
+                    <template x-if="bldTrashMode() && bldOn(cf.trashId) && bldCatalogGroupOf(cf.trashId)">
+                      <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 6px;margin-left:6px"
+                              @click="bldMoveToGroup(cf.trashId)"
+                              x-tt="'Make it part of ' + bldGroupName(bldCatalogGroupOf(cf.trashId)) + ' in this profile, instead of one of the profile\'s own formats (formatItems).'">To group</button>
+                    </template>
                 </div>
+                <div class="sp-cf-desc" x-html="cfInlineDescriptionHTML(cf, bldApp)"></div>
                 <div class="sp-cf-score-edit">
                   <template x-if="bldOn(cf.trashId) && bldScore(cf.trashId) !== bldSetScore(cf.trashId) && !cf._unknown">
                     <button class="sp-basics-reset sp-cf-score-reset" @click="bldResetScore(cf.trashId)"
@@ -267,74 +311,162 @@
                   </template>
                   <input type="number" class="sp-cf-score-input" :aria-label="'Score for ' + cf.name"
                          :value="bldScore(cf.trashId)" :disabled="!bldOn(cf.trashId)"
+                         :title="bldOn(cf.trashId) ? '' : 'Turn the format on first to edit its score'"
                          :class="bldScore(cf.trashId) > 0 ? 'positive' : bldScore(cf.trashId) < 0 ? 'negative' : 'zero'"
                          @change="bldSetFormatScore(cf.trashId, $el.value)">
                 </div>
               </div>
-            </template>
-          </div>
-        </div>
-
-        <!-- Groups in the profile -->
-        <template x-for="g in bldGroups()" :key="g.groupTrashId">
-          <div class="sp-group-block">
-            <h2 class="sp-content-title">
-              <div class="sp-content-title-name">
-                <span x-text="g.name"></span>
-                <span class="sp-group-badges">
-                  <span class="sp-badge" x-show="g.exclusive">pick one</span>
-                  <template x-if="bldTrashMode()">
-                    <span class="sp-badge" x-text="g.defaultEnabled ? 'on by default' : 'off by default'"
-                          x-tt="'Set in the group file. Change it in the CF Group Builder.'"></span>
                   </template>
-                </span>
-                <span class="sp-ov-card-count" x-text="bldGroupOnCount(g) + ' of ' + (g.cfs || []).length + ' on'"></span>
+                </div>
               </div>
-              <template x-if="bldTrashMode()">
-                <button type="button" class="btn btn-sm" style="margin-right:6px" @click="bldEditGroupInCFGB(g.groupTrashId)"
-                        x-tt="'Open this group in the CF Group Builder to change its formats, required or on by default. This profile stays open on its tab.'">Edit in CF Group Builder</button>
-              </template>
-              <button type="button" class="btn btn-sm" @click="bldRemoveGroup(g.groupTrashId)"
-                      x-tt="'Take this group and its formats out of the profile.'">Remove group</button>
-            </h2>
-            <div class="sp-group-desc" x-show="g.trashDescription" x-html="sanitizeHTML(g.trashDescription || '')"></div>
-            <div class="sp-cf-list">
-              <template x-for="cf in (g.cfs || [])" :key="cf.trashId">
-                <div class="sp-cf-row" :class="{ 'sp-cf-row-dimmed': !bldOn(cf.trashId) }">
-                  <label class="toggle toggle-sm" @click.stop>
-                    <input type="checkbox" :checked="bldOn(cf.trashId)" @change="bldToggle(cf.trashId, g.groupTrashId)" :aria-label="'Turn ' + cf.name + ' on or off'">
-                    <span class="slider"></span>
-                  </label>
-                  <div class="sp-cf-name">
-                    <span :class="{ 'sp-cf-name-has-tooltip': !!cf.description }" x-text="cf.name"
-                          @mouseenter="if (cf.description) showCFTooltip($event, buildCFInfoHTML(cf, bldApp))"
-                          @mouseleave="hideCFTooltip()"></span>
-                    <span class="sp-cf-recommended" x-show="cf.required" x-tt="'Required in this group by TRaSH-Guides.'">required</span>
+            </template>
+
+            <template x-for="g in bldViewGroups()" :key="bldNavTab + g.key">
+              <div class="sp-group-block">
+                <h2 class="sp-content-title">
+                  <div class="sp-content-title-name">
+                    <span class="sp-content-section" x-text="g.category + ' › '"></span>
+                    <span x-text="g.shortName"></span>
+                    <span class="sp-group-badges">
+                      <span class="sp-badge" x-show="g.exclusive">pick one</span>
+                      <template x-if="bldTrashMode() && g.groupTrashId">
+                        <span class="sp-badge" x-text="g.defaultEnabled ? 'on by default' : 'off by default'"
+                              x-tt="'Set in the group file. Change it in the CF Group Builder.'"></span>
+                      </template>
+                    </span>
+                  </div>
+                  <template x-if="bldTrashMode() && g.groupTrashId && bldNavTab === 'profile'">
+                    <button type="button" class="btn btn-sm" @click="bldEditGroupInCFGB(g.groupTrashId)"
+                            x-tt="'Open this group in the CF Group Builder to change its formats, required or on by default. This profile stays open on its tab.'">Edit in CF Group Builder</button>
+                  </template>
+                </h2>
+                <div class="sp-group-desc" x-show="g.trashDescription" x-html="sanitizeHTML(g.trashDescription || '')"></div>
+
+                <!-- Profile tab: the group switch and All optional, as in the editor -->
+                <template x-if="bldNavTab === 'profile'">
+                  <div class="sp-action-rows" x-show="!bldSearchQuery()">
+                    <label class="sp-action-row toggle-row">
+                      <span class="toggle toggle-sm" x-tt="'On = the group is in the profile with the formats turned on below. Off = none of them.'" @click.stop>
+                        <input type="checkbox" :checked="bldGroupIncluded(g.groupTrashId)" @change="bldSetGroupIncluded(g.groupTrashId, $event.target.checked)">
+                        <span class="slider"></span>
+                      </span>
+                      <span class="sp-action-label">
+                        <span x-text="g.shortName"></span>
+                        <span class="sp-action-state" x-text="g.defaultEnabled ? '(default-on)' : '(optional)'"></span>
+                      </span>
+                      <span class="sp-action-count" x-text="bldGroupOnCount(g) + ' of ' + (g.cfs || []).length + ' on'"></span>
+                    </label>
+                    <template x-if="!g.exclusive && bldGroupOptional(g).length && bldGroupIncluded(g.groupTrashId)">
+                      <label class="sp-action-row toggle-row">
+                        <span class="toggle toggle-sm" x-tt="'Turn the optional formats in this group on or off. Required and default-on formats stay as they are.'" @click.stop>
+                          <input type="checkbox" :checked="bldAllOptionalOn(g)" @change="bldSetAllOptional(g, $event.target.checked)">
+                          <span class="slider"></span>
+                        </span>
+                        <span class="sp-action-label" x-text="'All optional in ' + g.shortName"></span>
+                        <span class="sp-action-count" x-text="bldGroupOptional(g).filter(cf => bldOn(cf.trashId)).length + ' of ' + bldGroupOptional(g).length + ' optional on'"></span>
+                      </label>
+                    </template>
+                  </div>
+                </template>
+
+                <!-- Add formats tab: add a whole group -->
+                <template x-if="bldNavTab === 'add' && g.groupTrashId">
+                  <div class="sp-action-rows" x-show="!bldSearchQuery()">
+                    <label class="sp-action-row toggle-row">
+                      <span class="toggle toggle-sm" x-tt="'Add the group to the profile with its required and default-on formats.'" @click.stop>
+                        <input type="checkbox" :checked="false" @change="bldAddGroupFromTab(g.groupTrashId)">
+                        <span class="slider"></span>
+                      </span>
+                      <span class="sp-action-label">
+                        <span x-text="'Add ' + g.shortName + ' as a group'"></span>
+                        <span class="sp-action-state" x-text="g.defaultEnabled ? '(default-on)' : '(optional)'"></span>
+                      </span>
+                      <span class="sp-action-count" x-text="(g.cfs || []).length + ' formats'"></span>
+                    </label>
+                  </div>
+                </template>
+
+                <div class="sp-cf-list">
+                  <template x-for="cf in (g.cfs || [])" :key="cf.trashId">
+                    <div style="display:contents">
+                    <template x-if="bldNavTab === 'profile'">
+              <div class="sp-cf-row"
+                   x-show="!bldSearchQuery() || bldMatch(cf)"
+                   :class="{ 'sp-cf-row-dimmed': !bldOn(cf.trashId) }">
+                <label class="toggle toggle-sm" x-tt="bldGroupIncluded(g.groupTrashId) || bldOn(cf.trashId) ? 'On = in the profile. Off = left out.' : 'Switch the group on first.'" @click.stop>
+                  <input type="checkbox" :checked="bldOn(cf.trashId)" :disabled="!bldGroupIncluded(g.groupTrashId) && !bldOn(cf.trashId)"
+                         @change="bldToggle(cf.trashId, g.groupTrashId)" :aria-label="'Turn ' + cf.name + ' on or off'">
+                  <span class="slider"></span>
+                </label>
+                <div class="sp-cf-name">
+                    <span class="sp-cf-icon" x-show="cf.required" x-tt="'Required in this group by TRaSH-Guides: on when the group is on.'"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+                  <span :class="{ 'sp-cf-name-has-tooltip': bldHasInfo(cf) }" x-text="cf.name"
+                        @mouseenter="if (bldHasInfo(cf)) showCFTooltip($event, buildCFInfoHTML(cf, bldApp))"
+                        @mouseleave="hideCFTooltip()"></span>
                     <span class="sp-cf-recommended" x-show="!cf.required && cf.cfDefault" x-tt="'On by default in this group by TRaSH-Guides.'">default-on</span>
                     <template x-if="bldTrashMode() && bldOn(cf.trashId)">
                       <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 6px;margin-left:6px"
                               @click="bldMoveToProfile(cf.trashId)"
                               x-tt="'Make it one of the profile\'s own formats (formatItems), listed in the profile file, instead of part of this group.'">To profile formats</button>
                     </template>
-                  </div>
-                  <div class="sp-cf-score-edit">
-                    <template x-if="bldOn(cf.trashId) && bldScore(cf.trashId) !== bldSetScore(cf.trashId)">
-                      <button class="sp-basics-reset sp-cf-score-reset" @click="bldResetScore(cf.trashId)"
-                              :aria-label="'Reset ' + cf.name + ' score'" x-tt="'Reset to ' + bldSetScore(cf.trashId)">&#8634;</button>
-                    </template>
-                    <input type="number" class="sp-cf-score-input" :aria-label="'Score for ' + cf.name"
-                           :value="bldScore(cf.trashId)" :disabled="!bldOn(cf.trashId)"
-                           :class="bldScore(cf.trashId) > 0 ? 'positive' : bldScore(cf.trashId) < 0 ? 'negative' : 'zero'"
-                           @change="bldSetFormatScore(cf.trashId, $el.value)">
-                  </div>
                 </div>
-              </template>
-            </div>
-          </div>
-        </template>
+                <div class="sp-cf-desc" x-html="cfInlineDescriptionHTML(cf, bldApp)"></div>
+                <div class="sp-cf-score-edit">
+                  <template x-if="bldOn(cf.trashId) && bldScore(cf.trashId) !== bldSetScore(cf.trashId) && !cf._unknown">
+                    <button class="sp-basics-reset sp-cf-score-reset" @click="bldResetScore(cf.trashId)"
+                            :aria-label="'Reset ' + cf.name + ' score'" x-tt="'Reset to ' + bldSetScore(cf.trashId)">&#8634;</button>
+                  </template>
+                  <input type="number" class="sp-cf-score-input" :aria-label="'Score for ' + cf.name"
+                         :value="bldScore(cf.trashId)" :disabled="!bldOn(cf.trashId)"
+                         :title="bldOn(cf.trashId) ? '' : 'Turn the format on first to edit its score'"
+                         :class="bldScore(cf.trashId) > 0 ? 'positive' : bldScore(cf.trashId) < 0 ? 'negative' : 'zero'"
+                         @change="bldSetFormatScore(cf.trashId, $el.value)">
+                </div>
+              </div>
+                    </template>
+                    <template x-if="bldNavTab === 'add'">
+              <div class="sp-cf-row"
+                   x-show="!bldSearchQuery() || bldMatch(cf)"
+                   :class="{ 'sp-cf-row-dimmed': !bldOn(cf.trashId) }">
+                <label class="toggle toggle-sm" x-tt="bldOn(cf.trashId) ? 'In the profile as one of its own formats. Off takes it out.' : 'Add it to the profile as one of its own formats.'" @click.stop>
+                  <input type="checkbox" :checked="bldOn(cf.trashId)" :disabled="false"
+                         @change="bldToggleAddTab(cf.trashId)" :aria-label="'Turn ' + cf.name + ' on or off'">
+                  <span class="slider"></span>
+                </label>
+                <div class="sp-cf-name">
+                  <span :class="{ 'sp-cf-name-has-tooltip': bldHasInfo(cf) }" x-text="cf.name"
+                        @mouseenter="if (bldHasInfo(cf)) showCFTooltip($event, buildCFInfoHTML(cf, bldApp))"
+                        @mouseleave="hideCFTooltip()"></span>
+                    <span class="sp-cf-recommended" x-show="bldOn(cf.trashId)" x-tt="'In the profile, listed under Profile formats on the Profile tab.'">in profile</span>
+                </div>
+                <div class="sp-cf-desc" x-html="cfInlineDescriptionHTML(cf, bldApp)"></div>
+                <div class="sp-cf-score-edit">
+                  <template x-if="bldOn(cf.trashId) && bldScore(cf.trashId) !== bldSetScore(cf.trashId) && !cf._unknown">
+                    <button class="sp-basics-reset sp-cf-score-reset" @click="bldResetScore(cf.trashId)"
+                            :aria-label="'Reset ' + cf.name + ' score'" x-tt="'Reset to ' + bldSetScore(cf.trashId)">&#8634;</button>
+                  </template>
+                  <input type="number" class="sp-cf-score-input" :aria-label="'Score for ' + cf.name"
+                         :value="bldScore(cf.trashId)" :disabled="!bldOn(cf.trashId)"
+                         :title="bldOn(cf.trashId) ? '' : 'Turn the format on first to edit its score'"
+                         :class="bldScore(cf.trashId) > 0 ? 'positive' : bldScore(cf.trashId) < 0 ? 'negative' : 'zero'"
+                         @change="bldSetFormatScore(cf.trashId, $el.value)">
+                </div>
+              </div>
+                    </template>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
 
-        <div x-show="!bldProfileFormats().length && !bldGroups().length" class="sp-ov-empty" style="font-size:13px;color:var(--text-muted);padding:12px 0">
-          No formats yet. Search above to add formats or whole groups.
+            </div>
+            <div x-show="bldNavTab === 'profile' && !bldSearchQuery() && !bldProfileFormats().length && !bldProfileTabGroups().length"
+                 style="font-size:13px;color:var(--text-muted);padding:12px 0">
+              No formats yet. Open Add formats to pick groups and formats.
+            </div>
+            <div x-show="bldSearchQuery() && !bldViewGroups().length && !bldShowProfileFormats()"
+                 style="font-size:13px;color:var(--text-muted);padding:12px 0">Nothing on this tab matches.</div>
+          </main>
         </div>
       </div>
     </div>

@@ -43,6 +43,17 @@ export default {
     bldGroupIndex: {},   // cf-group id -> picker group (with category)
     bldPresets: [],
     bldSearch: '',
+    // Formats area, laid out like the Profile Editor: a tab ('profile' =
+    // what the profile has, 'add' = everything else), the sidebar item
+    // shown ('__profile', '__all', 'sec:<category>' or a group key), which
+    // sidebar sections are open, groups shown on the Profile tab this
+    // session (kept there when switched off), and the formats a group had
+    // when it was switched off, so switching it on again brings them back.
+    bldNavTab: 'profile',
+    bldNav: '__profile',
+    bldNavOpen: {},
+    bldSeenGroups: {},
+    bldGroupStash: {},
     bldStart: { show: false, app: 'radarr', kind: 'trash', id: '', text: '', loading: false, error: '' },
     bldArrProfiles: { app: '', loading: false, list: [], failed: [] },
     bldSaveAs: { show: false, name: '', error: '' },
@@ -202,6 +213,11 @@ export default {
         this.bldEditId = editId || '';
         this.bldProfile = p;
         this.bldSearch = '';
+        this.bldNavTab = 'profile';
+        this.bldNav = '__profile';
+        this.bldNavOpen = {};
+        this.bldGroupStash = {};
+        this.bldSeenGroups = Object.fromEntries(this.bldGroups().map(g => [g.groupTrashId, true]));
         this.pb = { ...this.pb, appType: app, qualityItems: clone(p.qualities || []), qualityEditorOpen: false };
         this._bldEnsureQualityIds();
         this._bldInitGuide();
@@ -421,6 +437,182 @@ export default {
 
     bldGroupOnCount(g) { return (g.cfs || []).filter(cf => this.bldOn(cf.trashId)).length; },
 
+    // --- Formats layout (Profile Editor look) ---------------------------------
+
+    // Every catalog group in catalog order, with a key: its guide id, or
+    // category and name for the lists that have none (Other, your own).
+    _bldAllGroups() {
+      const out = [];
+      for (const c of this.bldCatalog?.categories || []) {
+        for (const g of c.groups || []) {
+          out.push({
+            ...g,
+            key: g.groupTrashId || `x:${c.category}:${g.name}`,
+            category: c.category,
+            shortName: g.shortName || g.name,
+          });
+        }
+      }
+      return out;
+    },
+
+    bldGroupIncluded(groupId) { return !!this.bldProfile?.builder.groups[groupId]?.included; },
+
+    // The Profile tab's groups: the profile's groups, and groups shown there
+    // earlier this session. The profile's own formats are listed under
+    // Profile formats, not in a group.
+    bldProfileTabGroups() {
+      const p = this.bldProfile;
+      if (!p) return [];
+      const ids = new Set([...this.bldGroups().map(g => g.groupTrashId), ...Object.keys(this.bldSeenGroups)]);
+      return this._bldAllGroups()
+        .filter(g => g.groupTrashId && ids.has(g.groupTrashId))
+        .map(g => ({ ...g, cfs: (g.cfs || []).filter(cf => p.builder.roles[cf.trashId]?.role !== 'formatItem') }));
+    },
+
+    // The Add formats tab: every other group, the Other lists and your own
+    // custom formats.
+    bldAddTabGroups() {
+      const shown = new Set(this.bldProfileTabGroups().map(g => g.key));
+      return this._bldAllGroups().filter(g => !shown.has(g.key) && (g.cfs || []).length);
+    },
+
+    bldTabGroups() { return this.bldNavTab === 'add' ? this.bldAddTabGroups() : this.bldProfileTabGroups(); },
+
+    bldNavSections() {
+      const out = [], at = {};
+      for (const g of this.bldTabGroups()) {
+        if (!(g.category in at)) { at[g.category] = out.length; out.push({ section: g.category, items: [] }); }
+        out[at[g.category]].items.push(g);
+      }
+      return out;
+    },
+
+    bldNavSectionOpen(section) {
+      const k = this.bldNavTab + ':' + section;
+      if (k in this.bldNavOpen) return this.bldNavOpen[k];
+      if (this.bldNav === 'sec:' + section) return true;
+      if (this.bldNavTab === 'add') return this.bldTabGroups().some(g => g.key === this.bldNav && g.category === section);
+      return true;
+    },
+
+    bldToggleNavSection(section) {
+      const k = this.bldNavTab + ':' + section;
+      this.bldNavOpen = { ...this.bldNavOpen, [k]: !this.bldNavSectionOpen(section) };
+    },
+
+    bldAnyNavOpen() { return this.bldNavSections().some(s => this.bldNavSectionOpen(s.section)); },
+
+    bldToggleAllNav() {
+      const open = !this.bldAnyNavOpen();
+      const next = { ...this.bldNavOpen };
+      for (const s of this.bldNavSections()) next[this.bldNavTab + ':' + s.section] = open;
+      this.bldNavOpen = next;
+    },
+
+    bldSetNavTab(tab) {
+      if (this.bldNavTab === tab) return;
+      this.bldNavTab = tab;
+      this.bldNav = tab === 'add' ? '__all' : '__profile';
+    },
+
+    bldNavSelect(key) {
+      this.bldNav = key;
+      document.querySelector('.bld-formats')?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    },
+
+    bldSearchQuery() { return (this.bldSearch || '').trim(); },
+
+    bldMatch(cf) { return this.spMatchCF ? this.spMatchCF(cf, this.bldSearch) : (cf.name || '').toLowerCase().includes(this.bldSearchQuery().toLowerCase()); },
+
+    // The groups shown in the content area for the sidebar choice, or every
+    // group with a match while searching.
+    bldViewGroups() {
+      const groups = this.bldTabGroups();
+      if (this.bldSearchQuery()) return groups.filter(g => (g.cfs || []).some(cf => this.bldMatch(cf)));
+      if (this.bldNav === '__all') return groups;
+      if (this.bldNav.startsWith('sec:')) return groups.filter(g => g.category === this.bldNav.slice(4));
+      return groups.filter(g => g.key === this.bldNav);
+    },
+
+    bldShowProfileFormats() {
+      if (this.bldNavTab !== 'profile') return false;
+      if (this.bldSearchQuery()) return this.bldProfileFormats().some(cf => this.bldMatch(cf));
+      return this.bldNav === '__profile' || this.bldNav === '__all';
+    },
+
+    // Matches on the other tab while searching, so a search on the wrong
+    // tab says where to look.
+    bldSearchElsewhere() {
+      if (!this.bldSearchQuery()) return 0;
+      const other = this.bldNavTab === 'add' ? this.bldProfileTabGroups() : this.bldAddTabGroups();
+      const ids = new Set();
+      for (const g of other) for (const cf of g.cfs || []) if (this.bldMatch(cf)) ids.add(cf.trashId);
+      if (this.bldNavTab === 'add') for (const cf of this.bldProfileFormats()) if (this.bldMatch(cf)) ids.add(cf.trashId);
+      return ids.size;
+    },
+
+    // Switches a group in or out of the profile. Out keeps what it had, so
+    // switching it back on this session brings the same formats and scores.
+    bldSetGroupIncluded(groupId, on) {
+      const p = this.bldProfile;
+      if (!p) return;
+      if (on) {
+        const stash = this.bldGroupStash[groupId];
+        if (stash) {
+          p.builder.groups = { ...p.builder.groups, [groupId]: { included: true, default: !!this.bldGroupIndex[groupId]?.defaultEnabled } };
+          p.formatItems = { ...p.formatItems, ...stash.items };
+          p.builder.roles = { ...p.builder.roles, ...stash.roles };
+          const next = { ...this.bldGroupStash };
+          delete next[groupId];
+          this.bldGroupStash = next;
+        } else {
+          this.bldAddGroup(groupId);
+        }
+        this.bldSeenGroups = { ...this.bldSeenGroups, [groupId]: true };
+        return;
+      }
+      const items = {}, roles = {};
+      for (const cf of this.bldGroupIndex[groupId]?.cfs || []) {
+        const r = p.builder.roles[cf.trashId];
+        if (r?.role === 'group' && r.group === groupId && this.bldOn(cf.trashId)) {
+          items[cf.trashId] = p.formatItems[cf.trashId];
+          roles[cf.trashId] = r;
+        }
+      }
+      this.bldGroupStash = { ...this.bldGroupStash, [groupId]: { items, roles } };
+      this.bldRemoveGroup(groupId);
+    },
+
+    // From the Add formats tab: the group goes into the profile and the
+    // view follows it to the Profile tab.
+    bldAddGroupFromTab(groupId) {
+      this.bldSetGroupIncluded(groupId, true);
+      this.bldNavTab = 'profile';
+      this.bldNav = groupId;
+    },
+
+    bldGroupOptional(g) { return (g.cfs || []).filter(cf => !cf.required && !cf.cfDefault); },
+
+    bldAllOptionalOn(g) { const o = this.bldGroupOptional(g); return o.length > 0 && o.every(cf => this.bldOn(cf.trashId)); },
+
+    bldSetAllOptional(g, on) {
+      for (const cf of this.bldGroupOptional(g)) {
+        if (this.bldOn(cf.trashId) !== on) this.bldToggle(cf.trashId, g.groupTrashId);
+      }
+    },
+
+    // A format row on the Add formats tab: on makes it one of the profile's
+    // own formats.
+    bldToggleAddTab(id) {
+      if (this.bldOn(id)) this.bldToggle(id);
+      else this.bldAddFormat(id);
+    },
+
+    bldHasInfo(cf) {
+      return !!cf.description || (!cf.isCustom && !cf._unknown && !!(this.trashCFGuideUrl?.(cf, this.bldApp) || this.trashCFJsonUrl?.(cf, this.bldApp)));
+    },
+
     // Adds a group: its required formats and the ones on by default go on.
     bldAddGroup(groupId) {
       const g = this.bldGroupIndex[groupId];
@@ -431,7 +623,6 @@ export default {
       for (const cf of (g.exclusive ? picks.slice(0, 1) : picks)) {
         if (!this.bldOn(cf.trashId)) this.bldToggle(cf.trashId, groupId);
       }
-      this.bldSearch = '';
     },
 
     bldRemoveGroup(groupId) {
@@ -454,32 +645,7 @@ export default {
       p.builder.groups = groups;
     },
 
-    // Search over every format and group not shown above.
-    bldSearchResults() {
-      const q = (this.bldSearch || '').trim().toLowerCase();
-      if (q.length < 2 || !this.bldCatalog) return { groups: [], formats: [] };
-      const inGroups = new Set(this.bldGroups().map(g => g.groupTrashId));
-      const shown = new Set([
-        ...this.bldProfileFormats().map(cf => cf.trashId),
-        ...this.bldGroups().flatMap(g => (g.cfs || []).map(cf => cf.trashId)),
-      ]);
-      const groups = [], formats = [], seen = new Set();
-      for (const c of this.bldCatalog.categories || []) {
-        for (const g of c.groups || []) {
-          if (g.groupTrashId && !inGroups.has(g.groupTrashId) && g.name.toLowerCase().includes(q)) {
-            groups.push({ ...g, category: c.category });
-          }
-          for (const cf of g.cfs || []) {
-            if (shown.has(cf.trashId) || seen.has(cf.trashId) || !cf.name.toLowerCase().includes(q)) continue;
-            seen.add(cf.trashId);
-            formats.push({ cf, groupName: g.shortName || g.name, category: c.category });
-          }
-        }
-      }
-      return { groups: groups.slice(0, 20), formats: formats.slice(0, 60) };
-    },
-
-    // Adds a format found by search as one of the profile's own formats.
+    // Adds a format as one of the profile's own formats.
     bldAddFormat(id) {
       const p = this.bldProfile;
       if (!p) return;

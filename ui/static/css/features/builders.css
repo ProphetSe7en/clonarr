@@ -86,3 +86,11 @@
   .pd-settings .toggle .slider { border-radius: 7px; }
   .pd-settings .toggle .slider:before { width: 10px; height: 10px; }
   .pd-settings .toggle input:checked + .slider:before { transform: translateX(12px); }
+
+/* Profile Builder formats area: the first block in the content pane has no
+   separator above it, also when a note sits before the blocks. */
+.bld-blocks > .sp-group-block:first-of-type {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
