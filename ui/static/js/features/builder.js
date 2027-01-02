@@ -307,7 +307,14 @@ export default {
       const roles = {};
       for (const [id, r] of Object.entries(p.builder.roles || {})) if (id in p.formatItems) roles[id] = r;
       const { formatComments, builder, ...rest } = p;
-      return JSON.stringify([rest, { ...builder, roles }, this._bldQualities()]);
+      // Key order is not a change: a format or group switched off and on
+      // again comes back at the end of its object.
+      const sorted = o => Object.fromEntries(Object.entries(o || {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+      return JSON.stringify([
+        { ...rest, formatItems: sorted(rest.formatItems) },
+        { ...builder, roles: sorted(roles), groups: sorted(builder.groups) },
+        this._bldQualities(),
+      ]);
     },
 
     // --- Formats -------------------------------------------------------------
@@ -545,11 +552,16 @@ export default {
     // tab says where to look.
     bldSearchElsewhere() {
       if (!this.bldSearchQuery()) return 0;
-      const other = this.bldNavTab === 'add' ? this.bldProfileTabGroups() : this.bldAddTabGroups();
-      const ids = new Set();
-      for (const g of other) for (const cf of g.cfs || []) if (this.bldMatch(cf)) ids.add(cf.trashId);
-      if (this.bldNavTab === 'add') for (const cf of this.bldProfileFormats()) if (this.bldMatch(cf)) ids.add(cf.trashId);
-      return ids.size;
+      const profileIds = new Set([
+        ...this.bldProfileFormats().map(cf => cf.trashId),
+        ...this.bldProfileTabGroups().flatMap(g => (g.cfs || []).map(cf => cf.trashId)),
+      ]);
+      const addIds = new Set(this.bldAddTabGroups().flatMap(g => (g.cfs || []).map(cf => cf.trashId)));
+      const here = this.bldNavTab === 'add' ? addIds : profileIds;
+      const there = this.bldNavTab === 'add' ? profileIds : addIds;
+      let n = 0;
+      for (const id of there) if (!here.has(id) && this.bldMatch(this.bldCF(id))) n++;
+      return n;
     },
 
     // Switches a group in or out of the profile. Out keeps what it had, so
@@ -560,9 +572,21 @@ export default {
       if (on) {
         const stash = this.bldGroupStash[groupId];
         if (stash) {
-          p.builder.groups = { ...p.builder.groups, [groupId]: { included: true, default: !!this.bldGroupIndex[groupId]?.defaultEnabled } };
-          p.formatItems = { ...p.formatItems, ...stash.items };
-          p.builder.roles = { ...p.builder.roles, ...stash.roles };
+          const g = this.bldGroupIndex[groupId];
+          p.builder.groups = { ...p.builder.groups, [groupId]: { included: true, default: !!g?.defaultEnabled } };
+          // Only what is still free comes back: a format turned on or given
+          // another place since then keeps that, a pick-one group with a
+          // member on elsewhere gets none back, and a score that followed
+          // the score set follows the current one.
+          const pickOneTaken = g?.exclusive && (g.cfs || []).some(cf => this.bldOn(cf.trashId));
+          const items = { ...p.formatItems }, roles = { ...p.builder.roles };
+          for (const [id, st] of Object.entries(stash.items)) {
+            if (pickOneTaken || this.bldOn(id) || roles[id]) continue;
+            items[id] = st.custom ? st.score : this.bldSetScore(id);
+            roles[id] = stash.roles[id];
+          }
+          p.formatItems = items;
+          p.builder.roles = roles;
           const next = { ...this.bldGroupStash };
           delete next[groupId];
           this.bldGroupStash = next;
@@ -576,7 +600,8 @@ export default {
       for (const cf of this.bldGroupIndex[groupId]?.cfs || []) {
         const r = p.builder.roles[cf.trashId];
         if (r?.role === 'group' && r.group === groupId && this.bldOn(cf.trashId)) {
-          items[cf.trashId] = p.formatItems[cf.trashId];
+          const score = p.formatItems[cf.trashId];
+          items[cf.trashId] = { score, custom: score !== this.bldSetScore(cf.trashId) };
           roles[cf.trashId] = r;
         }
       }
@@ -649,7 +674,11 @@ export default {
     bldAddFormat(id) {
       const p = this.bldProfile;
       if (!p) return;
-      if (!p.builder.roles[id]) p.builder.roles = { ...p.builder.roles, [id]: { role: 'formatItem' } };
+      // An off format keeps the group role it had; added here it is one of
+      // the profile's own formats.
+      if (!this.bldOn(id) && p.builder.roles[id]?.role !== 'formatItem') {
+        p.builder.roles = { ...p.builder.roles, [id]: { role: 'formatItem' } };
+      }
       if (!this.bldOn(id)) this.bldToggle(id);
     },
 
