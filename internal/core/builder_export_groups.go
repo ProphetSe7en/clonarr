@@ -126,6 +126,11 @@ func (x *trashExporter) groupContent() {
 		if len(lines) == 0 {
 			continue
 		}
+		if pickOneGroup(grp) {
+			if on := groupDefaultMembers(data); len(on) > 1 {
+				x.issue("error", "Group %s asks for only one of its formats, but %s would each be required or on by default. Make all but one optional.", grp.Name, strings.Join(on, " and "))
+			}
+		}
 		x.addFile(rel, before, data, grp.Name+": "+strings.Join(lines, "; "))
 		for _, l := range lines {
 			x.change("Group %s: %s.", grp.Name, l)
@@ -152,6 +157,33 @@ func groupRoleWord(required, def bool) string {
 	default:
 		return "optional"
 	}
+}
+
+// pickOneGroup reports whether a group asks for only one of its formats,
+// read from its description the way the catalog marks it exclusive.
+func pickOneGroup(grp *TrashCFGroup) bool {
+	d := strings.ToLower(grp.TrashDescription)
+	return strings.Contains(d, "only score or enable one") || strings.Contains(d, "only enable one")
+}
+
+// groupDefaultMembers names the formats in a group file that are required
+// or on by default.
+func groupDefaultMembers(data []byte) []string {
+	elems, _, _, err := groupEntries(data)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, el := range elems {
+		var e CFGroupEntry
+		if json.Unmarshal(data[el.Start:el.End], &e) != nil {
+			continue
+		}
+		if e.Required || (e.Default != nil && *e.Default) {
+			out = append(out, e.Name)
+		}
+	}
+	return out
 }
 
 // placeFirst is the placement key for "at the top of the list".

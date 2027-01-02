@@ -415,7 +415,7 @@
                         @mouseleave="hideCFTooltip()"></span>
                     <span class="sp-cf-recommended" x-show="bldDef(cf, g.groupTrashId)" x-tt="'On by default in this group.'">default-on</span>
                     <span class="sp-cf-recommended" x-show="cf._added" x-tt="'Not in the group file yet. The export adds it there.'">added to group</span>
-                    <template x-if="bldTrashMode() && g.groupTrashId">
+                    <template x-if="bldTrashMode() && g.groupTrashId && bldGroupIncluded(g.groupTrashId)">
                       <select class="bld-role-select" :class="{ 'bld-role-changed': bldGroupRoleChanged(cf, g.groupTrashId) }"
                               :value="bldGroupRoleValue(cf, g.groupTrashId)" :aria-label="'Required or optional: ' + cf.name"
                               @change="bldSetGroupRole(cf, g.groupTrashId, $event.target.value)"
@@ -423,6 +423,7 @@
                         <option value="required">Required</option>
                         <option value="default">Default-on</option>
                         <option value="optional">Optional</option>
+                        <template x-if="cf._added"><option value="remove">Not in this group</option></template>
                       </select>
                     </template>
                     <template x-if="bldTrashMode() && bldOn(cf.trashId)">

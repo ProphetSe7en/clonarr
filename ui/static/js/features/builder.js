@@ -305,9 +305,10 @@ export default {
       const p = this.bldProfile;
       if (!p) return '';
       // Names and roles of formats that are off are bookkeeping: turning a
-      // format on and off again is not a change.
+      // format on and off again is not a change. A required / optional
+      // choice made by hand is a change even on a format that is off.
       const roles = {};
-      for (const [id, r] of Object.entries(p.builder.roles || {})) if (id in p.formatItems) roles[id] = r;
+      for (const [id, r] of Object.entries(p.builder.roles || {})) if (id in p.formatItems || r.edited) roles[id] = r;
       const { formatComments, builder, ...rest } = p;
       // Key order is not a change: a format or group switched off and on
       // again comes back at the end of its object.
@@ -362,7 +363,8 @@ export default {
       const g = groupId ? this.bldGroupIndex[groupId] : null;
       // Pick-one group: the others in it go off.
       if (g?.exclusive) {
-        for (const cf of g.cfs || []) if (cf.trashId !== id) delete items[cf.trashId];
+        const listed = g.cfs || [];
+        for (const cf of [...listed, ...this._bldGroupExtras(groupId, listed)]) if (cf.trashId !== id) delete items[cf.trashId];
       }
       p.formatItems = items;
       if (!p.formatComments[id]) p.formatComments = { ...p.formatComments, [id]: this.bldCF(id).name };
@@ -482,12 +484,41 @@ export default {
     // Sets a format to required, optional and on by default, or optional in
     // group gid. This is a change to the group, so the export writes it into
     // the group file. Required turns the format on when the group is on.
+    // In a pick-one group only one format can be required or on by default,
+    // so choosing that for one makes the others optional. "remove" takes a
+    // format added to the group here out again.
     bldSetGroupRole(cf, gid, value) {
       const p = this.bldProfile;
       if (!p || !gid) return;
-      const role = { role: 'group', group: gid, required: value === 'required', default: value === 'default', edited: true };
-      p.builder.roles = { ...p.builder.roles, [cf.trashId]: role };
-      if (role.required && this.bldGroupIncluded(gid) && !this.bldOn(cf.trashId)) this.bldToggle(cf.trashId, gid);
+      if (value === 'remove') {
+        const roles = { ...p.builder.roles };
+        delete roles[cf.trashId];
+        const items = { ...p.formatItems };
+        delete items[cf.trashId];
+        p.builder.roles = roles;
+        p.formatItems = items;
+        return;
+      }
+      const roles = { ...p.builder.roles, [cf.trashId]: this._bldGroupRole(cf, gid, value) };
+      const g = this.bldGroupIndex[gid];
+      if (g?.exclusive && value !== 'optional') {
+        const listed = g.cfs || [];
+        for (const other of [...listed, ...this._bldGroupExtras(gid, listed)]) {
+          if (other.trashId === cf.trashId || this.bldGroupRoleValue(other, gid) === 'optional') continue;
+          roles[other.trashId] = this._bldGroupRole(other, gid, 'optional');
+        }
+      }
+      p.builder.roles = roles;
+      if (value === 'required' && this.bldGroupIncluded(gid) && !this.bldOn(cf.trashId)) this.bldToggle(cf.trashId, gid);
+    },
+
+    // A group role for a format; marked edited only where it differs from
+    // what the group file says, so a later guide change is not undone.
+    _bldGroupRole(cf, gid, value) {
+      const required = value === 'required', def = value === 'default';
+      const entry = (this.bldGroupIndex[gid]?.cfs || []).find(c => c.trashId === cf.trashId);
+      const same = entry && !!entry.required === required && (!entry.required && !!entry.cfDefault) === def;
+      return { role: 'group', group: gid, required, default: def, ...(same ? {} : { edited: true }) };
     },
 
     bldGroupDefaultOn(g) {
@@ -500,7 +531,10 @@ export default {
       const p = this.bldProfile;
       const gr = p?.builder.groups[g.groupTrashId];
       if (!gr?.included) return;
-      p.builder.groups = { ...p.builder.groups, [g.groupTrashId]: { ...gr, default: on, edited: on !== !!g.defaultEnabled || !!gr.edited } };
+      const next = { ...gr, default: on };
+      if (on !== !!g.defaultEnabled) next.edited = true;
+      else delete next.edited;
+      p.builder.groups = { ...p.builder.groups, [g.groupTrashId]: next };
     },
 
     // Groups in the profile, for the choices that place a format in one.
@@ -647,9 +681,10 @@ export default {
           const pickOneTaken = g?.exclusive && (g.cfs || []).some(cf => this.bldOn(cf.trashId));
           const items = { ...p.formatItems }, roles = { ...p.builder.roles };
           for (const [id, st] of Object.entries(stash.items)) {
-            if (pickOneTaken || this.bldOn(id) || roles[id]) continue;
+            const taken = roles[id] && !(roles[id].role === 'group' && roles[id].group === groupId);
+            if (pickOneTaken || this.bldOn(id) || taken) continue;
             items[id] = st.custom ? st.score : this.bldSetScore(id);
-            roles[id] = stash.roles[id];
+            if (!roles[id]) roles[id] = stash.roles[id];
           }
           // Choices made for formats that were off come back too.
           for (const [id, r] of Object.entries(stash.roles)) {
@@ -728,10 +763,7 @@ export default {
         this.bldAddChoiceCancel();
         return;
       }
-      const entry = (this.bldGroupIndex[c.gid]?.cfs || []).find(cf => cf.trashId === c.id);
-      const required = c.role === 'required', def = c.role === 'default';
-      const same = entry && !!entry.required === required && (!entry.required && !!entry.cfDefault) === def;
-      p.builder.roles = { ...p.builder.roles, [c.id]: { role: 'group', group: c.gid, required, default: def, ...(same ? {} : { edited: true }) } };
+      this.bldSetGroupRole(this.bldCF(c.id), c.gid, c.role);
       if (!this.bldOn(c.id)) this.bldToggle(c.id, c.gid);
       this.showToast(`${this.bldCF(c.id).name} added to ${this.bldGroupName(c.gid)}.`, 'success');
       this.bldAddChoiceCancel();

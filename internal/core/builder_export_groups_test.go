@@ -289,3 +289,41 @@ func findGroup(ad *AppData, id string) *TrashCFGroup {
 	}
 	return nil
 }
+
+// A pick-one group written with two formats on by default is refused.
+func TestTrashExportPickOneTwoDefaults(t *testing.T) {
+	ad, root := loadGuideForTest(t, "radarr")
+	for _, tp := range ad.Profiles {
+		p := updateOfGuide(t, ad, "radarr", tp, "")
+		for gid, gr := range p.Builder.Groups {
+			grp := findGroup(ad, gid)
+			if !gr.Included || grp == nil || !pickOneGroup(grp) {
+				continue
+			}
+			var other string
+			hasDefault := false
+			for _, e := range grp.CustomFormats {
+				if e.Required || (e.Default != nil && *e.Default) {
+					hasDefault = true
+				} else if other == "" {
+					other = e.TrashID
+				}
+			}
+			if !hasDefault || other == "" {
+				continue
+			}
+			p.Builder.Roles[other] = CFRole{Role: BuilderRoleGroup, Group: gid, Default: true, Edited: true}
+			exp, err := BuildTrashExport(&p, ad, os.DirFS(root), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, is := range exp.Issues {
+				if is.Level == "error" && strings.Contains(is.Text, "asks for only one") {
+					return
+				}
+			}
+			t.Fatalf("%s in %s: no error for two defaults: %+v", grp.Name, tp.Name, exp.Issues)
+		}
+	}
+	t.Skip("no profile with a pick-one group that has a default member")
+}
