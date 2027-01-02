@@ -502,10 +502,15 @@ func (s *Server) handleBuilderTrashExport(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var req struct {
-		ID string `json:"id"`
+		ID         string            `json:"id"`
+		Placements map[string]string `json:"placements"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil || req.ID == "" {
 		writeError(w, 400, "Send the id of a saved profile")
+		return
+	}
+	if len(req.Placements) > 500 {
+		writeError(w, 400, "Too many placements")
 		return
 	}
 	p, ok := s.Core.Profiles.Get(req.ID)
@@ -517,7 +522,7 @@ func (s *Server) handleBuilderTrashExport(w http.ResponseWriter, r *http.Request
 	var exp *core.TrashExport
 	err := s.Core.Trash.WithGuideFiles(app, func(fsys fs.FS) error {
 		var err error
-		exp, err = core.BuildTrashExport(&p, ad, fsys, s.Core.Trash.CurrentCommit())
+		exp, err = core.BuildTrashExportPlaced(&p, ad, fsys, s.Core.Trash.CurrentCommit(), req.Placements)
 		return err
 	})
 	if err != nil {

@@ -1,11 +1,13 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -42,6 +44,30 @@ type TrashExport struct {
 	Commit   string             `json:"commit,omitempty"`
 	ScoreSet string             `json:"scoreSet"`
 	Update   bool               `json:"update"` // an update of an existing guide profile
+	// Changes lists what the export changes, one line each, for a person
+	// to read (and for the pull request text).
+	Changes []string `json:"changes"`
+	// Placements are the new entries in lists the guide orders by hand,
+	// with where each goes and where else it could go.
+	Placements []TrashPlacement `json:"placements"`
+	// PRTitle is a pull request title in the form the guide checks.
+	PRTitle string `json:"prTitle"`
+}
+
+// TrashPlacement is where a new entry goes in a list the guide orders by
+// hand: a group's include list, groups.json or a group's formats.
+type TrashPlacement struct {
+	ID      string                 `json:"id"`   // key for TrashExportOptions.Placements
+	File    string                 `json:"file"` // from the guide repo root
+	What    string                 `json:"what"`
+	After   string                 `json:"after"` // option key it goes after
+	Options []TrashPlacementOption `json:"options"`
+}
+
+// TrashPlacementOption is one entry a new entry can go after.
+type TrashPlacementOption struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
 }
 
 var (
@@ -88,17 +114,69 @@ type trashExporter struct {
 	set    string // score set, "default" for the default set
 	onIDs  []string
 	groups map[string]*TrashCFGroup
+	place  map[string]string // placement id -> option key, from the request
+	orig   map[string][]byte // guide text of each file in the export
+	cur    map[string][]byte // its text with the export's changes so far
 }
 
 func (x *trashExporter) issue(level, format string, args ...any) {
 	x.out.Issues = append(x.out.Issues, TrashExportIssue{Level: level, Text: fmt.Sprintf(format, args...)})
 }
 
+func (x *trashExporter) change(format string, args ...any) {
+	x.out.Changes = append(x.out.Changes, fmt.Sprintf(format, args...))
+}
+
+// read returns a guide file with the export's changes to it so far.
+func (x *trashExporter) read(rel string) ([]byte, error) {
+	if data, ok := x.cur[rel]; ok {
+		return data, nil
+	}
+	return fs.ReadFile(x.guide, rel)
+}
+
+// placement records where a new entry goes: the option the request chose
+// for id, or suggested.
+func (x *trashExporter) placement(id, rel, what string, opts []TrashPlacementOption, suggested string) string {
+	after := suggested
+	if want, ok := x.place[id]; ok {
+		for _, o := range opts {
+			if o.Key == want {
+				after = want
+			}
+		}
+	}
+	x.out.Placements = append(x.out.Placements, TrashPlacement{ID: id, File: path.Join(x.root, rel), What: what, After: after, Options: opts})
+	return after
+}
+
+// addFile adds a file to the export. A second change to a file already in
+// it (read through x.read) replaces its content.
 func (x *trashExporter) addFile(rel string, before, after []byte, what string) {
+	full := path.Join(x.root, rel)
+	for i := range x.out.Files {
+		f := &x.out.Files[i]
+		if f.Path != full {
+			continue
+		}
+		x.cur[rel] = after
+		if orig, ok := x.orig[rel]; ok && orig != nil && string(orig) == string(after) {
+			x.out.Files = append(x.out.Files[:i], x.out.Files[i+1:]...)
+			return
+		}
+		f.Content = string(after)
+		if f.Status == "changed" {
+			f.Diff = lineDiff(string(x.orig[rel]), string(after))
+		}
+		f.What += "; " + what
+		return
+	}
 	if before != nil && string(before) == string(after) {
 		return
 	}
-	f := TrashExportFile{Path: path.Join(x.root, rel), Status: "changed", What: what, Content: string(after)}
+	x.orig[rel] = before
+	x.cur[rel] = after
+	f := TrashExportFile{Path: full, Status: "changed", What: what, Content: string(after)}
 	if before == nil {
 		f.Status = "new"
 	} else {
@@ -137,6 +215,12 @@ func (x *trashExporter) indexByTrashID(dir string) map[string]string {
 // profile. guide is the guide's docs/json/<app> folder; commit names the
 // guide data it was made from.
 func BuildTrashExport(p *ImportedProfile, ad *AppData, guide fs.FS, commit string) (*TrashExport, error) {
+	return BuildTrashExportPlaced(p, ad, guide, commit, nil)
+}
+
+// BuildTrashExportPlaced is BuildTrashExport with the places chosen for new
+// entries in hand-ordered lists, by TrashPlacement.ID.
+func BuildTrashExportPlaced(p *ImportedProfile, ad *AppData, guide fs.FS, commit string, placements map[string]string) (*TrashExport, error) {
 	if p == nil || p.Builder == nil || p.Builder.Guide == nil {
 		return nil, fmt.Errorf("this profile has no TRaSH-Guides fields: open it in the Profile Builder with TRaSH-Guides fields on and save it")
 	}
@@ -145,9 +229,13 @@ func BuildTrashExport(p *ImportedProfile, ad *AppData, guide fs.FS, commit strin
 	}
 	x := &trashExporter{
 		p: p, b: p.Builder, g: p.Builder.Guide, ad: ad, guide: guide,
-		root:   path.Join("docs/json", p.AppType),
-		out:    &TrashExport{Commit: commit, Files: []TrashExportFile{}, Issues: []TrashExportIssue{}},
+		root: path.Join("docs/json", p.AppType),
+		out: &TrashExport{Commit: commit, Files: []TrashExportFile{}, Issues: []TrashExportIssue{},
+			Changes: []string{}, Placements: []TrashPlacement{}},
 		groups: map[string]*TrashCFGroup{},
+		place:  placements,
+		orig:   map[string][]byte{},
+		cur:    map[string][]byte{},
 	}
 	for _, grp := range ad.CFGroups {
 		x.groups[grp.TrashID] = grp
@@ -167,8 +255,10 @@ func BuildTrashExport(p *ImportedProfile, ad *AppData, guide fs.FS, commit strin
 	profileFile := x.profileFile()
 	x.scores()
 	x.groupIncludes(profileFile)
+	x.groupContent()
 	x.displayGroup(profileFile)
 	x.checkGroupsAndConflicts()
+	x.out.PRTitle = x.prTitle()
 	if commit != "" {
 		short := commit
 		if len(short) > 12 {
@@ -425,8 +515,127 @@ func (x *trashExporter) profileFile() string {
 	if before != nil {
 		what = "the profile"
 	}
+	if before == nil {
+		x.change("New profile %s (%s).", x.p.Name, path.Base(rel))
+	} else if string(before) != string(after) {
+		x.profileChanges(before, after)
+	}
 	x.addFile(rel, before, after, what)
 	return rel
+}
+
+// profileChanges lists what an update changes in the profile file.
+func (x *trashExporter) profileChanges(before, after []byte) {
+	om, _, err1 := objectMembers(before, 0)
+	nm, _, err2 := objectMembers(after, 0)
+	if err1 != nil || err2 != nil {
+		x.change("Profile %s changed.", x.p.Name)
+		return
+	}
+	raw := func(data []byte, ms []jsonMember, key string) []byte {
+		if i := findMember(ms, key); i >= 0 {
+			return data[ms[i].ValStart:ms[i].ValEnd]
+		}
+		return nil
+	}
+	keys := append([]string{}, guideProfileKeys...)
+	for _, m := range om {
+		if !slices.Contains(keys, m.Key) {
+			keys = append(keys, m.Key)
+		}
+	}
+	var parts []string
+	for _, k := range keys {
+		o, n := raw(before, om, k), raw(after, nm, k)
+		switch {
+		case o == nil && n == nil:
+			continue
+		case o != nil && n != nil && sameGuideJSON(o, n):
+			continue
+		case n == nil:
+			parts = append(parts, k+" removed")
+		case k == "formatItems":
+			parts = append(parts, formatItemsChange(o, n))
+		case k == "items":
+			parts = append(parts, "qualities (items) changed")
+		case k == "trash_description":
+			parts = append(parts, "description changed")
+		case o == nil:
+			parts = append(parts, fmt.Sprintf("%s: %s", k, compactJSON(n)))
+		default:
+			parts = append(parts, fmt.Sprintf("%s: %s -> %s", k, compactJSON(o), compactJSON(n)))
+		}
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "layout of the file")
+	}
+	x.change("Profile %s: %s.", x.p.Name, strings.Join(parts, "; "))
+}
+
+// formatItemsChange says which formats an update adds to or takes out of
+// formatItems, or that only their order changed.
+func formatItemsChange(o, n []byte) string {
+	names := func(data []byte) []string {
+		ms, _, err := objectMembers(data, 0)
+		if err != nil {
+			return nil
+		}
+		out := make([]string, len(ms))
+		for i, m := range ms {
+			out[i] = m.Key
+		}
+		return out
+	}
+	on, nn := names(o), names(n)
+	var added, removed []string
+	for _, k := range nn {
+		if !slices.Contains(on, k) {
+			added = append(added, k)
+		}
+	}
+	for _, k := range on {
+		if !slices.Contains(nn, k) {
+			removed = append(removed, k)
+		}
+	}
+	var parts []string
+	if len(added) > 0 {
+		parts = append(parts, "formatItems added "+strings.Join(added, ", "))
+	}
+	if len(removed) > 0 {
+		parts = append(parts, "formatItems removed "+strings.Join(removed, ", "))
+	}
+	if len(parts) == 0 {
+		return "formatItems order changed"
+	}
+	return strings.Join(parts, "; ")
+}
+
+// compactJSON writes a short value on one line, a long one as "changed".
+func compactJSON(v []byte) string {
+	var b bytes.Buffer
+	if json.Compact(&b, v) != nil || b.Len() > 80 {
+		return "(changed)"
+	}
+	return b.String()
+}
+
+// prTitle is a pull request title in the form the guide's title check
+// wants: feat(<app>[-german|-french|-anime]): ...
+func (x *trashExporter) prTitle() string {
+	scope := x.p.AppType
+	switch g := x.g.Group; {
+	case g >= 11 && g <= 19:
+		scope += "-german"
+	case g >= 21 && g <= 29:
+		scope += "-french"
+	case g >= 81 && g <= 89:
+		scope += "-anime"
+	}
+	if x.b.UpdateOf != "" {
+		return fmt.Sprintf("feat(%s): Update the %s profile", scope, x.p.Name)
+	}
+	return fmt.Sprintf("feat(%s): Add the %s profile", scope, x.p.Name)
 }
 
 func ownerOf(index map[string]string, rel string) (string, bool) {
@@ -550,7 +759,7 @@ func (x *trashExporter) scores() {
 			continue
 		}
 		rel := path.Join("cf", cf.JSONSlug+".json")
-		before, err := fs.ReadFile(x.guide, rel)
+		before, err := x.read(rel)
 		if err != nil {
 			x.issue("error", "Could not read the file for %s (%s).", cf.Name, rel)
 			continue
@@ -568,6 +777,11 @@ func (x *trashExporter) scores() {
 		}
 		x.addFile(rel, before, after, what)
 		changes = append(changes, change{cf.Name, cur, want})
+		if remove {
+			x.change("Score for %s in set %s: %d -> %d (follows the default score).", cf.Name, x.set, cur, want)
+		} else {
+			x.change("Score for %s in set %s: %d -> %d.", cf.Name, x.set, cur, want)
+		}
 		for _, tp := range x.scoreUsers(id) {
 			affected[tp] = true
 		}
@@ -688,6 +902,7 @@ func editTrashScore(data []byte, set string, score int, remove bool) ([]byte, er
 // in, and takes it out of groups it left.
 func (x *trashExporter) groupIncludes(profileFile string) {
 	index := x.indexByTrashID("cf-groups")
+	var added []string
 	missing := []string{}
 	for id, gr := range x.b.Groups {
 		if gr.Included && x.groups[id] == nil {
@@ -709,7 +924,7 @@ func (x *trashExporter) groupIncludes(profileFile string) {
 			x.issue("error", "Could not find the file for group %s.", grp.Name)
 			continue
 		}
-		before, err := fs.ReadFile(x.guide, rel)
+		before, err := x.read(rel)
 		if err != nil {
 			x.issue("error", "Could not read %s.", rel)
 			continue
@@ -720,25 +935,69 @@ func (x *trashExporter) groupIncludes(profileFile string) {
 				continue
 			}
 		}
-		after, err := editInclude(before, x.p.Name, x.pid, want)
+		after := ""
+		if want && !has {
+			after = x.includePlacement(grp, rel, before)
+		}
+		edited, err := editInclude(before, x.p.Name, x.pid, want, after)
 		if err != nil {
 			x.issue("error", "Could not change %s: %v", rel, err)
 			continue
 		}
-		what := "the profile added to " + grp.Name
-		if !want {
-			what = "the profile taken out of " + grp.Name
-		} else if has {
-			what = "the profile's name in " + grp.Name
+		if string(edited) == string(before) {
+			continue
 		}
-		x.addFile(rel, before, after, what)
+		what := "the profile added to " + grp.Name
+		switch {
+		case !want:
+			what = "the profile taken out of " + grp.Name
+			x.change("Taken out of group %s.", grp.Name)
+		case has:
+			what = "the profile's name in " + grp.Name
+			x.change("New name in the include list of group %s.", grp.Name)
+		default:
+			added = append(added, grp.Name)
+		}
+		x.addFile(rel, before, edited, what)
 	}
+	switch len(added) {
+	case 0:
+	case 1:
+		x.change("Added to group %s.", added[0])
+	default:
+		x.change("Added to %d groups: %s.", len(added), strings.Join(added, ", "))
+	}
+}
+
+// includePlacement picks where the profile goes in a group's include list.
+// The lists are ordered by hand, in blocks by language, so the suggestion
+// is after the last profile listed under the same heading in groups.json.
+func (x *trashExporter) includePlacement(grp *TrashCFGroup, rel string, data []byte) string {
+	names, ids := includeEntries(data)
+	if len(names) == 0 {
+		return ""
+	}
+	opts := []TrashPlacementOption{{Key: placeFirst, Label: "At the top"}}
+	suggested := names[len(names)-1]
+	dg := strings.TrimSpace(x.g.DisplayGroup)
+	for i := range names {
+		opts = append(opts, TrashPlacementOption{Key: names[i], Label: names[i]})
+	}
+	if dg != "" {
+		for i := range names {
+			if profileDisplayGroup(x.ad, ids[i]) == dg {
+				suggested = names[i]
+			}
+		}
+	}
+	return x.placement("include:"+grp.TrashID, rel, "the profile in the include list of "+grp.Name, opts, suggested)
 }
 
 // editInclude puts name: id in a group file's quality_profiles.include, or
 // takes id out when want is false. An entry for id under another name is
-// renamed.
-func editInclude(data []byte, name, id string, want bool) ([]byte, error) {
+// renamed. A new entry goes after the entry named after (placeFirst puts
+// it first; "" or an unknown name puts it last).
+func editInclude(data []byte, name, id string, want bool, after string) ([]byte, error) {
 	members, _, err := objectMembers(data, 0)
 	if err != nil {
 		return nil, err
@@ -801,7 +1060,7 @@ func editInclude(data []byte, name, id string, want bool) ([]byte, error) {
 			ind := lineIndent(out, inc.KeyStart)
 			return setMemberValue(out, inc, guideStringPairs([]string{name}, []string{id}, ind)), nil
 		case want:
-			return insertMember(out, entries, len(entries)-1, name, guideString(id)), nil
+			return insertMember(out, entries, afterIndex(entries, after), name, guideString(id)), nil
 		case at >= 0:
 			out = removeMember(out, entries, at, inc.ValStart, incEnd)
 			// Loop: the profile could be listed twice.
@@ -820,23 +1079,86 @@ func (x *trashExporter) displayGroup(profileFile string) {
 	}
 	slug := strings.TrimSuffix(path.Base(profileFile), ".json")
 	rel := "quality-profile-groups/groups.json"
-	before, err := fs.ReadFile(x.guide, rel)
+	before, err := x.read(rel)
 	if err != nil {
 		x.issue("error", "Could not read %s.", rel)
 		return
 	}
-	after, err := editDisplayGroup(before, dg, slug, x.pid)
+	place := ""
+	if slugs, listed := displayGroupEntries(before, dg, x.pid); len(slugs) > 0 && !listed {
+		opts := []TrashPlacementOption{{Key: placeFirst, Label: "At the top"}}
+		for _, sl := range slugs {
+			opts = append(opts, TrashPlacementOption{Key: sl, Label: sl})
+		}
+		place = x.placement("display", rel, "the profile under "+dg+" in groups.json", opts, slugs[len(slugs)-1])
+	}
+	after, err := editDisplayGroup(before, dg, slug, x.pid, place)
 	if err != nil {
 		x.issue("error", "%v", err)
 		return
 	}
+	if string(after) != string(before) {
+		x.change("Listed under %s in groups.json.", dg)
+	}
 	x.addFile(rel, before, after, "the profile listed under "+dg)
 }
 
+// displayGroupEntries lists the profile file names under groups.json entry
+// dg in file order, and whether id is already among them.
+func displayGroupEntries(data []byte, dg, id string) (slugs []string, listed bool) {
+	elems, _, err := arrayElems(data, 0)
+	if err != nil {
+		return nil, false
+	}
+	for _, el := range elems {
+		members, _, err := objectMembers(data, el.Start)
+		if err != nil {
+			continue
+		}
+		var name string
+		if ni := findMember(members, "name"); ni >= 0 {
+			_ = json.Unmarshal(data[members[ni].ValStart:members[ni].ValEnd], &name)
+		}
+		pi := findMember(members, "profiles")
+		if name != dg || pi < 0 {
+			continue
+		}
+		entries, _, err := objectMembers(data, members[pi].ValStart)
+		if err != nil {
+			return nil, false
+		}
+		for _, e := range entries {
+			var v string
+			_ = json.Unmarshal(data[e.ValStart:e.ValEnd], &v)
+			if v == id {
+				listed = true
+				continue
+			}
+			slugs = append(slugs, e.Key)
+		}
+		return slugs, listed
+	}
+	return nil, false
+}
+
+// afterIndex is the index of the member named after, -1 for placeFirst,
+// and the last member for "" or a name not there.
+func afterIndex(members []jsonMember, after string) int {
+	if after == placeFirst {
+		return -1
+	}
+	for i, m := range members {
+		if m.Key == after {
+			return i
+		}
+	}
+	return len(members) - 1
+}
+
 // editDisplayGroup puts slug: id in the profiles of the groups.json entry
-// named dg, takes id out of the other entries, and adds the entry when it
-// is missing.
-func editDisplayGroup(data []byte, dg, slug, id string) ([]byte, error) {
+// named dg (after the entry named after, see afterIndex), takes id out of
+// the other entries, and adds the entry when it is missing.
+func editDisplayGroup(data []byte, dg, slug, id, after string) ([]byte, error) {
 	out := data
 	for pass := 0; pass < 1000; pass++ {
 		elems, _, err := arrayElems(out, 0)
@@ -915,47 +1237,16 @@ func editDisplayGroup(data []byte, dg, slug, id string) ([]byte, error) {
 		if len(entries) == 0 {
 			return setMemberValue(out, pm, guideStringPairs([]string{slug}, []string{id}, lineIndent(out, pm.KeyStart))), nil
 		}
-		return insertMember(out, entries, len(entries)-1, slug, guideString(id)), nil
+		return insertMember(out, entries, afterIndex(entries, after), slug, guideString(id)), nil
 	}
 	return nil, fmt.Errorf("groups.json: too many changes")
 }
 
-// checkGroupsAndConflicts compares the builder's view of each group with
-// the group file, and checks pick-one groups and conflicts.json.
+// checkGroupsAndConflicts checks pick-one groups and conflicts.json.
 func (x *trashExporter) checkGroupsAndConflicts() {
 	on := map[string]bool{}
 	for _, id := range x.onIDs {
 		on[id] = true
-	}
-	ids := make([]string, 0, len(x.b.Roles))
-	for id := range x.b.Roles {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		r := x.b.Roles[id]
-		if r.Role != BuilderRoleGroup || !x.b.Groups[r.Group].Included {
-			continue
-		}
-		grp := x.groups[r.Group]
-		cf := x.ad.CustomFormats[id]
-		if grp == nil || cf == nil {
-			continue
-		}
-		var entry *CFGroupEntry
-		for i := range grp.CustomFormats {
-			if grp.CustomFormats[i].TrashID == id {
-				entry = &grp.CustomFormats[i]
-			}
-		}
-		switch {
-		case entry == nil:
-			x.issue("warning", "%s is in group %s in the builder, but the group file does not list it. Add it in the CF Group Builder.", cf.Name, grp.Name)
-		case entry.Required != r.Required:
-			x.issue("warning", "%s is %s in the builder but %s in group %s. Group content is changed in the CF Group Builder.", cf.Name, requiredWord(r.Required), requiredWord(entry.Required), grp.Name)
-		case !r.Required && r.Default != (entry.Default != nil && *entry.Default):
-			x.issue("warning", "%s is %s by default in the builder but not in group %s. Group content is changed in the CF Group Builder.", cf.Name, onWord(r.Default), grp.Name)
-		}
 	}
 	gids := make([]string, 0, len(x.b.Groups))
 	for id := range x.b.Groups {
@@ -967,9 +1258,6 @@ func (x *trashExporter) checkGroupsAndConflicts() {
 		grp := x.groups[gid]
 		if !gr.Included || grp == nil {
 			continue
-		}
-		if gr.Default != (grp.Default == "true") {
-			x.issue("warning", "Group %s is %s by default in the builder but not in the group file. Change it in the CF Group Builder.", grp.Name, onWord(gr.Default))
 		}
 		desc := strings.ToLower(grp.TrashDescription)
 		if strings.Contains(desc, "only score or enable one") || strings.Contains(desc, "only enable one") {

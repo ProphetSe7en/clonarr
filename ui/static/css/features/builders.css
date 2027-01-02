@@ -94,3 +94,55 @@
   padding-top: 0;
   border-top: 0;
 }
+
+/* Profile Builder, TRaSH-Guides fields on: required / optional choice on a
+   group format, "To group" on a profile format, and the choice of where a
+   format from Add formats goes. */
+.bld-role-select {
+  display: block;
+  margin-top: 0;
+  font-size: 11px;
+  padding: 1px 4px;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  cursor: pointer;
+  max-width: 100%;
+}
+.bld-role-select.bld-role-changed,
+.sp-badge.bld-badge-changed {
+  border-color: var(--accent-orange);
+  color: var(--accent-orange);
+}
+.sp-badge.bld-badge-btn {
+  cursor: pointer;
+  font-family: inherit;
+  line-height: inherit;
+  border: 1px solid var(--border-subtle);
+}
+.bld-formats .sp-cf-name:has(.bld-role-select) { flex-wrap: wrap; row-gap: 2px; }
+.sp-cf-row > .bld-add-choice {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 2px 34px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg-page);
+  font-size: 12px;
+}
+.bld-add-choice label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; cursor: pointer; }
+.bld-add-choice select {
+  font-size: 12px;
+  padding: 1px 4px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+.bld-add-choice .bld-add-choice-off { opacity: 0.5; cursor: default; }
+.bld-add-choice-note { color: var(--text-muted); }
+.bld-add-choice-actions { display: flex; gap: 6px; justify-content: flex-end; }

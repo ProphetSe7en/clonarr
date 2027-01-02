@@ -297,10 +297,15 @@
                                 :aria-label="'Move ' + cf.name + ' down'" x-tt="'Move down in formatItems'">&#9660;</button>
                       </span>
                     </template>
-                    <template x-if="bldTrashMode() && bldOn(cf.trashId) && bldCatalogGroupOf(cf.trashId)">
-                      <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 6px;margin-left:6px"
-                              @click="bldMoveToGroup(cf.trashId)"
-                              x-tt="'Make it part of ' + bldGroupName(bldCatalogGroupOf(cf.trashId)) + ' in this profile, instead of one of the profile\'s own formats (formatItems).'">To group</button>
+                    <template x-if="bldTrashMode() && bldOn(cf.trashId) && !cf._unknown && !cf.isCustom && bldIncludedGroups().length">
+                      <select class="bld-role-select" :aria-label="'Move ' + cf.name + ' to a group'"
+                              @change="bldMoveToGroup(cf.trashId, $event.target.value); $event.target.value = ''"
+                              x-tt="'Make it part of one of the profile\'s groups instead of one of its own formats (formatItems). A group that does not list it gets it as required; the export adds it to that group\'s file.'">
+                        <option value="">To group...</option>
+                        <template x-for="gg in bldIncludedGroups()" :key="gg.groupTrashId">
+                          <option :value="gg.groupTrashId" x-text="gg.shortName || gg.name"></option>
+                        </template>
+                      </select>
                     </template>
                 </div>
                 <div class="sp-cf-desc" x-html="cf._unknown ? '' : cfInlineDescriptionHTML(cf, bldApp)"></div>
@@ -329,9 +334,14 @@
                     <span x-text="g.shortName"></span>
                     <span class="sp-group-badges">
                       <span class="sp-badge" x-show="g.exclusive">pick one</span>
-                      <template x-if="bldTrashMode() && g.groupTrashId">
-                        <span class="sp-badge" x-text="g.defaultEnabled ? 'on by default' : 'off by default'"
-                              x-tt="'Set in the group file. Change it in the CF Group Builder.'"></span>
+                      <template x-if="bldTrashMode() && g.groupTrashId && bldNavTab === 'profile' && bldGroupIncluded(g.groupTrashId)">
+                        <button type="button" class="sp-badge bld-badge-btn" @click="bldSetGroupDefault(g, !bldGroupDefaultOn(g))"
+                                :class="{ 'bld-badge-changed': bldGroupDefaultOn(g) !== !!g.defaultEnabled }"
+                                x-text="bldGroupDefaultOn(g) ? 'on by default' : 'off by default'"
+                                x-tt="'Whether the guide turns this group on by default, for every profile in it. Click to change; the export writes it into the group file.'"></button>
+                      </template>
+                      <template x-if="bldTrashMode() && g.groupTrashId && !(bldNavTab === 'profile' && bldGroupIncluded(g.groupTrashId))">
+                        <span class="sp-badge" x-text="g.defaultEnabled ? 'on by default' : 'off by default'"></span>
                       </template>
                     </span>
                   </div>
@@ -352,7 +362,7 @@
                       </span>
                       <span class="sp-action-label">
                         <span x-text="g.shortName"></span>
-                        <span class="sp-action-state" x-text="g.defaultEnabled ? '(default-on)' : '(optional)'"></span>
+                        <span class="sp-action-state" x-text="bldGroupDefaultOn(g) ? '(default-on)' : '(optional)'"></span>
                       </span>
                       <span class="sp-action-count" x-text="bldGroupOnCount(g) + ' of ' + (g.cfs || []).length + ' on'"></span>
                     </label>
@@ -399,11 +409,22 @@
                   <span class="slider"></span>
                 </label>
                 <div class="sp-cf-name">
-                    <span class="sp-cf-icon" x-show="cf.required" x-tt="'Required in this group by TRaSH-Guides: on when the group is on.'"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+                    <span class="sp-cf-icon" x-show="bldReq(cf, g.groupTrashId)" x-tt="'Required in this group: on when the group is on.'"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
                   <span :class="{ 'sp-cf-name-has-tooltip': bldHasInfo(cf) }" x-text="cf.name"
                         @mouseenter="if (bldHasInfo(cf)) showCFTooltip($event, buildCFInfoHTML(cf, bldApp))"
                         @mouseleave="hideCFTooltip()"></span>
-                    <span class="sp-cf-recommended" x-show="!cf.required && cf.cfDefault" x-tt="'On by default in this group by TRaSH-Guides.'">default-on</span>
+                    <span class="sp-cf-recommended" x-show="bldDef(cf, g.groupTrashId)" x-tt="'On by default in this group.'">default-on</span>
+                    <span class="sp-cf-recommended" x-show="cf._added" x-tt="'Not in the group file yet. The export adds it there.'">added to group</span>
+                    <template x-if="bldTrashMode() && g.groupTrashId">
+                      <select class="bld-role-select" :class="{ 'bld-role-changed': bldGroupRoleChanged(cf, g.groupTrashId) }"
+                              :value="bldGroupRoleValue(cf, g.groupTrashId)" :aria-label="'Required or optional: ' + cf.name"
+                              @change="bldSetGroupRole(cf, g.groupTrashId, $event.target.value)"
+                              x-tt="bldGroupRoleChanged(cf, g.groupTrashId) ? 'Changed from the group file. The group file is shared by every profile in the group; the export writes the change there and names the other profiles it reaches.' : 'How the group file lists it, for every profile in the group. Required: on whenever the group is on. Default-on: optional, on unless turned off. Optional: off unless turned on. A change here goes into the group file on export.'">
+                        <option value="required">Required</option>
+                        <option value="default">Default-on</option>
+                        <option value="optional">Optional</option>
+                      </select>
+                    </template>
                     <template x-if="bldTrashMode() && bldOn(cf.trashId)">
                       <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 6px;margin-left:6px"
                               @click="bldMoveToProfile(cf.trashId)"
@@ -428,17 +449,42 @@
               <div class="sp-cf-row"
                    x-show="!bldSearchQuery() || bldMatch(cf)"
                    :class="{ 'sp-cf-row-dimmed': !bldOn(cf.trashId) }">
-                <label class="toggle toggle-sm" x-tt="bldOn(cf.trashId) ? 'In the profile as one of its own formats. Off takes it out.' : 'Add it to the profile as one of its own formats.'" @click.stop>
-                  <input type="checkbox" :checked="bldOn(cf.trashId)" :disabled="false"
-                         @change="bldToggleAddTab(cf.trashId)" :aria-label="'Turn ' + cf.name + ' on or off'">
+                <label class="toggle toggle-sm" x-tt="bldOn(cf.trashId) ? 'In the profile. Off takes it out.' : (bldTrashMode() ? 'Add it to the profile: as one of its own formats or in one of its groups.' : 'Add it to the profile as one of its own formats.')" @click.stop>
+                  <input type="checkbox" :checked="bldOn(cf.trashId) || bldAddChoiceOpen(cf.trashId, g.key)" :disabled="false"
+                         @change="bldAddChoiceOpen(cf.trashId, g.key) ? bldAddChoiceCancel() : bldToggleAddTab(cf.trashId, g.key)" :aria-label="'Turn ' + cf.name + ' on or off'">
                   <span class="slider"></span>
                 </label>
                 <div class="sp-cf-name">
                   <span :class="{ 'sp-cf-name-has-tooltip': bldHasInfo(cf) }" x-text="cf.name"
                         @mouseenter="if (bldHasInfo(cf)) showCFTooltip($event, buildCFInfoHTML(cf, bldApp))"
                         @mouseleave="hideCFTooltip()"></span>
-                    <span class="sp-cf-recommended" x-show="bldOn(cf.trashId)" x-tt="'In the profile, listed under Profile formats on the Profile tab.'">in profile</span>
+                    <span class="sp-cf-recommended" x-show="bldOn(cf.trashId)" x-tt="'In the profile. See it on the Profile tab.'">in profile</span>
                 </div>
+                <template x-if="bldAddChoiceOpen(cf.trashId, g.key)">
+                  <div class="bld-add-choice" @click.stop>
+                    <label><input type="radio" value="profile" x-model="bldAddChoice.where"> One of the profile's own formats (formatItems: always on)</label>
+                    <label :class="{ 'bld-add-choice-off': !bldIncludedGroups().length }">
+                      <input type="radio" value="group" x-model="bldAddChoice.where" :disabled="!bldIncludedGroups().length"> In group
+                      <select x-model="bldAddChoice.gid" :disabled="bldAddChoice.where !== 'group'" aria-label="Group">
+                        <template x-for="gg in bldIncludedGroups()" :key="gg.groupTrashId">
+                          <option :value="gg.groupTrashId" x-text="gg.shortName || gg.name" :selected="gg.groupTrashId === bldAddChoice.gid"></option>
+                        </template>
+                      </select>
+                      as
+                      <select x-model="bldAddChoice.role" :disabled="bldAddChoice.where !== 'group'" aria-label="Required or optional">
+                        <option value="required">Required</option>
+                        <option value="default">Default-on</option>
+                        <option value="optional">Optional</option>
+                      </select>
+                    </label>
+                    <div class="bld-add-choice-note" x-show="!bldIncludedGroups().length">The profile has no groups yet. Add one with its group switch first.</div>
+                    <div class="bld-add-choice-note" x-show="bldAddChoice.where === 'group'">Placing it in a group changes the group for every profile in it. The export shows which.</div>
+                    <div class="bld-add-choice-actions">
+                      <button type="button" class="btn btn-sm" @click="bldAddChoiceCancel()">Cancel</button>
+                      <button type="button" class="btn btn-sm" style="background:var(--accent-blue-strong);color:var(--text-on-accent)" @click="bldAddChoiceConfirm()">Add</button>
+                    </div>
+                  </div>
+                </template>
                 <div class="sp-cf-desc" x-html="cf._unknown ? '' : cfInlineDescriptionHTML(cf, bldApp)"></div>
                 <div class="sp-cf-score-edit">
                   <template x-if="bldOn(cf.trashId) && bldScore(cf.trashId) !== bldSetScore(cf.trashId) && !cf._unknown">
@@ -569,8 +615,39 @@
               </template>
             </template>
             <label x-show="bldExportIssues('confirm').length" style="display:flex;gap:8px;align-items:center;font-size:12px;margin:6px 0 0;cursor:pointer">
-              <input type="checkbox" x-model="bldExport.confirmed"> Yes, change these scores for the other profiles too.
+              <input type="checkbox" x-model="bldExport.confirmed"> Yes, make these changes for the other profiles too.
             </label>
+
+            <div style="font-size:12px;font-weight:600;margin:14px 0 6px">What changes</div>
+            <div x-show="!(bldExport.data.changes || []).length" style="font-size:12px;color:var(--text-muted)">Nothing.</div>
+            <ul x-show="(bldExport.data.changes || []).length" style="margin:0;padding-left:18px;font-size:12px;line-height:1.55">
+              <template x-for="(c, ci) in (bldExport.data.changes || [])" :key="ci">
+                <li x-text="c"></li>
+              </template>
+            </ul>
+
+            <template x-if="(bldExport.data.placements || []).length">
+              <div>
+                <div style="font-size:12px;font-weight:600;margin:14px 0 2px">Where new entries go</div>
+                <p style="font-size:12px;color:var(--text-muted);margin:0 0 6px;line-height:1.5">These lists are ordered by hand in the guide. Each new entry is put after the entry shown; pick another place if it belongs elsewhere. Nothing else in the lists moves.</p>
+                <template x-for="pl in bldExport.data.placements" :key="pl.id">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;padding:3px 0">
+                    <span style="flex:1;min-width:220px">
+                      <span x-text="pl.what"></span>
+                      <span style="color:var(--text-muted);font-family:monospace" x-text="' (' + pl.file.split('/').pop() + ')'"></span>
+                    </span>
+                    <label style="display:flex;align-items:center;gap:6px">after
+                      <select class="bld-role-select" style="margin-top:0;font-size:12px" :disabled="bldExport.loading"
+                              @change="bldExportPlace(pl.id, $event.target.value)" :aria-label="'Place ' + pl.what">
+                        <template x-for="o in pl.options" :key="o.key">
+                          <option :value="o.key" :selected="o.key === pl.after" x-text="o.label"></option>
+                        </template>
+                      </select>
+                    </label>
+                  </div>
+                </template>
+              </div>
+            </template>
             <div style="font-size:12px;font-weight:600;margin:14px 0 6px"
                  x-text="bldExport.data.files.length ? bldExport.data.files.length + (bldExport.data.files.length === 1 ? ' file' : ' files') : 'Files'"></div>
             <div x-show="!bldExport.data.files.length" style="font-size:12px;color:var(--text-muted)">Nothing to change: the guide files already match this profile.</div>
@@ -594,6 +671,36 @@
                 </template>
               </div>
             </template>
+
+            <div style="font-size:12px;font-weight:600;margin:14px 0 2px">Pull request</div>
+            <p style="font-size:12px;color:var(--text-muted);margin:0 0 8px;line-height:1.5">
+              The guide builds its changelog from pull request titles, so the title is the line readers see. The text follows the guide's pull request template;
+              tick its boxes yourself when you open the pull request.
+            </p>
+            <div class="form-group" style="margin-bottom:8px">
+              <label for="bld-pr-title" style="font-size:12px">Title</label>
+              <div style="display:flex;gap:6px">
+                <input id="bld-pr-title" class="input" type="text" x-model="bldExport.prTitle" @input="bldExport.titleEdited = true" style="flex:1;font-size:12px">
+                <button type="button" class="btn btn-sm" style="font-size:11px" @click="bldExportCopyText(bldExport.prTitle, 'the title')">Copy</button>
+              </div>
+              <div x-show="!bldExportTitleOk()" style="font-size:11px;color:var(--accent-orange);margin-top:3px">
+                The guide's title check wants feat, fix or chore, then the area in brackets, then a colon: feat(radarr): Add the ... profile.
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom:8px">
+              <label for="bld-pr-purpose" style="font-size:12px">Purpose (why this change, who it is for)</label>
+              <textarea id="bld-pr-purpose" class="input" rows="3" x-model="bldExport.purpose" style="font-size:12px;width:100%"></textarea>
+            </div>
+            <div style="border:1px solid var(--border);border-radius:4px">
+              <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:12px">
+                <span style="flex:1">Text</span>
+                <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 8px" @click="bldExportToggle('__pr')" x-text="bldExport.open.__pr ? 'Hide' : 'Show'"></button>
+                <button type="button" class="btn btn-sm" style="font-size:11px;padding:1px 8px" @click="bldExportCopyText(bldExportPRBody(), 'the pull request text')">Copy</button>
+              </div>
+              <template x-if="bldExport.open.__pr">
+                <pre style="margin:0;padding:8px 10px;border-top:1px solid var(--border);font-size:11px;line-height:1.45;max-height:320px;overflow:auto;white-space:pre-wrap" x-text="bldExportPRBody()"></pre>
+              </template>
+            </div>
           </div>
         </template>
       </div>

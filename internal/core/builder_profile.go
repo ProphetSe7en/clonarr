@@ -47,12 +47,19 @@ type CFRole struct {
 	Group    string `json:"group,omitempty"` // cf-group trash_id when Role is BuilderRoleGroup
 	Required bool   `json:"required,omitempty"`
 	Default  bool   `json:"default,omitempty"` // on by default (optional formats)
+	// Edited marks Required and Default as set by hand in the builder. Only
+	// then does the export write them into the group file; otherwise the
+	// group file is left as it is, so a guide change made after the profile
+	// was saved is not undone.
+	Edited bool `json:"edited,omitempty"`
 }
 
 // GroupRole is one cf-group's place in the profile.
 type GroupRole struct {
 	Included bool `json:"included"`
 	Default  bool `json:"default,omitempty"` // group on by default
+	// Edited marks Default as set by hand; see CFRole.Edited.
+	Edited bool `json:"edited,omitempty"`
 }
 
 // GuideMeta holds the fields of the TRaSH-Guides profile file that are not
@@ -103,7 +110,7 @@ func ValidateBuilder(p *ImportedProfile) error {
 		}
 		switch r.Role {
 		case BuilderRoleFormatItem:
-			if r.Group != "" || r.Required || r.Default {
+			if r.Group != "" || r.Required || r.Default || r.Edited {
 				return fmt.Errorf("format %s is in formatItems and cannot also have group settings", id)
 			}
 		case BuilderRoleGroup:

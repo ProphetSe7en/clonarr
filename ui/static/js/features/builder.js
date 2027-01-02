@@ -57,7 +57,8 @@ export default {
     bldStart: { show: false, app: 'radarr', kind: 'trash', id: '', text: '', loading: false, error: '' },
     bldArrProfiles: { app: '', loading: false, list: [], failed: [] },
     bldSaveAs: { show: false, name: '', error: '' },
-    bldExport: { show: false, loading: false, data: null, error: '', open: {}, confirmed: false, downloading: false },
+    bldExport: { show: false, loading: false, data: null, error: '', open: {}, confirmed: false, downloading: false, placements: {}, prTitle: '', titleEdited: false, purpose: '' },
+    bldAddChoice: { key: '', id: '', where: 'profile', gid: '', role: 'required' },
   },
 
   methods: {
@@ -217,6 +218,7 @@ export default {
         this.bldNav = '__profile';
         this.bldNavOpen = {};
         this.bldGroupStash = {};
+        this.bldAddChoiceCancel();
         this.bldSeenGroups = Object.fromEntries(this.bldGroups().map(g => [g.groupTrashId, true]));
         this.pb = { ...this.pb, appType: app, qualityItems: clone(p.qualities || []), qualityEditorOpen: false };
         this._bldEnsureQualityIds();
@@ -436,13 +438,73 @@ export default {
         for (const g of c.groups || []) {
           if (!g.groupTrashId || !ids.has(g.groupTrashId)) continue;
           const cfs = (g.cfs || []).filter(cf => p.builder.roles[cf.trashId]?.role !== 'formatItem');
-          out.push({ ...g, category: c.category, cfs });
+          out.push({ ...g, category: c.category, cfs: [...cfs, ...this._bldGroupExtras(g.groupTrashId, g.cfs || [])] });
         }
       }
       return out;
     },
 
     bldGroupOnCount(g) { return (g.cfs || []).filter(cf => this.bldOn(cf.trashId)).length; },
+
+    // Formats placed in group gid in this builder that the guide's group
+    // does not list (listed is the group's own formats).
+    _bldGroupExtras(gid, listed) {
+      const p = this.bldProfile;
+      if (!p || !gid) return [];
+      const have = new Set(listed.map(c => c.trashId));
+      return Object.entries(p.builder.roles)
+        .filter(([id, r]) => r.role === 'group' && r.group === gid && !have.has(id))
+        .map(([id]) => ({ ...this.bldCF(id), _added: true }));
+    },
+
+    // Whether a format is required, or optional and on by default, in group
+    // gid as this profile exports it: the choice made here, else the guide's.
+    bldReq(cf, gid) {
+      const r = this.bldProfile?.builder.roles[cf.trashId];
+      if (r?.role === 'group' && r.group === gid && r.edited) return !!r.required;
+      return !!cf.required;
+    },
+
+    bldDef(cf, gid) {
+      const r = this.bldProfile?.builder.roles[cf.trashId];
+      if (r?.role === 'group' && r.group === gid && r.edited) return !r.required && !!r.default;
+      return !cf.required && !!cf.cfDefault;
+    },
+
+    bldGroupRoleValue(cf, gid) { return this.bldReq(cf, gid) ? 'required' : (this.bldDef(cf, gid) ? 'default' : 'optional'); },
+
+    // Whether the choice for a format differs from what the group file says.
+    bldGroupRoleChanged(cf, gid) {
+      if (cf._added) return true;
+      return this.bldReq(cf, gid) !== !!cf.required || this.bldDef(cf, gid) !== (!cf.required && !!cf.cfDefault);
+    },
+
+    // Sets a format to required, optional and on by default, or optional in
+    // group gid. This is a change to the group, so the export writes it into
+    // the group file. Required turns the format on when the group is on.
+    bldSetGroupRole(cf, gid, value) {
+      const p = this.bldProfile;
+      if (!p || !gid) return;
+      const role = { role: 'group', group: gid, required: value === 'required', default: value === 'default', edited: true };
+      p.builder.roles = { ...p.builder.roles, [cf.trashId]: role };
+      if (role.required && this.bldGroupIncluded(gid) && !this.bldOn(cf.trashId)) this.bldToggle(cf.trashId, gid);
+    },
+
+    bldGroupDefaultOn(g) {
+      const gr = this.bldProfile?.builder.groups[g.groupTrashId];
+      return gr?.edited ? !!gr.default : !!g.defaultEnabled;
+    },
+
+    // Sets whether the group is on by default in the guide (the group file).
+    bldSetGroupDefault(g, on) {
+      const p = this.bldProfile;
+      const gr = p?.builder.groups[g.groupTrashId];
+      if (!gr?.included) return;
+      p.builder.groups = { ...p.builder.groups, [g.groupTrashId]: { ...gr, default: on, edited: on !== !!g.defaultEnabled || !!gr.edited } };
+    },
+
+    // Groups in the profile, for the choices that place a format in one.
+    bldIncludedGroups() { return this.bldGroups().filter(g => this.bldGroupIncluded(g.groupTrashId)); },
 
     // --- Formats layout (Profile Editor look) ---------------------------------
 
@@ -474,7 +536,10 @@ export default {
       const ids = new Set([...this.bldGroups().map(g => g.groupTrashId), ...Object.keys(this.bldSeenGroups)]);
       return this._bldAllGroups()
         .filter(g => g.groupTrashId && ids.has(g.groupTrashId))
-        .map(g => ({ ...g, cfs: (g.cfs || []).filter(cf => p.builder.roles[cf.trashId]?.role !== 'formatItem') }));
+        .map(g => ({
+          ...g,
+          cfs: [...(g.cfs || []).filter(cf => p.builder.roles[cf.trashId]?.role !== 'formatItem'), ...this._bldGroupExtras(g.groupTrashId, g.cfs || [])],
+        }));
     },
 
     // The Add formats tab: every other group, the Other lists and your own
@@ -573,7 +638,8 @@ export default {
         const stash = this.bldGroupStash[groupId];
         if (stash) {
           const g = this.bldGroupIndex[groupId];
-          p.builder.groups = { ...p.builder.groups, [groupId]: { included: true, default: !!g?.defaultEnabled } };
+          const was = stash.group?.edited ? { default: !!stash.group.default, edited: true } : { default: !!g?.defaultEnabled };
+          p.builder.groups = { ...p.builder.groups, [groupId]: { included: true, ...was } };
           // Only what is still free comes back: a format turned on or given
           // another place since then keeps that, a pick-one group with a
           // member on elsewhere gets none back, and a score that followed
@@ -584,6 +650,10 @@ export default {
             if (pickOneTaken || this.bldOn(id) || roles[id]) continue;
             items[id] = st.custom ? st.score : this.bldSetScore(id);
             roles[id] = stash.roles[id];
+          }
+          // Choices made for formats that were off come back too.
+          for (const [id, r] of Object.entries(stash.roles)) {
+            if (!stash.items[id] && !roles[id]) roles[id] = r;
           }
           p.formatItems = items;
           p.builder.roles = roles;
@@ -597,15 +667,19 @@ export default {
         return;
       }
       const items = {}, roles = {};
-      for (const cf of this.bldGroupIndex[groupId]?.cfs || []) {
+      const listed = this.bldGroupIndex[groupId]?.cfs || [];
+      for (const cf of [...listed, ...this._bldGroupExtras(groupId, listed)]) {
         const r = p.builder.roles[cf.trashId];
-        if (r?.role === 'group' && r.group === groupId && this.bldOn(cf.trashId)) {
+        if (r?.role !== 'group' || r.group !== groupId) continue;
+        if (this.bldOn(cf.trashId)) {
           const score = p.formatItems[cf.trashId];
           items[cf.trashId] = { score, custom: score !== this.bldSetScore(cf.trashId) };
           roles[cf.trashId] = r;
+        } else if (r.edited) {
+          roles[cf.trashId] = r;
         }
       }
-      this.bldGroupStash = { ...this.bldGroupStash, [groupId]: { items, roles } };
+      this.bldGroupStash = { ...this.bldGroupStash, [groupId]: { items, roles, group: p.builder.groups[groupId] } };
       this.bldRemoveGroup(groupId);
     },
 
@@ -617,7 +691,7 @@ export default {
       this.bldNav = groupId;
     },
 
-    bldGroupOptional(g) { return (g.cfs || []).filter(cf => !cf.required && !cf.cfDefault); },
+    bldGroupOptional(g) { return (g.cfs || []).filter(cf => !this.bldReq(cf, g.groupTrashId) && !this.bldDef(cf, g.groupTrashId)); },
 
     bldAllOptionalOn(g) { const o = this.bldGroupOptional(g); return o.length > 0 && o.every(cf => this.bldOn(cf.trashId)); },
 
@@ -629,9 +703,38 @@ export default {
 
     // A format row on the Add formats tab: on makes it one of the profile's
     // own formats.
-    bldToggleAddTab(id) {
-      if (this.bldOn(id)) this.bldToggle(id);
-      else this.bldAddFormat(id);
+    bldToggleAddTab(id, key = '') {
+      if (this.bldOn(id)) { this.bldToggle(id); return; }
+      if (!this.bldTrashMode()) { this.bldAddFormat(id); return; }
+      // With the TRaSH-Guides fields on, say where it goes first.
+      const gid = this.bldIncludedGroups()[0]?.groupTrashId || '';
+      this.bldAddChoice = { key, id, where: 'profile', gid, role: 'optional' };
+    },
+
+    bldAddChoiceOpen(id, key) { return this.bldAddChoice.id === id && this.bldAddChoice.key === key; },
+
+    bldAddChoiceCancel() { this.bldAddChoice = { key: '', id: '', where: 'profile', gid: '', role: 'required' }; },
+
+    // Adds the format from the Add formats tab where the choice says: as one
+    // of the profile's own formats, or in one of the profile's groups as
+    // required, optional and on by default, or optional. It is on in this
+    // profile either way.
+    bldAddChoiceConfirm() {
+      const c = this.bldAddChoice;
+      const p = this.bldProfile;
+      if (!p || !c.id) return;
+      if (c.where === 'profile' || !c.gid) {
+        this.bldAddFormat(c.id);
+        this.bldAddChoiceCancel();
+        return;
+      }
+      const entry = (this.bldGroupIndex[c.gid]?.cfs || []).find(cf => cf.trashId === c.id);
+      const required = c.role === 'required', def = c.role === 'default';
+      const same = entry && !!entry.required === required && (!entry.required && !!entry.cfDefault) === def;
+      p.builder.roles = { ...p.builder.roles, [c.id]: { role: 'group', group: c.gid, required, default: def, ...(same ? {} : { edited: true }) } };
+      if (!this.bldOn(c.id)) this.bldToggle(c.id, c.gid);
+      this.showToast(`${this.bldCF(c.id).name} added to ${this.bldGroupName(c.gid)}.`, 'success');
+      this.bldAddChoiceCancel();
     },
 
     bldHasInfo(cf) {
@@ -644,7 +747,7 @@ export default {
       const p = this.bldProfile;
       if (!g || !p) return;
       p.builder.groups = { ...p.builder.groups, [groupId]: { included: true, default: !!g.defaultEnabled } };
-      const picks = (g.cfs || []).filter(cf => cf.required || cf.cfDefault);
+      const picks = (g.cfs || []).filter(cf => this.bldReq(cf, groupId) || this.bldDef(cf, groupId));
       for (const cf of (g.exclusive ? picks.slice(0, 1) : picks)) {
         if (!this.bldOn(cf.trashId)) this.bldToggle(cf.trashId, groupId);
       }
@@ -656,7 +759,8 @@ export default {
       if (!p) return;
       const items = { ...p.formatItems };
       const roles = { ...p.builder.roles };
-      for (const cf of g?.cfs || []) {
+      const listed = g?.cfs || [];
+      for (const cf of [...listed, ...this._bldGroupExtras(groupId, listed)]) {
         const r = roles[cf.trashId];
         // Its place is the profile itself or another group: it stays.
         if (r?.role === 'formatItem' || (r?.group && r.group !== groupId)) continue;
@@ -955,15 +1059,20 @@ export default {
 
     // Puts a profile format back in its guide group, with the group's
     // required / on-by-default flags for it.
-    bldMoveToGroup(id) {
-      const gid = this.bldCatalogGroupOf(id);
+    // A group that does not list the format gets it as required (so it stays
+    // on wherever the group is on, as a profile format is), a change the
+    // export writes into the group file.
+    bldMoveToGroup(id, target = '') {
+      const gid = target || this.bldCatalogGroupOf(id);
       const g = this.bldGroupIndex?.[gid];
       if (!g) return;
       const cf = (g.cfs || []).find(c => c.trashId === id);
       const p = this.bldProfile;
       p.builder.roles = {
         ...p.builder.roles,
-        [id]: { role: 'group', group: gid, required: !!cf?.required, default: !cf?.required && !!cf?.cfDefault },
+        [id]: cf
+          ? { role: 'group', group: gid, required: !!cf.required, default: !cf.required && !!cf.cfDefault }
+          : { role: 'group', group: gid, required: true, default: false, edited: true },
       };
       if (this.bldOn(id) && !p.builder.groups[gid]) {
         p.builder.groups = { ...p.builder.groups, [gid]: { included: true, default: !!g.defaultEnabled } };
@@ -1101,21 +1210,85 @@ export default {
     async bldTrashExport() {
       if (!this.bldEditId) { this.bldOpenSaveAs(); this.showToast('Save the profile first, then export it.', 'info'); return; }
       if (this.bldDirty() && !(await this._bldWrite(this._bldPayload(), this.bldEditId))) return;
-      this.bldExport = { show: true, loading: true, data: null, error: '', open: {}, confirmed: false, downloading: false };
+      this.bldExport = { show: true, loading: true, data: null, error: '', open: {}, confirmed: false, downloading: false, placements: {}, prTitle: '', titleEdited: false, purpose: '' };
+      await this._bldExportFetch();
+    },
+
+    async _bldExportFetch() {
+      const ex = this.bldExport;
+      ex.loading = true;
+      ex.error = '';
       try {
         const r = await fetch(`/api/builder/${this.bldApp}/trash-export`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: this.bldEditId }),
+          body: JSON.stringify({ id: this.bldEditId, placements: ex.placements }),
         });
         const data = await r.json().catch(() => ({}));
-        if (!r.ok) { this.bldExport.error = data.error || 'Export failed.'; return; }
-        this.bldExport.data = data;
+        if (!r.ok) { ex.error = data.error || 'Export failed.'; return; }
+        ex.data = data;
+        if (!ex.titleEdited) ex.prTitle = data.prTitle || '';
       } catch (e) {
-        this.bldExport.error = 'Export failed: ' + e.message;
+        ex.error = 'Export failed: ' + e.message;
       } finally {
-        this.bldExport.loading = false;
+        ex.loading = false;
       }
+    },
+
+    // A new entry placed elsewhere in a hand-ordered list: make the files again.
+    async bldExportPlace(id, key) {
+      this.bldExport.placements = { ...this.bldExport.placements, [id]: key };
+      await this._bldExportFetch();
+    },
+
+    bldExportPlaceLabel(pl) {
+      const o = (pl.options || []).find(o => o.key === pl.after);
+      return o ? o.label : '';
+    },
+
+    // The pull request text, in the layout of the guide's pull request
+    // template, with the list of changes as the approach.
+    bldExportPRBody() {
+      const d = this.bldExport.data;
+      if (!d) return '';
+      const purpose = (this.bldExport.purpose || '').trim() || '<!-- Please provide a detailed description of why you created this pull request. -->';
+      const changes = (d.changes || []).map(c => '- ' + c).join('\n') || '- No changes.';
+      const made = d.commit ? `\n\nMade with the Clonarr Profile Builder from TRaSH-Guides data at commit ${d.commit.slice(0, 12)}.` : '';
+      return [
+        '# Pull Request',
+        '',
+        '## Purpose',
+        '',
+        purpose,
+        '',
+        '## Approach',
+        '',
+        changes + made,
+        '',
+        '## Open Questions and Pre-Merge TODOs',
+        '',
+        '<!-- - [ ] Use GitHub checklists. When solved, check the box and explain the answer. -->',
+        '',
+        '## Requirements',
+        '',
+        '- [ ] These changes meet the standards for [contributing](https://github.com/TRaSH-Guides/Guides/blob/master/CONTRIBUTING.md).',
+        '- [ ] I have read the [code of conduct](https://github.com/TRaSH-Guides/Guides/blob/master/.github/CODE_OF_CONDUCT.md).',
+        '',
+        '## AI disclosure',
+        '',
+        '- [ ] This pull request was created with AI assistance.',
+        '',
+      ].join('\n');
+    },
+
+    // The guide's pull request title check: feat|fix|chore(<area>): <text>.
+    bldExportTitleOk() {
+      return /^(feat|fix|chore)\(((radarr|sonarr|starr)(-(german|french|anime))?|guide(-sync)?)\):\s.+$/.test(this.bldExport.prTitle || '');
+    },
+
+    async bldExportCopyText(text, what) {
+      if (await copyToClipboard(text)) this.showToast('Copied ' + what + '.', 'success');
+      else this.showToast('Copy failed. Select the text and copy it by hand.', 'error', 8000);
     },
 
     bldExportIssues(level) { return (this.bldExport.data?.issues || []).filter(i => i.level === level); },
@@ -1141,7 +1314,7 @@ export default {
         const r = await fetch(`/api/builder/${this.bldApp}/trash-export?zip=1`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: this.bldEditId }),
+          body: JSON.stringify({ id: this.bldEditId, placements: this.bldExport.placements }),
         });
         if (!r.ok) {
           const data = await r.json().catch(() => ({}));

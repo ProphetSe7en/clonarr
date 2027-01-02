@@ -379,7 +379,7 @@ func TestTrashExportScoreSets(t *testing.T) {
 // Moving the only profile of a display group takes the empty group out.
 func TestEditDisplayGroupDropsEmptyGroup(t *testing.T) {
 	in := "[\n  {\n    \"name\": \"A\",\n    \"profiles\": {\n      \"x\": \"1\"\n    }\n  },\n  {\n    \"name\": \"B\",\n    \"profiles\": {\n      \"y\": \"2\"\n    }\n  }\n]\n"
-	got, err := editDisplayGroup([]byte(in), "B", "x", "1")
+	got, err := editDisplayGroup([]byte(in), "B", "x", "1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
