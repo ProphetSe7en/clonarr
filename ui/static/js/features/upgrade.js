@@ -65,6 +65,8 @@ export default {
     upgradeHistoryOpen: {},
     upgradeRunFilter: 'all',
     upgradeRowOpen: {},
+    // Which history steps and run grabs show every custom format.
+    upgradeCfAll: {},
     upgradeHistoryFirst: UPGRADE_HISTORY_FIRST,
     // Which picker is open: 'tags', 'exclude', 'profiles' or ''.
     upgradePick: '',
@@ -453,6 +455,7 @@ export default {
         this.upgradeHistoryAll = false;
         this.upgradeHistoryFilter = 'all';
         this.upgradeHistoryOpen = {};
+        this.upgradeCfAll = {};
         this.upgradeRunFilter = 'all';
         this.upgradeRowOpen = {};
         this.upgradeConfigured = data.configured;
@@ -1133,6 +1136,8 @@ export default {
     upgradeStepText(e, r) {
       const rel = (q, name) => [q, name].filter(Boolean).join(' · ');
       if (e.k === 'search') {
+        // A grab in the same row lists the file it replaces: say it once.
+        if (this._upgradeRowGrabShowsOld(r)) return (e.sr ? e.sr.charAt(0).toUpperCase() + e.sr.slice(1) + '. ' : '') + 'Found a better release.';
         // A Sonarr search's file count is the whole series', whatever it searched.
         const many = e.of > 1 ? e.of + ' files, lowest: ' : '';
         const had = e.sr && e.of > 1 ? 'the series had ' + many + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : e.from || e.oq ? 'had ' + many + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : 'had no file';
@@ -1157,11 +1162,74 @@ export default {
       return 'Replaces ' + (e.of > 1 ? e.of + ' files, lowest: ' : '') + rel + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '');
     },
 
-    // The custom formats that gave a step's score.
+    // The custom formats shown as a plain list under a step: a search's
+    // when no grab in the row shows them, a grab's or import's when there is
+    // no old file to compare with.
     upgradeStepCfs(e, r) {
-      if (e.k === 'search') return e.ocf || [];
-      if (e.k === 'grab' || e.k === 'upgrade') return e.ncf || [];
+      if (e.k === 'search') return this._upgradeRowGrabShowsOld(r) ? [] : (e.ocf || []);
+      if ((e.k === 'grab' || e.k === 'upgrade') && !this.upgradeStepDiff(e, r) && !this._upgradeSameAsGrab(e, r)) return e.ncf || [];
       return [];
+    },
+
+    _upgradeRowGrabShowsOld(r) {
+      return r.events.some(g => (g.k === 'grab' || g.k === 'upgrade') && (g.from || g.oq));
+    },
+
+    // An import whose custom formats are the grab's: the grab already shows them.
+    _upgradeSameAsGrab(e, r) {
+      if (e.k !== 'upgrade') return false;
+      const key = cfs => (cfs || []).map(c => c.n + '=' + c.s).sort().join('|');
+      return r.events.some(g => g.k === 'grab' && g.to === e.to && key(g.ncf) === key(e.ncf));
+    },
+
+    // A grab's or import's custom formats next to the file it replaces.
+    upgradeStepDiff(e, r) {
+      if (e.k !== 'grab' && e.k !== 'upgrade') return null;
+      if (!(e.from || e.oq) || !((e.ocf || []).length || (e.ncf || []).length)) return null;
+      if (this._upgradeSameAsGrab(e, r)) return null;
+      return this.upgradeCfDiff(e.ocf, e.ncf, e.os, e.ns);
+    },
+
+    // What differs between the old and the new file's custom formats, the
+    // biggest effect on the score first. A format the old file had and the
+    // new one lacks counts by what losing it does: losing -10,000 is +10,000.
+    upgradeCfDiff(oldCfs, newCfs, oldScore, newScore) {
+      const o = new Map((oldCfs || []).map(c => [c.n, c.s]));
+      const n = new Map((newCfs || []).map(c => [c.n, c.s]));
+      const changes = [];
+      let same = 0;
+      for (const [name, s] of n) {
+        if (!o.has(name)) changes.push({ n: name, text: name + ' ' + this.upgradeScore(s) + ' added', d: s });
+        else if (o.get(name) !== s) changes.push({ n: name, text: name + ' ' + this.upgradeScore(o.get(name)) + ' → ' + this.upgradeScore(s), d: s - o.get(name) });
+        else same++;
+      }
+      for (const [name, s] of o) {
+        if (!n.has(name)) changes.push({ n: name, text: name + ' ' + this.upgradeScore(s) + ' removed', d: -s });
+      }
+      changes.sort((a, b) => Math.abs(b.d) - Math.abs(a.d) || a.n.localeCompare(b.n));
+      const known = v => v !== undefined && v !== null;
+      const gain = known(oldScore) && known(newScore) ? newScore - oldScore : null;
+      return { changes, same, gain, oldCfs: oldCfs || [], newCfs: newCfs || [] };
+    },
+
+    // A last-run grab's custom formats next to the file it replaces; null
+    // for grabs from before the scores were kept.
+    upgradeGrabDiff(g) {
+      if (!(g.oldScored || []).length && !(g.newScored || []).length) return null;
+      if (!g.oldQuality && !g.oldRelease) return null;
+      return this.upgradeCfDiff(g.oldScored, g.newScored, g.oldScore, g.newScore);
+    },
+
+    upgradeCfClass(c) {
+      return c.d > 0 ? 'up-cf-gain' : c.d < 0 ? 'up-cf-loss' : '';
+    },
+
+    upgradeCfAllOpen(key) {
+      return !!this.upgradeCfAll[key];
+    },
+
+    upgradeCfAllToggle(key) {
+      this.upgradeCfAll = { ...this.upgradeCfAll, [key]: !this.upgradeCfAll[key] };
     },
 
     // A grab's custom formats: the ones that gave the score, with scores;

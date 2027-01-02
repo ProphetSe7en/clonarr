@@ -299,9 +299,29 @@
                                   <div class="up-grab">
                                     <div class="up-grab-title" x-show="row.grabs.length > 1 || g.episodes" x-text="upgradeGrabLine(g)"></div>
                                     <div class="up-grab-row"><span class="up-old">Old</span><span x-text="upgradeOldText(g)"></span></div>
-                                    <div class="up-grab-row" x-show="upgradeGrabCfs(g, 'old')"><span class="up-old"></span><span class="rn-muted" x-text="upgradeGrabCfs(g, 'old')"></span></div>
+                                    <div class="up-grab-row" x-show="!upgradeGrabDiff(g) && upgradeGrabCfs(g, 'old')"><span class="up-old"></span><span class="rn-muted" x-text="upgradeGrabCfs(g, 'old')"></span></div>
                                     <div class="up-grab-row"><span class="up-new">New</span><span x-text="(g.newQuality || '?') + ' · score ' + upgradeScore(g.newScore) + ' · ' + g.release"></span></div>
-                                    <div class="up-grab-row" x-show="upgradeGrabCfs(g, 'new')"><span class="up-new"></span><span class="rn-muted" x-text="upgradeGrabCfs(g, 'new')"></span></div>
+                                    <div class="up-grab-row" x-show="!upgradeGrabDiff(g) && upgradeGrabCfs(g, 'new')"><span class="up-new"></span><span class="rn-muted" x-text="upgradeGrabCfs(g, 'new')"></span></div>
+                                    <div class="up-grab-row" x-show="upgradeGrabDiff(g)"><span class="up-old"></span>
+                            <template x-if="upgradeGrabDiff(g)">
+                              <div class="up-cf-diff-wrap">
+                                <div class="up-cf-diff">
+                                  <span class="up-cf-gainsum" :class="upgradeGrabDiff(g).gain > 0 ? 'up-cf-gain' : upgradeGrabDiff(g).gain < 0 ? 'up-cf-loss' : ''" x-show="upgradeGrabDiff(g).gain" x-text="'Score ' + upgradeScore(upgradeGrabDiff(g).gain)"></span>
+                                  <template x-for="c in upgradeGrabDiff(g).changes" :key="c.n">
+                                    <span class="up-cf-chip" :class="upgradeCfClass(c)" x-text="c.text"></span>
+                                  </template>
+                                  <span class="up-cf-same" x-show="!upgradeGrabDiff(g).changes.length">Same custom formats</span>
+                                  <span class="up-cf-same" x-show="upgradeGrabDiff(g).changes.length && upgradeGrabDiff(g).same" x-text="upgradeGrabDiff(g).same + ' the same'"></span>
+                                  <button type="button" class="up-link up-cf-toggle" @click="upgradeCfAllToggle('run:' + row.i + ':' + gi)" :aria-expanded="upgradeCfAllOpen('run:' + row.i + ':' + gi) ? 'true' : 'false'"
+                                          x-text="upgradeCfAllOpen('run:' + row.i + ':' + gi) ? 'Hide formats' : 'All formats'"></button>
+                                </div>
+                                <div class="up-cf-all" x-show="upgradeCfAllOpen('run:' + row.i + ':' + gi)">
+                                  <div><span class="up-cf-side">New file</span><span x-text="upgradeCfText(upgradeGrabDiff(g).newCfs) || 'none'"></span></div>
+                                  <div><span class="up-cf-side" x-text="(g.oldFiles || []).length > 1 ? 'Old, lowest' : 'Old file'"></span><span x-text="upgradeCfText(upgradeGrabDiff(g).oldCfs) || 'none'"></span></div>
+                                </div>
+                              </div>
+                            </template>
+                                    </div>
                                     <div class="up-grab-row"><span class="up-old">Status</span><span x-text="upgradeGrabStatus(g)"></span></div>
                                   </div>
                                 </template>
@@ -434,7 +454,24 @@
                             <div x-text="upgradeStepText(e, r)"></div>
                             <div class="up-step-cfs" x-show="upgradeStepCfs(e, r).length" x-text="upgradeCfText(upgradeStepCfs(e, r))"></div>
                             <div class="up-step-old" x-show="upgradeStepOld(e)" x-text="upgradeStepOld(e)"></div>
-                            <div class="up-step-cfs" x-show="upgradeStepOld(e) && (e.ocf || []).length" x-text="upgradeCfText(e.ocf)"></div>
+                            <template x-if="upgradeStepDiff(e, r)">
+                              <div class="up-cf-diff-wrap">
+                                <div class="up-cf-diff">
+                                  <span class="up-cf-gainsum" :class="upgradeStepDiff(e, r).gain > 0 ? 'up-cf-gain' : upgradeStepDiff(e, r).gain < 0 ? 'up-cf-loss' : ''" x-show="upgradeStepDiff(e, r).gain" x-text="'Score ' + upgradeScore(upgradeStepDiff(e, r).gain)"></span>
+                                  <template x-for="c in upgradeStepDiff(e, r).changes" :key="c.n">
+                                    <span class="up-cf-chip" :class="upgradeCfClass(c)" x-text="c.text"></span>
+                                  </template>
+                                  <span class="up-cf-same" x-show="!upgradeStepDiff(e, r).changes.length">Same custom formats</span>
+                                  <span class="up-cf-same" x-show="upgradeStepDiff(e, r).changes.length && upgradeStepDiff(e, r).same" x-text="upgradeStepDiff(e, r).same + ' the same'"></span>
+                                  <button type="button" class="up-link up-cf-toggle" @click="upgradeCfAllToggle(r.key + ':' + si)" :aria-expanded="upgradeCfAllOpen(r.key + ':' + si) ? 'true' : 'false'"
+                                          x-text="upgradeCfAllOpen(r.key + ':' + si) ? 'Hide formats' : 'All formats'"></button>
+                                </div>
+                                <div class="up-cf-all" x-show="upgradeCfAllOpen(r.key + ':' + si)">
+                                  <div><span class="up-cf-side">New file</span><span x-text="upgradeCfText(upgradeStepDiff(e, r).newCfs) || 'none'"></span></div>
+                                  <div><span class="up-cf-side" x-text="e.of > 1 ? 'Old, lowest' : 'Old file'"></span><span x-text="upgradeCfText(upgradeStepDiff(e, r).oldCfs) || 'none'"></span></div>
+                                </div>
+                              </div>
+                            </template>
                           </div>
                         </div>
                       </template>

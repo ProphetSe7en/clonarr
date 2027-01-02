@@ -112,7 +112,7 @@
 .up-step-time { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .up-step-kind { font-weight: 600; }
 .up-step-body { overflow-wrap: anywhere; }
-.up-step-cfs { color: var(--text-muted); margin-top: 1px; }
+.up-step-cfs { color: var(--text-secondary); margin-top: 1px; }
 @media (max-width: 760px) { .up-step { grid-template-columns: 1fr; gap: 0; } }
 .up-settings-head { width: 100%; align-items: center; gap: 8px; flex-wrap: wrap; }
 .up-settings-head .up-card-title { margin: 0; }
@@ -218,3 +218,16 @@
 }
 .rn-auto-form.rnp-form { margin-left: 0; }
 .up-when-line { font-size: 12px; color: var(--text-muted); }
+.up-cf-diff-wrap { margin-top: 4px; min-width: 0; }
+.up-cf-diff { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.up-cf-gainsum { font-weight: 600; margin-right: 2px; }
+.up-cf-chip { padding: 1px 7px; border-radius: 10px; font-size: 12px; background: var(--bg-muted); color: var(--text-body); }
+.up-cf-chip.up-cf-gain { background: var(--accent-green-bg); }
+.up-cf-chip.up-cf-loss { background: var(--accent-red-bg); }
+.up-cf-gain { color: var(--accent-green); }
+.up-cf-loss { color: var(--accent-red); }
+.up-cf-same { color: var(--text-secondary); font-size: 12px; }
+.up-cf-toggle { font-size: 12px; }
+.up-cf-all { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; color: var(--text-secondary); }
+.up-cf-all > div { display: flex; gap: 8px; }
+.up-cf-side { flex: none; width: 84px; font-weight: 600; color: var(--text-body); }
