@@ -521,7 +521,7 @@ export default {
         if (this.upgradeFor !== id) return;
         const prev = this.upgradeRun;
         this.upgradeRun = run.never ? null : run;
-        if (!prev || !run.id || prev.id !== run.id) { this.upgradeRowOpen = {}; this.upgradeRunFilter = 'all'; }
+        if (!prev || !run.id || prev.id !== run.id) { this.upgradeRowOpen = {}; this._upgradeCfAllClearRun(); this.upgradeRunFilter = 'all'; }
         if (run.running) this._upgradeFollowRun(id);
       } catch (e) { /* shown on the next poll */ }
     },
@@ -666,6 +666,7 @@ export default {
         if (this.upgradeFor !== id) return;
         this.upgradeRun = data;
         this.upgradeRowOpen = {};
+        this._upgradeCfAllClearRun();
         this.upgradeRunFilter = 'all';
         if (this.upgradeHistoryFilter === 'last') this.upgradeHistoryFilter = 'all';
         this._upgradeFollowRun(id);
@@ -1137,7 +1138,10 @@ export default {
       const rel = (q, name) => [q, name].filter(Boolean).join(' · ');
       if (e.k === 'search') {
         // A grab in the same row lists the file it replaces: say it once.
-        if (this._upgradeRowGrabShowsOld(r)) return (e.sr ? e.sr.charAt(0).toUpperCase() + e.sr.slice(1) + '. ' : '') + 'Found a better release.';
+        if (this._upgradeGrabShowsOld(e, r)) {
+          const sn = e.note && !e.note.startsWith('grabbed') ? ' ' + this.upgradeNote(e.note) + '.' : '';
+          return (e.sr ? e.sr.charAt(0).toUpperCase() + e.sr.slice(1) + '. ' : '') + 'Found a better release.' + sn;
+        }
         // A Sonarr search's file count is the whole series', whatever it searched.
         const many = e.of > 1 ? e.of + ' files, lowest: ' : '';
         const had = e.sr && e.of > 1 ? 'the series had ' + many + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : e.from || e.oq ? 'had ' + many + rel(e.oq, e.from) + (e.os !== undefined ? ', score ' + this.upgradeScore(e.os) : '') : 'had no file';
@@ -1166,26 +1170,42 @@ export default {
     // when no grab in the row shows them, a grab's or import's when there is
     // no old file to compare with.
     upgradeStepCfs(e, r) {
-      if (e.k === 'search') return this._upgradeRowGrabShowsOld(r) ? [] : (e.ocf || []);
+      if (e.k === 'search') return this._upgradeGrabShowsOld(e, r) ? [] : (e.ocf || []);
       if ((e.k === 'grab' || e.k === 'upgrade') && !this.upgradeStepDiff(e, r) && !this._upgradeSameAsGrab(e, r)) return e.ncf || [];
       return [];
     },
 
-    _upgradeRowGrabShowsOld(r) {
-      return r.events.some(g => (g.k === 'grab' || g.k === 'upgrade') && (g.from || g.oq));
+    // A grab in the row that replaces the very file (or files) this search
+    // had: its Replaces line says the same, so the search need not.
+    _upgradeGrabShowsOld(e, r) {
+      if (!(e.from || e.oq)) return false;
+      return r.events.some(g => g.k === 'grab' && g.from === e.from && g.oq === e.oq && (g.of || 0) === (e.of || 0));
     },
 
-    // An import whose custom formats are the grab's: the grab already shows them.
+    // An import whose custom formats are the grab's, where the grab already
+    // shows them next to the old file.
     _upgradeSameAsGrab(e, r) {
       if (e.k !== 'upgrade') return false;
       const key = cfs => (cfs || []).map(c => c.n + '=' + c.s).sort().join('|');
-      return r.events.some(g => g.k === 'grab' && g.to === e.to && key(g.ncf) === key(e.ncf));
+      return r.events.some(g => g.k === 'grab' && g.to === e.to && key(g.ncf) === key(e.ncf) && !!this.upgradeStepDiff(g, r));
+    },
+
+    // A file's custom formats are known when some were kept, or when its
+    // score is 0 (no scored formats). Old entries can have a score without
+    // the formats behind it: those are not compared.
+    _upgradeCfsKnown(cfs, score) {
+      return (cfs || []).length > 0 || score === 0;
+    },
+
+    _upgradeCfAllClearRun() {
+      this.upgradeCfAll = Object.fromEntries(Object.entries(this.upgradeCfAll).filter(([k]) => !k.startsWith('run:')));
     },
 
     // A grab's or import's custom formats next to the file it replaces.
     upgradeStepDiff(e, r) {
       if (e.k !== 'grab' && e.k !== 'upgrade') return null;
       if (!(e.from || e.oq) || !((e.ocf || []).length || (e.ncf || []).length)) return null;
+      if (!this._upgradeCfsKnown(e.ocf, e.os) || !this._upgradeCfsKnown(e.ncf, e.ns)) return null;
       if (this._upgradeSameAsGrab(e, r)) return null;
       return this.upgradeCfDiff(e.ocf, e.ncf, e.os, e.ns);
     },
@@ -1217,6 +1237,7 @@ export default {
     upgradeGrabDiff(g) {
       if (!(g.oldScored || []).length && !(g.newScored || []).length) return null;
       if (!g.oldQuality && !g.oldRelease) return null;
+      if (!this._upgradeCfsKnown(g.oldScored, g.oldScore) || !this._upgradeCfsKnown(g.newScored, g.newScore)) return null;
       return this.upgradeCfDiff(g.oldScored, g.newScored, g.oldScore, g.newScore);
     },
 
